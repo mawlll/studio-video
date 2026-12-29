@@ -116,19 +116,22 @@ def biscotto(h, nome):
 
 
 def di_casa(h):
-    """Richiesta in http da questo computer: Safari li' rifiuta i cookie Secure. Al primo segno di un tunnel o di un altro sito: no."""
-    o = h.get("host", [""])[0].lower()
-    return (o in CASA and len(h["host"]) == 1 and h.get("origin", ["http://" + o]) == ["http://" + o]
+    """Richiesta in http da questo computer: Safari li' rifiuta i cookie Secure. Al primo segno di un tunnel: no."""
+    return (h.get("host", [""])[0].lower() in CASA and len(h["host"]) == 1
             and not any(k.startswith(("cf-", "x-forwarded-", "x-real-")) or k in ("cdn-loop", "forwarded", "via") for k in h))
 
 
-def nomi(nome, casa):
-    """Con che nomi si cerca un cookie. In casa vale anche quello Secure: un browser che lo manda l'ha avuto da qui."""
-    return [nome.replace("__Host-", "casa-"), nome] if casa else [nome]
+def di_qui(nome):
+    return nome.replace("__Host-", "casa-")
+
+
+def validi(h, nome, controlla, casa):
+    """Quello che dicono i cookie buoni con questo nome. In casa vale anche quello Secure: un browser che lo manda l'ha avuto da qui."""
+    return [x for x in ([controlla(biscotto(h, di_qui(nome)), True)] if casa else []) + [controlla(biscotto(h, nome))] if x]
 
 
 def scritto(nome, x, dura, casa):
-    return f"{nomi(nome, casa)[0]}={x}; Path=/; Max-Age={dura}; {'' if casa else 'Secure; '}HttpOnly; SameSite=Strict"
+    return f"{di_qui(nome) if casa else nome}={x}; Path=/; Max-Age={dura}; {'' if casa else 'Secure; '}HttpOnly; SameSite=Strict"
 
 
 def limiti(via):
@@ -169,8 +172,10 @@ class Cancello:
     async def decidi(self, scope, receive):
         h, chi = chi_e(scope)
         via, posta = scope["path"], scope["method"] == "POST"
-        casa = scope["casa"] = di_casa(h)
-        s = next(filter(None, (accesso.sessione(biscotto(h, x)) for x in nomi(BISCOTTO, casa))), None)
+        casa = di_casa(h)
+        scope["casa"] = casa and h.get("origin", []) in ([], ["http://" + h["host"][0].lower()])      # che cookie dare: col modulo arrivato da un indirizzo pubblico, quelli Secure
+        tutte = scope["sessioni"] = validi(h, BISCOTTO, accesso.sessione, casa)
+        s = tutte[0] if tutte else None
         if s and via != "/robots.txt":
             if not (file_ if via.startswith(("/f/", "/s/", "/c/")) else dentro).passa(s[0]):
                 evento("troppe", chi)
@@ -205,7 +210,7 @@ class Cancello:
             if not NOTI.fullmatch(via) or scope["method"] not in ("GET", "HEAD", "POST"):
                 evento("sonda", chi)
             return porta()
-        return await self.entra(h, chi, receive, casa)
+        return await self.entra(h, chi, receive, scope["casa"])
 
     async def entra(self, h, chi, receive, casa):
         if not all(tentativi.passa(*k) for k in chi["freni"]):
@@ -215,7 +220,7 @@ class Cancello:
             evento("origine_negata", chi)
             return avviso(403, "Richiesta rifiutata", "Non arriva da questa pagina.")
         # chi da qui e' gia' entrato salta i freni che contano tutti insieme; restano i suoi, per IP e per dispositivo
-        noto, ip = next(filter(None, (accesso.dispositivo(biscotto(h, x)) for x in nomi(NOTO, casa))), None), chi["freni"][0][0]
+        noto, ip = next(iter(validi(h, NOTO, accesso.dispositivo, casa)), None), chi["freni"][0][0]
         if noto and colpi.pieno(noto):
             noto = None
         if in_lettura.count(ip) >= 2 or len(in_lettura) >= 20 and not noto:      # moduli lenti: non devono occupare i posti di chi e' dentro
@@ -232,7 +237,7 @@ class Cancello:
         if not noto and falliti.pieno("tutti") and not lento.passa("tutti"):
             evento("accessi_chiusi", chi)
             return avviso(429, "Accesso rallentato", "Troppi tentativi sbagliati nel mondo. Riprova fra un minuto.")
-        c = await accesso.entra(m.get("utente", ""), m.get("password", ""), re.sub(r"\s", "", m.get("codice", ""))[:12], noto)
+        c = await accesso.entra(m.get("utente", ""), m.get("password", ""), re.sub(r"\s", "", m.get("codice", ""))[:12], noto, casa)
         if c is False:
             evento("troppe", chi)
             return avviso(429, "Troppe richieste", "Aspetta un minuto e ricarica.")
@@ -483,7 +488,8 @@ def stato(req):
 
 
 def esci(req):
-    accesso.esci(req.scope["sessione"])
+    for s, _ in req.scope["sessioni"]:                   # tutte quelle di questo browser: in casa possono essere due
+        accesso.esci(s)
     r = RedirectResponse("/", 303)
     r.headers["set-cookie"] = scritto(BISCOTTO, "", 0, req.scope["casa"])
     return r

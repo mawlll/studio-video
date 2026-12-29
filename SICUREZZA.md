@@ -37,7 +37,7 @@ O non si fida di M: esito controllato e ripulito, video con un collegamento fra 
 | IP solo da `cf-connecting-ip` | c'è | [T] mai `X-Forwarded-For`; gli altri container non raggiungono P |
 | Tetti prima dei calcoli, controlli chiusi in caso di guasto | c'è | [T] |
 | Codice a 6 cifre una volta sola, anche dopo riavvio | c'è | [T] |
-| Cookie `__Host-`, Secure, HttpOnly, Strict; Origin e gettone | c'è | [T] solo in `http` da questo computer, senza segni di tunnel: nomi `casa-`, senza Secure (Safari li rifiuta). Fuori non valgono. Resta: i cookie non distinguono le porte, quindi un altro servizio su `127.0.0.1` aperto nello stesso browser li riceve (chi li ha è dentro) o ne pianta di falsi (e chiude fuori) |
+| Cookie `__Host-`, Secure, HttpOnly, Strict; Origin e gettone | c'è | [T] solo in `http` da questo computer, senza segni di tunnel: nomi `casa-`, senza Secure (Safari li rifiuta). Fuori non valgono, nemmeno rinominati (firma diversa). Resta: i cookie non distinguono le porte, quindi un altro servizio su `127.0.0.1` aperto nello stesso browser li riceve (chi li ha è dentro) o ne pianta di falsi (e chiude fuori) |
 | Conferma, doppio clic, mai due caricamenti | c'è | [T] conferma usa e getta, `presi/` con O_EXCL, O ricontrolla tutto |
 | Accesso separato dai segreti del canale | c'è | [T] `segreti/pannello.json` si sposta da solo in `segreti_pannello/`, stessi password e codice. Se ce n'è già uno nuovo vale quello: O non può decidere chi entra |
 | Codice facoltativo | c'è | [T] il file deve dirlo (`senza_codice`): se il codice manca e basta, non entra nessuno. Porta, rifiuti e tempi uguali con e senza |

@@ -692,8 +692,17 @@ def rete():
     ok("in casa: si e' dentro", chiedi("/stato.json", casa=True, biscotto=nb)[0] == 200)
     ok("in casa: chi e' fuori vede la stessa pagina", chiedi("/", casa=True)[2] == b0 and chiedi("/v/pronto", casa=True, biscotto=nb + "x")[2] == b0)
     ok("in casa: doppio cookie, fuori", chiedi("/", casa=True, biscotto=nb + "; casa-pannello=x")[2] == b0)
-    ok("in casa: vale anche il cookie Secure", chiedi("/stato.json", casa=True, biscotto="__Host-pannello=" + vb)[0] == 200)
-    ok("dal tunnel il nome di casa non vale", chiedi("/", biscotto=nb)[2] == b0 and chiedi("/", biscotto=nb, host="localhost:8000")[2] == b0 and chiedi("/stato.json", biscotto="__Host-pannello=" + vb)[0] == 200)
+    libera(); entra(); ps = messi[1].split(";")[0]; due = nb + "; " + ps
+    ok("in casa: vale anche il cookie Secure", chiedi("/stato.json", casa=True, biscotto=ps)[0] == 200)
+    ok("dal tunnel il nome di casa non vale", chiedi("/", biscotto=nb)[2] == b0 and chiedi("/", biscotto=nb, host="localhost:8000")[2] == b0 and chiedi("/stato.json", biscotto=ps)[0] == 200)
+    ok("cambiargli nome non serve", chiedi("/", biscotto="__Host-pannello=" + vb)[2] == b0 and chiedi("/", casa=True, biscotto="__Host-pannello=" + vb)[2] == b0 and chiedi("/", casa=True, biscotto=ps.replace("__Host-", "casa-"))[2] == b0
+       and not web.accesso.dispositivo(nd.split("=", 1)[1]) and web.accesso.dispositivo(nd.split("=", 1)[1], True))
+    for o in ("http://localhost:9999", "null", None):      # un altro servizio sullo stesso computer: il cookie arriva, la richiesta no. E resta scritto
+        sic._conti.clear(); v = f.parent.parent / "coda/sicurezza/pannello.log"; q = v.read_text("utf-8").count("origine_negata")
+        ok(f"in casa: Origin {o} con la sessione, rifiutato e segnato", chiedi("/azione", "POST", {}, casa=True, biscotto=nb, origine=o)[0] == 403 and v.read_text("utf-8").count("origine_negata") == q + 1)
+    g2 = re.search(rb'name="gettone" value="(\w+)"', chiedi("/", casa=True, biscotto=due)[2])[1].decode()
+    ok("in casa: con due sessioni «Esci» le chiude tutte e due", chiedi("/esci", "POST", {"gettone": g2}, casa=True, biscotto=due)[0] == 303 and all(chiedi("/", casa=True, biscotto=x)[2] == b0 for x in (due, nb, ps)))
+    libera(); entra(casa=True); nd, nb = (x.split(";")[0] for x in messi)
     for nome, x in {"tunnel": {"cf-ray": "1"}, "x-forwarded-proto": {"x-forwarded-proto": "https"}, "x-forwarded-for": {"x-forwarded-for": "127.0.0.1"}, "forwarded": {"forwarded": "proto=https"}, "nome estraneo": {"host": "evil.test:8000"},
                     "altra porta": {"host": "localhost:8001"}, "nome allungato": {"host": "localhost:8000.evil.test"}, "nome non ammesso": {"host": "127.0.0.1:8000"}}.items():
         libera(); v = chiedi("/", casa=True, biscotto=nb, **x)[2] == b0; s = entra(casa=True, **x)[0]

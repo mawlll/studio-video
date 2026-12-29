@@ -94,7 +94,7 @@ def fatto(req, a, cosa, bene, **k):
     evento("accesso_cambiato", req.scope["chi"], cosa=cosa)
     log.error("accesso cambiato: %s", cosa, extra={"tipo": "AccessoCambiato_" + cosa})      # avviso in privato: se non sei stato tu, devi saperlo
     r = RedirectResponse(f"/account/{bene}", 303)
-    C.biscotti(r, C.accesso.rilascia(leggi_accesso()), req.scope["casa"])
+    C.biscotti(r, C.accesso.rilascia(leggi_accesso(), casa=req.scope["casa"]), req.scope["casa"])
     return r
 
 
