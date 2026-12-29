@@ -1,0 +1,81 @@
+name: prova sistemi
+on: { push: { branches: [prova-sistemi] } }
+permissions: { contents: read }
+jobs:
+  completa:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15-intel, ubuntu-24.04] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env: { STUDIO_SENZA_BROWSER: "1" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Docker sul Mac (colima)
+        if: runner.os == 'macOS'
+        run: |
+          sw_vers; uname -m; /bin/bash --version | head -1; sysctl -n hw.ncpu hw.memsize
+          brew install colima docker docker-compose docker-buildx || true
+          mkdir -p ~/.docker; echo "{\"cliPluginsExtraDirs\":[\"$(brew --prefix)/lib/docker/cli-plugins\"]}" > ~/.docker/config.json
+          colima start --cpu 4 --memory 9 --disk 40 || { colima start --cpu 4 --memory 9 --disk 40 --vm-type qemu || (tail -40 ~/.colima/_lima/colima/*.log; false); }
+      - name: versioni
+        run: docker version --format 'client {{.Client.Version}} server {{.Server.Version}}'; docker compose version; docker info --format '{{.OperatingSystem}} {{.NCPU}} {{.MemTotal}}'
+      - name: controlli a vuoto
+        run: /bin/bash avvia.sh prova
+      - name: prima accensione
+        run: time python3 .github/prova/guida.py /bin/bash avvia.sh
+      - name: stato e indirizzo
+        if: always()
+        run: |
+          sleep 45; /bin/bash avvia.sh stato | tee stato.txt
+          for u in 'http://127.0.0.1:8790/' 'http://[::1]:8790/' 'http://localhost:8790/'; do curl -gs -m 8 -o /dev/null -w "%{http_code} $u\n" "$u" || true; done
+          docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}'
+      - name: rilancio
+        run: /bin/bash avvia.sh </dev/null | tail -3
+      - name: montaggio
+        if: always()
+        run: time /bin/bash avvia.sh esegui studio monta esempio_short; ls -la uscite/esempio_short
+      - name: cartelle del PC
+        if: always()
+        run: |
+          mkdir -p "$HOME/Video vacanze"; echo ciao > "$HOME/Video vacanze/a.txt"
+          python3 .github/prova/guida.py /bin/bash avvia.sh cartelle aggiungi "$HOME/Video vacanze" vacanze
+          /bin/bash avvia.sh </dev/null | tail -4
+      - name: browser
+        if: always()
+        run: |
+          python3 -m venv v; . v/bin/activate; pip -q install playwright; playwright install $([ "$RUNNER_OS" = Linux ] && echo --with-deps) chromium webkit >/dev/null
+          u=$(sed -n 's/^Dashboard: //p' stato.txt); echo "indirizzo $u"
+          python .github/prova/pagine.py "$u" chromium; a=$?
+          python .github/prova/pagine.py "$u" webkit || echo "ATTENZIONE webkit (Safari) non passa"
+          exit $a
+      - name: collaudi interni
+        if: always()
+        run: |
+          for x in collaudo collaudo_ai collaudo_tg collaudo_punti collaudo_canale collaudo_cartelle; do
+            docker run --rm --network none -e SICUREZZA_LOG=/tmp/s.log -e AVVISI_ERRORI=false -v "$PWD/tests:/tests:ro" --entrypoint python youtube-studio:latest /tests/$x.py >$x.log 2>&1; echo "$x uscita $? $(tail -1 $x.log)"; grep -m5 ROSSO $x.log || true; done
+      - name: spegni
+        if: always()
+        run: /bin/bash avvia.sh ferma; docker compose -f compose.pannello.yml logs --tail 15 2>&1 | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "esito-${{ matrix.os }}", path: "foto_*.png\nuscite/esempio_short/video.mp4\ncollaudo*.log\nstato.txt", retention-days: 3 }
+  mac_silicon:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: script senza Docker
+        run: |
+          sw_vers; uname -m; /bin/bash --version | head -1; sysctl kern.hv_support || true
+          /bin/bash -n avvia.sh; for f in strumenti/*.sh; do /bin/bash -n $f; done; echo sintassi ok
+          command -v docker || echo "docker assente"
+          /bin/bash avvia.sh prova && exit 1 || echo "uscita giusta senza Docker"
+          mkdir -p "$HOME/Video vacanze"
+          python3 .github/prova/guida.py /bin/bash avvia.sh cartelle aggiungi "$HOME/Video vacanze" vacanze
+          /bin/bash avvia.sh cartelle; /bin/bash avvia.sh cartelle togli vacanze
+      - name: macchina virtuale possibile?
+        run: |
+          brew install colima docker >/dev/null 2>&1; colima start --cpu 2 --memory 4 2>&1 | tail -5; docker info --format '{{.ServerVersion}}' || echo "niente Docker su questa macchina"
