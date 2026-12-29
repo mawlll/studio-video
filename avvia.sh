@@ -21,7 +21,7 @@ CARTELLE="progetti uscite coda coda/richieste coda/esiti coda/sicurezza coda/mon
 CHIUSE="segreti segreti_pannello segreti_collegamenti conti"      # accesso al canale, alla pagina, chiavi AI, spese: solo per il tuo utente
 TAB=$(printf '\t')
 MOTIVO=""
-MOTORE=no                 # si = Docker Engine su Linux, senza Docker Desktop
+MOTORE=no                 # si = Docker Engine senza Docker Desktop: Linux, oppure colima e simili su Mac
 
 dice() { printf '%s\n' "$*"; }
 avviso() { printf 'ATTENZIONE: %s\n' "$*" >&2; }
@@ -64,7 +64,7 @@ controlla_docker() {      # mette in MOTIVO cosa non va
     esac
     return 1
   fi
-  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" in "Docker Desktop"*) MOTORE=no ;; *) if [ "$SISTEMA" = Linux ]; then MOTORE=si; fi ;; esac
+  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" in "Docker Desktop"*) MOTORE=no ;; *) MOTORE=si ;; esac
   v=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || v=""
   m=${v%%.*}
   case "$m" in ''|*[!0-9]*) return 0 ;; esac
@@ -324,10 +324,21 @@ canale_telegram() {       # post gia' mandati ma canale non indicato in .env: si
 lavora() { grep -q '"stato": "in_corso"' coda/esiti/registro.json 2>/dev/null && [ -n "$(c_pannello ps -q --status running operaio 2>/dev/null)" ]; }
 non_interrompere() { if lavora; then conferma "La dashboard sta montando o caricando un video: andando avanti puo' interrompersi a meta'." || errore "lascio finire. Riprova dopo."; fi; }
 indirizzo() {             # quello davvero pubblicato; prima 127.0.0.1
-  local i p
+  local i p u
   i=$(c_pannello ps -q pannello 2>/dev/null); [ -n "$i" ] || return 1
   p=$(docker port "$i" 8000 2>/dev/null | sort | grep -E '^(127\.|\[::1\])' | head -n 1)
-  [ -n "$p" ] && printf 'http://%s' "$p"
+  [ -n "$p" ] || return 1
+  # su Mac senza Docker Desktop il motore sta in una macchina virtuale, che riporta la porta qui dopo qualche secondo e di solito su 127.0.0.1
+  if [ "$SISTEMA" = Darwin ] && [ "$MOTORE" = si ]; then
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      for u in "127.0.0.1:${p##*:}" "[::1]:${p##*:}"; do
+        if curl -gfs -m 3 -o /dev/null "http://$u/robots.txt"; then printf 'http://%s' "$u"; return 0; fi
+      done
+      sleep 2
+    done
+    return 1
+  fi
+  printf 'http://%s' "$p"
 }
 apri() {
   [ -n "${STUDIO_SENZA_BROWSER:-}" ] && return 0
