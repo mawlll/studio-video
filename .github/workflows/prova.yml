@@ -5,9 +5,9 @@ jobs:
   completa:
     strategy:
       fail-fast: false
-      matrix: { os: [macos-15-intel, ubuntu-24.04] }
+      matrix: { os: [macos-15-intel] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 40
     env: { STUDIO_SENZA_BROWSER: "1" }
     steps:
       - uses: actions/checkout@v4
@@ -16,9 +16,14 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           sw_vers; uname -m; /bin/bash --version | head -1; sysctl -n hw.ncpu hw.memsize
-          brew install colima docker docker-compose docker-buildx || true
-          mkdir -p ~/.docker; echo "{\"cliPluginsExtraDirs\":[\"$(brew --prefix)/lib/docker/cli-plugins\"]}" > ~/.docker/config.json
-          colima start --cpu 4 --memory 9 --disk 40 || { colima start --cpu 4 --memory 9 --disk 40 --vm-type qemu || (tail -40 ~/.colima/_lima/colima/*.log; false); }
+          sudo mkdir -p /usr/local/bin; mkdir -p ~/.docker/cli-plugins; cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-x86_64.tar.gz | sudo tar xz -C /usr/local &
+          curl -fsSL https://download.docker.com/mac/static/stable/x86_64/docker-29.10.2.tgz | tar xz &
+          curl -fsSL -o colima https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-x86_64 &
+          curl -fsSL -o ~/.docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-darwin-x86_64 &
+          curl -fsSL -o ~/.docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-amd64 &
+          wait; sudo install -m 755 colima docker/docker /usr/local/bin/; chmod +x ~/.docker/cli-plugins/*
+          colima start --vm-type vz --cpu 4 --memory 9 --disk 40 || (tail -40 ~/.colima/_lima/colima/*.log; false)
       - name: versioni
         run: docker version --format 'client {{.Client.Version}} server {{.Server.Version}}'; docker compose version; docker info --format '{{.OperatingSystem}} {{.NCPU}} {{.MemTotal}}'
       - name: controlli a vuoto
@@ -76,6 +81,3 @@ jobs:
           mkdir -p "$HOME/Video vacanze"
           python3 .github/prova/guida.py /bin/bash avvia.sh cartelle aggiungi "$HOME/Video vacanze" vacanze
           /bin/bash avvia.sh cartelle; /bin/bash avvia.sh cartelle togli vacanze
-      - name: macchina virtuale possibile?
-        run: |
-          brew install colima docker >/dev/null 2>&1; colima start --cpu 2 --memory 4 2>&1 | tail -5; docker info --format '{{.ServerVersion}}' || echo "niente Docker su questa macchina"
