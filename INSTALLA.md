@@ -48,7 +48,7 @@ Previsto ma non provato, né su Intel né su Apple Silicon: se qualcosa non torn
        bash avvia.sh
 
 Tieni il progetto dentro la tua cartella utente (per esempio in Documenti): Docker la vede già.
-Per la dashboard usa Chrome o Firefox: Safari può rifiutare l'accesso all'indirizzo `http://127.0.0.1`.
+Per la dashboard va bene anche Safari. Se dopo la password torna la pagina di accesso, usa Chrome o Firefox.
 
 ## La prima volta
 

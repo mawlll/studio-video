@@ -200,15 +200,15 @@ def rete():
     threading.Thread(target=srv.run, daemon=True).start()
     while not srv.started:
         time.sleep(.05)
-    giro, dispositivo = [0], []
+    giro, dispositivo, messi = [0], [], []
 
     def ip():
         giro[0] += 1
         return f"198.51.100.{giro[0] % 240 + 1}"
 
-    def chiedi(via="/", metodo="GET", modulo=None, ip_=None, biscotto=None, origine="http://localhost:8000", segui=True, **h):
+    def chiedi(via="/", metodo="GET", modulo=None, ip_=None, biscotto=None, origine="http://localhost:8000", segui=True, casa=False, **h):
         c = http.client.HTTPConnection("127.0.0.1", 8000, timeout=20)
-        t_ = {"cf-connecting-ip": ip_ or ip()} | {k.replace("_", "-"): v for k, v in h.items()}
+        t_ = ({"host": "localhost:8000"} if casa else {"cf-connecting-ip": ip_ or ip()}) | {k.replace("_", "-"): v for k, v in h.items()}
         b = None
         if biscotto:
             t_["Cookie"] = biscotto
@@ -221,7 +221,10 @@ def rete():
         c.request(metodo, via, b, t_)
         r = c.getresponse()
         x = r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
-        dispositivo[:] = [v for k, v in r.getheaders() if k.lower() == "set-cookie" and v.startswith("__Host-dispositivo=")] or dispositivo
+        nuovi = [v for k, v in r.getheaders() if k.lower() == "set-cookie"]
+        if metodo == "POST":
+            messi[:] = nuovi
+        dispositivo[:] = [v for v in nuovi if v.startswith("__Host-dispositivo=")] or dispositivo
         c.close()
         if segui and metodo == "POST" and via == "/azione" and x[0] == 303 and x[1]["location"].startswith("/conferma/"):      # la domanda sta a un indirizzo suo
             return chiedi(x[1]["location"], biscotto=biscotto)
@@ -679,6 +682,41 @@ def rete():
     b, g = dentro()
     ok("due schede: gia' dentro, si va all'elenco", (lambda r: r[0] == 303 and r[1].get("location") == "/" and "set-cookie" not in r[1])(entra(biscotto=b)))
     ok("due schede: da un altro sito no", entra(biscotto=b, origine="https://evil.test")[0] == 403)
+
+    # in http da questo computer: Safari rifiuta i cookie Secure, li' hanno un altro nome. Fuori non valgono
+    PUB = ("__Host-dispositivo", "__Host-pannello"); CASA_ = ("casa-dispositivo", "casa-pannello")
+    com = lambda: tuple(x.split("=")[0] for x in messi)
+    chiusi = lambda sicuri: all(("; Secure" in x) == sicuri and all(y in x for y in ("; HttpOnly", "; SameSite=Strict", "; Path=/;")) and "omain" not in x for x in messi)
+    libera(); s = entra(casa=True)[0]; ok(f"in casa: cookie senza Secure, gli altri limiti uguali {com()}", s == 303 and com() == CASA_ and chiusi(False))
+    nd, nb = (x.split(";")[0] for x in messi); vb = nb.split("=", 1)[1]
+    ok("in casa: si e' dentro", chiedi("/stato.json", casa=True, biscotto=nb)[0] == 200)
+    ok("in casa: chi e' fuori vede la stessa pagina", chiedi("/", casa=True)[2] == b0 and chiedi("/v/pronto", casa=True, biscotto=nb + "x")[2] == b0)
+    ok("in casa: doppio cookie, fuori", chiedi("/", casa=True, biscotto=nb + "; casa-pannello=x")[2] == b0)
+    ok("in casa: vale anche il cookie Secure", chiedi("/stato.json", casa=True, biscotto="__Host-pannello=" + vb)[0] == 200)
+    ok("dal tunnel il nome di casa non vale", chiedi("/", biscotto=nb)[2] == b0 and chiedi("/", biscotto=nb, host="localhost:8000")[2] == b0 and chiedi("/stato.json", biscotto="__Host-pannello=" + vb)[0] == 200)
+    for nome, x in {"tunnel": {"cf-ray": "1"}, "x-forwarded-proto": {"x-forwarded-proto": "https"}, "x-forwarded-for": {"x-forwarded-for": "127.0.0.1"}, "forwarded": {"forwarded": "proto=https"}, "nome estraneo": {"host": "evil.test:8000"},
+                    "altra porta": {"host": "localhost:8001"}, "nome allungato": {"host": "localhost:8000.evil.test"}, "nome non ammesso": {"host": "127.0.0.1:8000"}}.items():
+        libera(); v = chiedi("/", casa=True, biscotto=nb, **x)[2] == b0; s = entra(casa=True, **x)[0]
+        ok(f"{nome}: non e' casa {com()}", v and s == 303 and com() == PUB and chiusi(True))
+    libera(); ok("in casa: Origin estraneo no", entra(casa=True, origine="https://evil.test")[0] == 403 and not messi)
+    for _ in range(40):
+        web.falliti.segna("tutti")
+    for _ in range(6):
+        web.lento.segna("tutti")
+    ok("in casa: il dispositivo e' riconosciuto", entra(casa=True)[0] == 429 and entra(casa=True, biscotto=nd)[0] == 303)
+    libera(); web.accesso.ultimo = 0
+    g_ = lambda k: re.search(rb'name="gettone" value="(\w+)"', chiedi("/", casa=True, biscotto=k)[2])[1].decode()
+    s = chiedi("/account/togli", "POST", {"gettone": g_(nb), "password": PAROLA, "codice": codice(), "sicuro": "si"}, casa=True, biscotto=nb)[0]
+    ok(f"in casa: tolto il codice, cookie nuovi di casa {s} {com()}", s == 303 and com() == CASA_ and chiusi(False) and chiedi("/", casa=True, biscotto=nb)[2] == b0)
+    accesso(f); libera(); entra(casa=True); nb = messi[1].split(";")[0]
+    nuova = "parola nuova di prova 8"; s = chiedi("/account/password", "POST", {"gettone": g_(nb), "password": PAROLA, "codice": codice(1), "nuova": nuova, "ancora": nuova}, casa=True, biscotto=nb)[0]
+    ok(f"in casa: password cambiata, cookie nuovi di casa {s} {com()}", s == 303 and com() == CASA_ and chiusi(False) and chiedi("/", casa=True, biscotto=nb)[2] == b0)
+    nb = messi[1].split(";")[0]; ok("in casa: dentro coi cookie nuovi", chiedi("/stato.json", casa=True, biscotto=nb)[0] == 200)
+    s = chiedi("/esci", "POST", {"gettone": g_(nb)}, casa=True, biscotto=nb)[0]
+    ok(f"in casa: uscita {messi}", s == 303 and messi == ["casa-pannello=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"] and chiedi("/", casa=True, biscotto=nb)[2] == b0)
+    accesso(f); b, g = dentro(); s = chiedi("/esci", "POST", {"gettone": g}, biscotto=b)[0]
+    ok("dal tunnel: uscita come prima", s == 303 and messi == ["__Host-pannello=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"])
+    b, g = dentro()
     web.dentro.d.clear()
     c = [chiedi("/stato.json", biscotto=b)[0] for _ in range(125)]
     ok("120 al minuto con sessione", c.count(200) == 120 and c[-1] == 429)

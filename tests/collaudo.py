@@ -65,6 +65,26 @@ if PARTE == "riprese":          # riprese: tagli, buchi, telefono girato, valori
     with contextlib.redirect_stdout(io.StringIO()) as o:
         studio.monta("r", muto=True)
     ok("titolo fuori schermo segnalato", "esce dallo schermo" in o.getvalue())
+    # computer lento: la prima foto di ogni tipo non arriva in tempo. Si riprova e i fotogrammi restano gli stessi
+    from playwright.sync_api import Page, TimeoutError as Tardi
+    vera, chieste = Page.screenshot, []
+    def tarda(quante):
+        def foto(s, **k):
+            chieste.append(k.get("timeout", 30000))
+            if len(chieste) in quante: raise Tardi("Page.screenshot: Timeout exceeded.")
+            return vera(s, **k)
+        return foto
+    impronta = lambda: [subprocess.run(["ffmpeg", "-v", "error", "-i", str(T / "u/r" / x), "-f", "framemd5", "-"], capture_output=True, check=True).stdout for x in ("video.mp4", "miniatura.jpg")]
+    scrivi("r", scene=[{"tipo": "clip", "file": "vr.mp4", "a": 0.5}, {"tipo": "elenco", "titolo": "A", "punti": ["uno", "due"], "secondi": 1}]); studio.monta("r"); prima = impronta()
+    try:
+        Page.screenshot = tarda(()); studio.monta("r"); tutte = len(chieste); chieste.clear()
+        Page.screenshot = tarda((1, 3, 10, tutte + 3)); studio.monta("r")
+        ok(f"foto in ritardo: riprovate, stessi fotogrammi {len(chieste)} {tutte}", len(chieste) == tutte + 4 and impronta() == prima)
+        ok("foto: due minuti di tempo", set(chieste) == {120000})
+        chieste.clear(); Page.screenshot = tarda((1, 2))
+        try: studio.monta("r"); ok("foto mai arrivata: ci si ferma", False)
+        except Tardi: ok("foto mai arrivata: ci si ferma, il video di prima resta", len(chieste) == 2 and impronta() == prima)
+    finally: Page.screenshot = vera
     studio.scrivi_ass(T / "s.ass", [(0, 1, r"a {b} c:\Nuovo")], "short"); q = (T / "s.ass").read_text()
     ok("graffe protette", r"\{b\}" in q and r"\N" not in q.split("Text\n")[1])
 

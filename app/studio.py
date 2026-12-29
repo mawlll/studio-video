@@ -6,6 +6,7 @@ import voce
 from progetto import FORMATI, USCITE, Errore, cartella, durata, durata_video, interno, leggi, sonda
 
 FPS, HZ = 30, voce.HZ
+ATTESA = 120_000                        # ms per una pagina o uno scatto: su un computer lento i 30 di serie non bastano
 CAMP = HZ // FPS
 COLORE = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
 DA_JPG = "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p"
@@ -40,6 +41,16 @@ def spezza(testo, massimo):
     return righe + ([r] if r else [])
 
 
+def scatta(pagina, **k):
+    """Una foto della pagina. Se non arriva in tempo si riprova una volta: la pagina e' ferma, la foto e' la stessa."""
+    from playwright.sync_api import TimeoutError
+    try:
+        return pagina.screenshot(**k, timeout=ATTESA)
+    except TimeoutError:
+        print("computer lento: foto non arrivata in tempo, riprovo", flush=True)
+        return pagina.screenshot(**k, timeout=ATTESA)
+
+
 def scena_animata(pagina, n, uscita, fine):
     """Fotografa solo fino a «fine» secondi, poi ripete l'ultimo fotogramma."""
     p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "image2pipe", "-framerate", str(FPS), "-c:v", "mjpeg",
@@ -50,7 +61,7 @@ def scena_animata(pagina, n, uscita, fine):
         for k in range(n):
             if foto is None or k / FPS <= fine + 1 / FPS:
                 pagina.evaluate("t=>disegna(t)", k / FPS)
-                foto = pagina.screenshot(type="jpeg", quality=95)
+                foto = scatta(pagina, type="jpeg", quality=95)
             p.stdin.write(foto)
         p.stdin.close()
     except BrokenPipeError:
@@ -121,7 +132,7 @@ def apri(pw, d, base):
     W, H = FORMATI[d["formato"]]
     br = pw.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
     pg = br.new_page(viewport={"width": W, "height": H})
-    pg.goto("file:///app/scena.html")
+    pg.goto("file:///app/scena.html", timeout=ATTESA)
     if d.get("stile"):
         pg.add_style_tag(content=interno(base, d["stile"]).read_text("utf-8"))
     return br, pg
@@ -363,7 +374,7 @@ def monta(nome, muto=False):
                     lavori.append((dati, n, f"{tmp}/f{i}.mp4"))
                     sopra.append((f"{tmp}/f{i}.mp4", s, base, formato, n, v, brucia))
                 else:
-                    pg.screenshot(path=f"{tmp}/fondo.png")
+                    scatta(pg, path=f"{tmp}/fondo.png")
                     scena_file(f"{tmp}/fondo.png", s, base, formato, n, v, brucia)
             elif d.get("movimento"):
                 lavori.append((dati, n, v))
@@ -390,7 +401,7 @@ def monta(nome, muto=False):
             if not pg.evaluate("d=>prepara(d)", {"tipo": "miniatura", "formato": formato, "colore": d.get("colore"),
                                                  **(d.get("miniatura") or {"titolo": d["titolo"]})}):
                 avvisi.append("miniatura: testo troppo lungo")
-            pg.screenshot(path=f"{tmp}/miniatura.jpg", type="jpeg", quality=92)
+            scatta(pg, path=f"{tmp}/miniatura.jpg", type="jpeg", quality=92)
         br.close()
 
         Path(f"{tmp}/l.txt").write_text("".join(f"file '{p}'\n" for p in pezzi))

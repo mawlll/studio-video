@@ -21,6 +21,7 @@ def origini(testo):
 
 ORIGINI = origini(os.environ.get("ORIGINE") or "http://127.0.0.1:8790,http://[::1]:8790")
 BISCOTTO, NOTO = "__Host-pannello", "__Host-dispositivo"
+CASA = {x[7:] for x in ORIGINI if re.fullmatch(r"http://(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?", x)}
 STATICI = {p.name: p.read_bytes() for p in (Path(__file__).parent / "statici").iterdir()}
 TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml"}
 NOTI = re.compile(r"/(accesso|azione|conferma(/[\w-]{32})?|lettura|numeri|aiuto|esci|stato\.json|favicon\.ico|v/[^/]+|f/[^/]+/[^/]+|s/[^/]+|(account|collegamenti|scrivi)(/[\w/.-]*)?|ai/[^/]+)?|"
@@ -114,6 +115,22 @@ def biscotto(h, nome):
     return v[0] if len(v) == 1 else None
 
 
+def di_casa(h):
+    """Richiesta in http da questo computer: Safari li' rifiuta i cookie Secure. Al primo segno di un tunnel o di un altro sito: no."""
+    o = h.get("host", [""])[0].lower()
+    return (o in CASA and len(h["host"]) == 1 and h.get("origin", ["http://" + o]) == ["http://" + o]
+            and not any(k.startswith(("cf-", "x-forwarded-", "x-real-")) or k in ("cdn-loop", "forwarded", "via") for k in h))
+
+
+def nomi(nome, casa):
+    """Con che nomi si cerca un cookie. In casa vale anche quello Secure: un browser che lo manda l'ha avuto da qui."""
+    return [nome.replace("__Host-", "casa-"), nome] if casa else [nome]
+
+
+def scritto(nome, x, dura, casa):
+    return f"{nomi(nome, casa)[0]}={x}; Path=/; Max-Age={dura}; {'' if casa else 'Secure; '}HttpOnly; SameSite=Strict"
+
+
 def limiti(via):
     """Quanto puo' pesare il modulo di questo indirizzo: byte, secondi per mandarlo, campi (quello dei testi del canale ne usa 8)."""
     return (400_000, 20, 1200) if via == "/scrivi/foglio" else (60_000 if via == "/scrivi/copione" else canale_web.tetto(via), 10, 16)
@@ -152,7 +169,8 @@ class Cancello:
     async def decidi(self, scope, receive):
         h, chi = chi_e(scope)
         via, posta = scope["path"], scope["method"] == "POST"
-        s = accesso.sessione(biscotto(h, BISCOTTO))
+        casa = scope["casa"] = di_casa(h)
+        s = next(filter(None, (accesso.sessione(biscotto(h, x)) for x in nomi(BISCOTTO, casa))), None)
         if s and via != "/robots.txt":
             if not (file_ if via.startswith(("/f/", "/s/", "/c/")) else dentro).passa(s[0]):
                 evento("troppe", chi)
@@ -187,9 +205,9 @@ class Cancello:
             if not NOTI.fullmatch(via) or scope["method"] not in ("GET", "HEAD", "POST"):
                 evento("sonda", chi)
             return porta()
-        return await self.entra(h, chi, receive)
+        return await self.entra(h, chi, receive, casa)
 
-    async def entra(self, h, chi, receive):
+    async def entra(self, h, chi, receive, casa):
         if not all(tentativi.passa(*k) for k in chi["freni"]):
             evento("troppe", chi)
             return avviso(429, "Troppe richieste", "Aspetta un minuto e ricarica.")
@@ -197,7 +215,7 @@ class Cancello:
             evento("origine_negata", chi)
             return avviso(403, "Richiesta rifiutata", "Non arriva da questa pagina.")
         # chi da qui e' gia' entrato salta i freni che contano tutti insieme; restano i suoi, per IP e per dispositivo
-        noto, ip = accesso.dispositivo(biscotto(h, NOTO)), chi["freni"][0][0]
+        noto, ip = next(filter(None, (accesso.dispositivo(biscotto(h, x)) for x in nomi(NOTO, casa))), None), chi["freni"][0][0]
         if noto and colpi.pieno(noto):
             noto = None
         if in_lettura.count(ip) >= 2 or len(in_lettura) >= 20 and not noto:      # moduli lenti: non devono occupare i posti di chi e' dentro
@@ -231,13 +249,13 @@ class Cancello:
             return porta(401, "Nome, password o codice non giusti. Ogni codice vale una volta sola.")
         evento("accesso_riuscito", chi)
         r = RedirectResponse("/", 303)
-        biscotti(r, c)
+        biscotti(r, c, casa)
         return r
 
 
-def biscotti(r, c):
+def biscotti(r, c, casa):
     for nome, x, dura in (NOTO, c[1], DISPOSITIVO), (BISCOTTO, c[0], DURATA):
-        r.headers.append("set-cookie", f"{nome}={x}; Path=/; Max-Age={dura}; Secure; HttpOnly; SameSite=Strict")
+        r.headers.append("set-cookie", scritto(nome, x, dura, casa))
 
 
 # --- coda
@@ -467,7 +485,7 @@ def stato(req):
 def esci(req):
     accesso.esci(req.scope["sessione"])
     r = RedirectResponse("/", 303)
-    r.headers["set-cookie"] = f"{BISCOTTO}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"
+    r.headers["set-cookie"] = scritto(BISCOTTO, "", 0, req.scope["casa"])
     return r
 
 

@@ -59,37 +59,13 @@ jobs:
         if: always()
         run: |
           for x in collaudo collaudo_ai collaudo_tg collaudo_punti collaudo_canale collaudo_cartelle; do
-            docker run --rm --network none -e SICUREZZA_LOG=/tmp/s.log -e AVVISI_ERRORI=false -v "$PWD/tests:/tests:ro" --entrypoint python youtube-studio:latest /tests/$x.py >$x.log 2>&1; echo "$x uscita $? $(tail -1 $x.log)"; grep -m5 ROSSO $x.log || true; done
+            docker run --rm --network none -e SICUREZZA_LOG=/tmp/s.log -e AVVISI_ERRORI=false -v "$PWD/tests:/tests:ro" --entrypoint python youtube-studio:latest /tests/$x.py >$x.log 2>&1 && c=0 || { c=$?; brutto=1; }; echo "$x uscita $c $(tail -1 $x.log)"; grep -m5 ROSSO $x.log || true; done; exit ${brutto:-0}
       - name: spegni
         if: always()
         run: /bin/bash avvia.sh ferma; docker compose -f compose.pannello.yml logs --tail 15 2>&1 | tail -60
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "esito-${{ matrix.os }}", path: "foto_*.png\nuscite/esempio_short/video.mp4\ncollaudo*.log\nstato.txt", retention-days: 3 }
-  porte:
-    runs-on: macos-15-intel
-    timeout-minutes: 15
-    steps:
-      - name: Docker sul Mac (colima)
-        run: |
-          sw_vers; uname -m; /bin/bash --version | head -1; sysctl -n hw.ncpu hw.memsize
-          sudo mkdir -p /usr/local/bin; mkdir -p ~/.docker/cli-plugins; cd "$RUNNER_TEMP"
-          curl -fsSL https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-x86_64.tar.gz | sudo tar xz -C /usr/local &
-          curl -fsSL https://download.docker.com/mac/static/stable/x86_64/docker-29.10.2.tgz | tar xz &
-          curl -fsSL -o colima https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-x86_64 &
-          curl -fsSL -o ~/.docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-darwin-x86_64 &
-          curl -fsSL -o ~/.docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-amd64 &
-          wait; sudo install -m 755 colima docker/docker /usr/local/bin/; chmod +x ~/.docker/cli-plugins/*
-          colima start --vm-type vz --cpu 4 --memory 9 --disk 40 || (tail -40 ~/.colima/_lima/colima/*.log; false)
-      - name: quale porta arriva sul Mac
-        run: |
-          docker network create --ipv6 --ipv4=false --subnet fd13:4156:2ad5:9::/64 sei
-          docker run -d --name a --network sei -p '[::1]:9001:8000' python:3.13-alpine python -m http.server 8000 --bind ::
-          docker run -d --name b --network sei -p '127.0.0.1:9002:8000' python:3.13-alpine python -m http.server 8000 --bind ::
-          docker run -d --name c -p '127.0.0.1:9003:8000' python:3.13-alpine python -m http.server 8000 --bind ::
-          docker ps --format '{{.Names}} {{.Ports}}'
-          for n in 1 2 3 4 5 6; do sleep 5; echo "giro $n"; for p in 9001 9002 9003; do for h in 127.0.0.1 '[::1]'; do curl -gs -m 3 -o /dev/null -w "%{http_code} $h:$p\n" "http://$h:$p/" || true; done; done; done
-          lsof -nP -iTCP -sTCP:LISTEN | grep -E '900[123]' || true; colima ssh -- sudo ss -ltnp | grep -E '900[123]' || true
   mac_silicon:
     runs-on: macos-15
     timeout-minutes: 20
