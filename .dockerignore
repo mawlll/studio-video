@@ -1,0 +1,12 @@
+.git/
+segreti/
+segreti_pannello/
+segreti_collegamenti/
+progetti/
+uscite/
+conti/
+.env
+*.md
+coda/
+cartelle.elenco*
+compose.cartelle*.yml*

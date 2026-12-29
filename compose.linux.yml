@@ -1,0 +1,6 @@
+# Solo per Docker Engine su Linux (senza Docker Desktop): lo aggiunge avvia.sh da solo.
+# La rete della pagina ha soltanto IPv6 e li' Docker Engine, senza dire niente, non pubblica la porta su 127.0.0.1.
+# Si pubblica quindi su [::1], che e' sempre e solo questo computer.
+services:
+  pannello:
+    ports: ["[::1]:${STUDIO_PORTA:-8790}:8000"]

@@ -1,0 +1,28 @@
+# Segreti e impostazioni: mai nel repository
+.env
+.env.*
+!.env.example
+segreti*/*
+client*.json
+*.pem
+*.key
+# Dati di chi lo usa
+uscite/*
+conti/*
+coda/*/*
+progetti/*
+!progetti/esempio_short/
+!progetti/esempio_lungo/
+cartelle.elenco*
+compose.cartelle*.yml*
+!**/.gitkeep
+# Avanzi
+*.mp4
+*.mkv
+*.part
+*.log
+__pycache__/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

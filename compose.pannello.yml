@@ -1,0 +1,177 @@
+# Dashboard: si accende con avvia.ps1 o avvia.sh. A mano, su Linux con Docker Engine serve anche «-f compose.linux.yml»: senza, la pagina resta senza porta
+# pannello  = la pagina, unica che ascolta (solo su questo PC, fuori ci pensa il tunnel); NON vede i segreti del canale
+# operaio   = YouTube, Telegram e servizi AI, da un elenco chiuso; vede i segreti del canale e le chiavi dei collegamenti, non quelli della pagina. Nessuna porta
+# montatore = monta i video: nessuna rete, nessun segreto. Lavora solo quando glielo dice l'operaio, che aspetta: una azione per volta
+# avvisi    = errori gravi su Telegram, in privato; muto finche' in .env mancano AVVISI_ID (il tuo numero), AVVISI_TOKEN e AVVISI_CASA
+# Prima volta: avvia.ps1 o avvia.sh (crea le cartelle, chiede la password); il codice a 6 cifre e' facoltativo (avvia codice, o pagina Account)
+# Facoltativi in .env, spiegati uno per uno in .env.example: ORIGINE (indirizzo della pagina se passa da un tunnel, es. https://studio.example.com), TITOLO (il nome scritto in alto nella pagina), OLLAMA_URL, OLLAMA_MODELLO, LOCALI (altri programmi sul PC),
+# TG_CANALE (@canale o numero: senza, i post non partono e non si tolgono), FUSO,
+# TETTO_MASSIMO_GIORNO e TETTO_MASSIMO_MESE (dollari, per tutte le chiavi messe dalla pagina insieme: 5 e 20), AVVISI_CASA (questa cartella, percorso intero: senza, gli avvisi restano muti)
+name: youtube_pannello
+x-base: &base
+  user: "${STUDIO_UID:-1000}:${STUDIO_GID:-1000}"
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 5m, max-file: "3" } }
+services:
+  sposta_accesso:                        # un attimo a ogni accensione, poi finisce: porta segreti/pannello.json in segreti_pannello/
+    <<: *base
+    image: ${STUDIO_IMMAGINE_PANNELLO:-youtube-pannello:latest}
+    build: ./pannello
+    restart: "no"
+    network_mode: none
+    entrypoint: ["python", "/strumenti/password_pannello.py", "sposta"]
+    pids_limit: 32
+    mem_limit: 128m
+    cpus: 1
+    environment: { HOME: /tmp, PANNELLO_FILE: /segreti_pannello/pannello.json }
+    volumes:
+      - ./strumenti:/strumenti:ro
+      - ./segreti:/segreti
+      - ./segreti_pannello:/segreti_pannello
+  pannello:
+    <<: *base
+    image: ${STUDIO_IMMAGINE_PANNELLO:-youtube-pannello:latest}
+    build: ./pannello
+    depends_on: { sposta_accesso: { condition: service_completed_successfully } }
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    pids_limit: 128
+    mem_limit: 384m
+    cpus: 1
+    environment:
+      HOME: /tmp
+      ORIGINE: "http://127.0.0.1:${STUDIO_PORTA:-8790},http://[::1]:${STUDIO_PORTA:-8790},${ORIGINE:-}"      # in piu': ORIGINE in .env, se la pagina ha un indirizzo suo
+      ASCOLTA: "::"
+      TITOLO: "${TITOLO:-}"              # il nome scritto in alto
+      SICUREZZA_LOG: /coda/sicurezza/pannello.log
+      ERRORI_LOG: /coda/sicurezza/errori_pannello.log
+      AVVISI: /coda/avvisi
+      AVVISI_ERRORI: "${AVVISI_ERRORI:-}"
+    ports: ["127.0.0.1:${STUDIO_PORTA:-8790}:8000"]
+    networks: [sola]
+    volumes:
+      # se pannello.json manca o e' rotto non entra nessuno: password_pannello.py
+      # scrivibile perche' «Account» cambia password e codice: li' dentro c'e' solo pannello.json, nessun segreto del canale
+      - ./segreti_pannello:/segreti
+      - ./progetti:/progetti:ro
+      - ./uscite:/uscite:ro
+      - ./coda/richieste:/coda/richieste
+      - ./coda/sicurezza:/coda/sicurezza
+      - ./coda/avvisi/pannello:/coda/avvisi
+      - ./coda/esiti:/coda/esiti:ro      # la pagina non puo' riscrivere cosa e' gia' stato fatto
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://[::1]:8000/robots.txt', timeout=4)"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+  operaio:
+    <<: *base
+    network_mode: bridge                 # rete di base: non ascolta niente e cosi' non sta insieme alla pagina
+    image: ${STUDIO_IMMAGINE:-youtube-studio:latest}     # si costruisce con compose.yml
+    pull_policy: never
+    entrypoint: ["python", "/pannello/operaio.py"]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1
+    stop_grace_period: 2m                # lascia finire l'azione in corso; se non basta l'esito e' «incerto»
+    extra_hosts: ["host.docker.internal:host-gateway"]      # i modelli sul PC; su Windows e Mac Docker lo mette gia' da solo
+    environment:
+      HOME: /tmp
+      ERRORI_LOG: /coda/esiti/errori_operaio.log
+      AVVISI: /coda/avvisi
+      AVVISI_ERRORI: "${AVVISI_ERRORI:-}"
+      COLLEGAMENTI: /segreti_collegamenti
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_API_KEY_PAGAMENTO: "${GEMINI_API_KEY_PAGAMENTO:-}"
+      GEMINI_TETTO_GIORNO: "${GEMINI_TETTO_GIORNO:-0.50}"
+      CONTI: /conti
+      TETTO_MASSIMO_GIORNO: "${TETTO_MASSIMO_GIORNO:-5}"
+      TETTO_MASSIMO_MESE: "${TETTO_MASSIMO_MESE:-20}"
+      OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
+      OLLAMA_MODELLO: "${OLLAMA_MODELLO:-}"
+      LOCALI: "${LOCALI:-}"
+      TG_CANALE: "${TG_CANALE:-}"
+      FUSO: "${FUSO:-Europe/Rome}"
+    volumes:
+      - ./pannello:/pannello:ro
+      - ./progetti:/progetti             # ci scrive solo i testi salvati da «Scrivi» (app/bozza.py)
+      - ./uscite:/uscite
+      - ./segreti:/segreti
+      - ./segreti_collegamenti:/segreti_collegamenti
+      - ./conti:/conti                   # registri delle spese: solo qui e in «voce». Il montatore, che legge riprese altrui, non li vede
+      - ./coda/richieste:/coda/richieste
+      - ./coda/esiti:/coda/esiti
+      - ./coda/montaggio:/coda/montaggio
+      - ./coda/avvisi/operaio:/coda/avvisi
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,time; assert time.time() - json.load(open('/coda/esiti/battito.json'))['ora'] < 60"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+  montatore:
+    <<: *base
+    network_mode: none
+    image: ${STUDIO_IMMAGINE:-youtube-studio:latest}
+    pull_policy: never
+    entrypoint: ["python", "/pannello/montatore.py"]
+    tmpfs: ["/tmp:size=1g,mode=1777"]
+    pids_limit: 2048
+    # Con 8 processori un video animato di pochi minuti sta sotto i 4 GB; con molti di piu' la memoria puo' triplicare.
+    # cpu_quota e non cpus: su un PC con meno processori cpus rifiuta di partire
+    mem_limit: 6g
+    memswap_limit: 6g
+    cpu_period: 100000
+    cpu_quota: 800000
+    stop_grace_period: 2m
+    environment: { HOME: /tmp, ERRORI_LOG: /coda/montaggio/errori_montatore.log, AVVISI: /coda/avvisi, AVVISI_ERRORI: "${AVVISI_ERRORI:-}" }
+    volumes:
+      - ./pannello:/pannello:ro
+      - ./progetti:/progetti:ro
+      - ./uscite:/uscite
+      - ./coda/montaggio:/coda/montaggio
+      - ./coda/avvisi/montatore:/coda/avvisi
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,time; assert time.time() - json.load(open('/coda/montaggio/battito.json'))['ora'] < 60"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+  avvisi:
+    <<: *base
+    image: ${STUDIO_IMMAGINE_PANNELLO:-youtube-pannello:latest}
+    build: ./pannello
+    network_mode: bridge
+    entrypoint: ["python", "/pannello/avvisi.py"]
+    tmpfs: ["/tmp:size=1m,mode=1777"]
+    pids_limit: 32
+    mem_limit: 96m
+    cpus: 0.5
+    environment:
+      HOME: /tmp
+      ERRORI_LOG: /coda/avvisi/errori_avvisi.log
+      AVVISI: /coda/avvisi
+      AVVISI_ERRORI: "${AVVISI_ERRORI:-}"
+      AVVISI_ID: "${AVVISI_ID:-}"
+      AVVISI_TOKEN: "${AVVISI_TOKEN:-}"
+      AVVISI_CASA: "${AVVISI_CASA:-}"    # una copia della cartella, .env compreso, ha un altro percorso: resta muta da sola
+    volumes:
+      - ./coda/avvisi:/coda/avvisi
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time; assert time.time() - os.stat('/tmp/vivo').st_mtime < 120"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+networks:
+  # Solo per la pagina, e solo IPv6: una porta pubblicata si raggiunge anche dalle altre reti Docker, con qualunque IP inventato e
+  # indistinguibile dal tunnel. Gli altri container hanno solo IPv4: non hanno strada. Non dare IPv6 alle altre reti
+  sola:
+    enable_ipv4: false
+    enable_ipv6: true
+    ipam: { config: [{ subnet: "${STUDIO_RETE:-fd13:4156:2ad5:1::/64}" }] }

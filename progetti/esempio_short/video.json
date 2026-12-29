@@ -1,0 +1,5 @@
+{"formato":"short","lingua":"it","titolo":"Esempio short","descrizione":"Prova del sistema.","tag":["prova"],"colore":"#ffb000",
+"scene":[
+{"tipo":"titolo","titolo":"Un video da un file di testo","sotto":"Prova del formato verticale","voce":"Questo video nasce da un file di testo."},
+{"tipo":"elenco","titolo":"Cosa fa","punti":["Scene e scritte","Riprese dello schermo","Voce e sottotitoli"],"voce":"Mette insieme scene, riprese dello schermo, voce e sottotitoli."},
+{"tipo":"codice","titolo":"Un comando solo","codice":"docker compose run --rm studio monta esempio_short","voce":"Basta un comando solo."}]}

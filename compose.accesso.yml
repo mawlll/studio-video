@@ -1,0 +1,24 @@
+# Sceglie password e codice a 6 cifre (facoltativo) della dashboard dentro un container senza rete: sul PC non serve Python.
+# segreti/ serve solo a spostare l'accesso creato da una versione precedente (segreti/pannello.json), se c'e'.
+# Lo usano avvia.ps1 e avvia.sh; nessun servizio da tenere acceso.
+name: youtube_accesso
+services:
+  accesso:
+    image: ${STUDIO_IMMAGINE:-youtube-studio:latest}
+    pull_policy: never
+    user: "${STUDIO_UID:-1000}:${STUDIO_GID:-1000}"
+    network_mode: none
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    environment: { HOME: /tmp, LANG: C.UTF-8, PANNELLO_FILE: /segreti_pannello/pannello.json }
+    entrypoint: ["python"]
+    command: ["--version"]
+    volumes:
+      - { type: bind, source: ./segreti, target: /segreti, bind: { create_host_path: false } }
+      - { type: bind, source: ./segreti_pannello, target: /segreti_pannello, bind: { create_host_path: false } }
+      - { type: bind, source: ./strumenti, target: /strumenti, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: ./pannello, target: /pannello, read_only: true, bind: { create_host_path: false } }      # solo per qr.py, il disegno del codice

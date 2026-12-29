@@ -1,0 +1,6 @@
+{"formato":"lungo","lingua":"it","titolo":"Esempio lungo","descrizione":"Prova del sistema.","tag":["prova"],"colore":"#4cc38a",
+"miniatura":{"titolo":"Tutorial di prova","sotto":"Formato orizzontale"},
+"scene":[
+{"tipo":"titolo","titolo":"Tutorial di prova","sotto":"Formato orizzontale con capitoli","capitolo":"Inizio","secondi":10,"voce":"Benvenuto in questa prova."},
+{"tipo":"elenco","titolo":"I passi","punti":["Copione","Riprese","Montaggio","Caricamento privato"],"capitolo":"I passi","secondi":10,"voce":"I passi sono quattro."},
+{"tipo":"codice","titolo":"Il comando","codice":"docker compose build\ndocker compose run --rm studio monta esempio_lungo","capitolo":"Il comando","secondi":10,"voce":"E questo e' il comando."}]}

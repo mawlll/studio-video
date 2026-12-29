@@ -1,0 +1,20 @@
+# Fa arrivare a Ollama SOLO i container della rete di base di Docker. Ollama resta su 127.0.0.1, dalla rete di casa non si entra.
+# 172.17.0.1: se diverso, docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'
+# Si mette cosi' (con sudo): copiare questo file e ollama-docker.service in /etc/systemd/system/, poi
+#   systemctl daemon-reload && systemctl enable --now ollama-docker.socket
+[Unit]
+Description=Ollama per i container Docker
+After=docker.service
+Wants=docker.service
+# Senza le righe di serie: un socket normale parte prima di docker.service e si forma un giro, systemd ne toglie un pezzo a caso
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Socket]
+ListenStream=172.17.0.1:11434
+BindToDevice=docker0
+FreeBind=true
+
+[Install]
+WantedBy=multi-user.target

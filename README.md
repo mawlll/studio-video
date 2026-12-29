@@ -1,0 +1,73 @@
+# Studio Video
+
+Turn a text file into a finished video, on your own computer. Shorts (1080x1920) and long tutorials (1920x1080), with a private web dashboard to edit, upload to YouTube and post to Telegram. Everything runs in Docker.
+
+The program, the dashboard and the guides are in Italian.
+
+## What it does
+
+- Builds videos from a `video.json`: title cards, lists, code, clips, images, voice, subtitles, music, thumbnail, chapters.
+- Uploads to YouTube, always as private. Going public takes a separate confirmation.
+- Edits titles, descriptions and tags of your channel, with a preview and the old text kept.
+- Posts videos to a Telegram channel and removes them.
+- Writes scripts and translations with the AI service you choose (Gemini, OpenAI, Claude, Grok, DeepSeek, Ollama or an OpenAI-compatible local server), with spending limits.
+- Shows channel numbers from YouTube Analytics.
+
+Building a video needs no account and no key. YouTube, Telegram and AI are optional.
+
+## Requirements
+
+- Docker 28 or later with Compose 2.34 or later (Docker Desktop on Windows and Mac, Docker Engine or Desktop on Linux)
+- About 10 GB of free disk space, and internet access for the first build
+
+## Download
+
+On this GitHub page press **Code**, then **Download ZIP**, and extract it. Or, with Git: `git clone` followed by the address of this page, then `cd studio-video`. The project folder is the one that contains `avvia.ps1` and `avvia.sh`.
+
+## Start
+
+Windows (PowerShell, in the project folder):
+
+    powershell -ExecutionPolicy Bypass -File .\avvia.ps1
+
+Linux and Mac:
+
+    bash avvia.sh
+
+The script builds the images, asks for a dashboard user name and password, then opens http://127.0.0.1:8790 (http://[::1]:8790 on Linux with Docker Engine). The page is reachable only from your computer.
+
+Build the ready-made example, voice included:
+
+    powershell -ExecutionPolicy Bypass -File .\avvia.ps1 esegui studio monta esempio_short
+    bash avvia.sh esegui studio monta esempio_short
+
+The result is `uscite/esempio_short/video.mp4`.
+
+## What has been tested
+
+| | Status |
+|---|---|
+| Windows with Docker Desktop | Tested |
+| Linux with Docker Engine | Tested inside a test container, not on a separate machine |
+| Mac, Intel and Apple Silicon | **Never tested** |
+| YouTube upload, Telegram posts | Tested with the real services |
+| Editing channel texts, making a video private and removing a Telegram post from the dashboard | Tested only against fake servers |
+| Gemini voice, Ollama | Tested with the real service |
+| Gemini text, OpenAI, Claude, Grok, DeepSeek | Tested only against fake servers, never with a real key |
+| Error alerts on Telegram | Tested only against a fake server |
+
+## Guides (in Italian)
+
+- [INSTALLA.md](INSTALLA.md): installation step by step, common problems
+- [LEGGIMI.md](LEGGIMI.md): every command and the `video.json` format
+- [SICUREZZA.md](SICUREZZA.md): who sees what, and the known limits. Read it before opening the dashboard to the internet
+- [.env.example](.env.example): every setting explained
+- [guide_servizi/](guide_servizi/): how to get the keys of each service
+
+Never publish `.env`, `segreti*/` or `conti/`: they hold your keys and your spending records.
+
+## License
+
+[GPL-3.0](LICENSE). Fonts and other third-party parts: [licenze/TERZE_PARTI.md](licenze/TERZE_PARTI.md).
+
+YouTube, Telegram and the AI services belong to their owners. This project is not affiliated with them.

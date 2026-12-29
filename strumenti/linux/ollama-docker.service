@@ -1,0 +1,10 @@
+[Unit]
+Description=Ponte verso Ollama su 127.0.0.1
+Requires=ollama-docker.socket
+After=ollama-docker.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:11434
+DynamicUser=true
+PrivateTmp=true
+NoNewPrivileges=true

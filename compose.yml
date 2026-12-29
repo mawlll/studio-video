@@ -1,0 +1,39 @@
+# studio = monta i video, SENZA rete. voce = Gemini TTS, vede solo le chiavi (.env e segreti_collegamenti/). youtube = parla con Google, unico che vede segreti/.
+name: youtube_studio
+x-base: &base
+  image: ${STUDIO_IMMAGINE:-youtube-studio:latest}
+  build: .
+  user: "${STUDIO_UID:-1000}:${STUDIO_GID:-1000}"
+  read_only: true
+  tmpfs: ["/tmp:size=1g,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 2048
+  environment: { HOME: /tmp }
+services:
+  studio:
+    <<: *base
+    network_mode: none
+    volumes:
+      - ./progetti:/progetti
+      - ./uscite:/uscite
+  voce:
+    <<: *base
+    entrypoint: ["python", "/app/voce.py"]
+    environment: { HOME: /tmp, COLLEGAMENTI: /segreti_collegamenti, GEMINI_API_KEY: "${GEMINI_API_KEY:-}", GEMINI_API_KEY_PAGAMENTO: "${GEMINI_API_KEY_PAGAMENTO:-}", GEMINI_TETTO_GIORNO: "${GEMINI_TETTO_GIORNO:-0.50}",
+                   CONTI: /conti, TETTO_MASSIMO_GIORNO: "${TETTO_MASSIMO_GIORNO:-5}", TETTO_MASSIMO_MESE: "${TETTO_MASSIMO_MESE:-20}" }
+    network_mode: bridge   # rete di base: niente reti nuove, che consumano gli indirizzi di Docker
+    volumes:
+      - ./progetti:/progetti
+      - ./conti:/conti                                       # registri delle spese: qui il montatore non arriva
+      - ./segreti_collegamenti:/segreti_collegamenti:ro      # chiavi Gemini messe dalla pagina Collegamenti
+  youtube:
+    <<: *base
+    entrypoint: ["python", "/app/youtube.py"]
+    network_mode: bridge
+    environment: { HOME: /tmp, COLLEGAMENTI: /segreti_collegamenti, TG_CANALE: "${TG_CANALE:-}" }
+    volumes:
+      - ./progetti:/progetti:ro
+      - ./uscite:/uscite
+      - ./segreti:/segreti
+      - ./segreti_collegamenti:/segreti_collegamenti:ro      # il bot messo dalla pagina, per tg.py

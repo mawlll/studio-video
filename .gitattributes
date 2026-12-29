@@ -1,0 +1,20 @@
+# A capo LF ovunque: con i CRLF di Windows gli script e i container Linux non partono.
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.conf text eol=lf
+*.json text eol=lf
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+# PowerShell 5.1: CRLF. Gli accenti li capisce solo se il file comincia con il BOM UTF-8, che git conserva.
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.mp3 binary
+*.wav binary
+*.mp4 binary
