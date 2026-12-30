@@ -180,7 +180,7 @@ class Accesso:
             self.sessioni = {}
             return True
 
-    async def entra(self, utente, password, cifre, noto=None):
+    async def entra(self, utente, password, cifre, noto=None, casa=False):
         """(cookie, cookie del dispositivo), None se rifiutato, False se ci sono gia' troppi calcoli in fila."""
         if self.in_attesa >= (8 if noto else 6):          # due posti restano a chi e' gia' entrato da quel dispositivo
             return False
@@ -189,35 +189,35 @@ class Accesso:
             a = await asyncio.to_thread(self._controlla, utente, password, cifre)
         finally:
             self.in_attesa -= 1
-        return self.rilascia(a, noto) if a else None
+        return self.rilascia(a, noto, casa) if a else None
 
-    def rilascia(self, a, noto=None):
-        """(cookie, cookie del dispositivo) nuovi."""
+    def rilascia(self, a, noto=None, casa=False):
+        """(cookie, cookie del dispositivo) nuovi. `casa` = dati in http su questo computer: firma diversa, fuori non valgono nemmeno con l'altro nome."""
         s, scade = secrets.token_hex(32), int(time.time()) + DURATA
         self.sessioni = {k: v for k, v in self.sessioni.items() if v > time.time()}
         while len(self.sessioni) >= 10:
             self.sessioni.pop(next(iter(self.sessioni)))
         self.sessioni[s] = scade
         d, fino = noto or secrets.token_hex(16), int(time.time()) + DISPOSITIVO
-        return f"{s}.{scade}.{self._firma(a, 'cookie', s, scade)}", f"{d}.{fino}.{self._firma(a, 'dispositivo', d, fino)}"
+        return f"{s}.{scade}.{self._firma(a, 'cookie' + '-casa' * casa, s, scade)}", f"{d}.{fino}.{self._firma(a, 'dispositivo' + '-casa' * casa, d, fino)}"
 
     @staticmethod
     def _firma(a, uso, s, scade):
         return hmac.new(a["chiave"], f"{uso}|{s}|{scade}".encode(), "sha256").hexdigest()
 
-    def sessione(self, cookie):
+    def sessione(self, cookie, casa=False):
         """(sessione, gettone dei moduli) oppure None."""
         m = re.fullmatch(r"([0-9a-f]{64})\.([0-9]{10})\.([0-9a-f]{64})", cookie or "")
         a = leggi_accesso() if m else None
-        if not a or not hmac.compare_digest(self._firma(a, "cookie", m[1], m[2]), m[3]) or int(m[2]) <= time.time() or m[1] not in self.sessioni:
+        if not a or not hmac.compare_digest(self._firma(a, "cookie" + "-casa" * casa, m[1], m[2]), m[3]) or int(m[2]) <= time.time() or m[1] not in self.sessioni:
             return None
         return m[1], self._firma(a, "modulo", m[1], m[2])
 
-    def dispositivo(self, cookie):
+    def dispositivo(self, cookie, casa=False):
         """Chi da qui e' gia' entrato una volta. Non fa entrare: evita solo il freno messo per colpa degli altri."""
         m = re.fullmatch(r"([0-9a-f]{32})\.([0-9]{10})\.([0-9a-f]{64})", cookie or "")
         a = leggi_accesso() if m else None
-        return m[1] if a and hmac.compare_digest(self._firma(a, "dispositivo", m[1], m[2]), m[3]) and int(m[2]) > time.time() else None
+        return m[1] if a and hmac.compare_digest(self._firma(a, "dispositivo" + "-casa" * casa, m[1], m[2]), m[3]) and int(m[2]) > time.time() else None
 
     def esci(self, s):
         self.sessioni.pop(s, None)

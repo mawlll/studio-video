@@ -1,6 +1,6 @@
 """voce <progetto> | --credito: testi delle scene -> progetti/<nome>/voce/<impronta>.wav con Gemini TTS.
 Unico servizio che vede le chiavi. Un testo gia' letto non si rilegge: la quota gratuita e' di poche richieste al giorno."""
-import array, base64, fcntl, hashlib, http.client, json, os, re, struct, subprocess, sys, time, urllib.error, urllib.request, wave
+import array, base64, fcntl, hashlib, http.client, json, os, re, signal, struct, subprocess, sys, time, urllib.error, urllib.request, wave
 from pathlib import Path
 import chiavi as archivio, credito
 from ai import RETE
@@ -11,12 +11,18 @@ MODELLO, VOCE = "gemini-3.8-flash-tts", "Kore"
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
 # nessuna istruzione di stile: Gemini la legge ad alta voce
 GIRI = 4
-dormi = time.sleep
+FERMA = []                                    # chiesto di smettere: finisce la richiesta in corso, che puo' essere gia' pagata, e non ne fa altre
+
+
+def dormi(s):
+    fine = time.monotonic() + s
+    while not FERMA and (resta := fine - time.monotonic()) > 0:
+        time.sleep(min(.5, resta))
 
 
 class Finita(Exception):
-    def __init__(self, attesa, giorno, rifiutata=False, muta=False):      # muta = 429 senza dire quanto aspettare
-        self.attesa, self.giorno, self.rifiutata, self.muta = attesa, giorno, rifiutata, muta
+    def __init__(self, attesa, giorno, rifiutata=False, muta=False, vuota=False):      # muta = 429 senza dire quanto aspettare; vuota = credito a zero
+        self.attesa, self.giorno, self.rifiutata, self.muta, self.vuota = attesa, giorno, rifiutata, muta, vuota
 
 
 class Tetto(Exception):
@@ -65,6 +71,10 @@ def file_di(base, d, testo):
     return base / "voce" / (hashlib.sha256(k.encode()).hexdigest()[:20] + ".wav")
 
 
+SALDO = re.compile(r"(?i)credits? (?:are|is|has been|have been)? ?(?:depleted|exhausted)|prepa(?:id|y)\w* (?:credits?|balance)|insufficient (?:credits?|balance|funds)|credit balance")
+VUOTE = []                                    # chiavi col credito a zero
+
+
 class Vuota(Exception):
     """Richiesta partita (e forse contata da Google) ma senza audio buono."""
 
@@ -95,6 +105,9 @@ def chiedi(testo, voce, chiave):
             t = e.read().decode("utf-8", "replace")
         except (OSError, http.client.HTTPException):
             t = ""
+        if e.code == 402 or chiave in credito.PAGA and e.code in (403, 429) and SALDO.search(t):      # la chiave va bene: il saldo e' finito
+            credito.segna(chiave, rifiutata=402)
+            raise Finita(0, True, True, vuota=True)
         if e.code == 429:
             m = re.search(r"retry in (?:(\d+)h)?(?:(\d+)m)?([\d.]+)s", t)
             s = int(m[1] or 0) * 3600 + int(m[2] or 0) * 60 + float(m[3]) if m else 60
@@ -156,6 +169,8 @@ def _giri(testo, voce, vive, chiavi):
         for k in list(vive):
             if k not in vive:
                 continue
+            if FERMA:
+                raise Errore("lettura fermata")
             try:
                 return chiedi(testo, voce, k), ""
             except Tetto:
@@ -174,10 +189,12 @@ def _giri(testo, voce, vive, chiavi):
                     vive.remove(k)
                     if e.rifiutata:
                         chiavi.remove(k)
+                    if e.vuota and k not in VUOTE:
+                        VUOTE.append(k)
                 else:
                     attese[k] = e.attesa
         if not vive:
-            return None, vuoto if len(vuote) > 1 else "Gemini: chiavi finite per oggi o rifiutate. Le scene gia' lette restano: rilanciare domani"
+            return None, vuoto if len(vuote) > 1 else "Gemini: chiavi finite per oggi o rifiutate. Le scene gia' lette restano: rilanciare domani" + (". Chiave a pagamento: credito esaurito, ricaricarlo in AI Studio, Fatturazione" if VUOTE else "")
         if giro < GIRI - 1:
             dormi(min(attese[k] for k in vive) + 1)
     return None, "Gemini non risponde: riprovare piu' tardi" + (
@@ -187,7 +204,7 @@ def _giri(testo, voce, vive, chiavi):
 def una(testo, voce, chiavi):
     """Prima le gratuite, con le loro attese; quella a pagamento solo se nessuna gratuita ce la fa.
     Le gratuite «finite» si riprovano a ogni frase: un rifiuto non costa e a volte tornano buone nello stesso giorno."""
-    motivo = "Gemini: chiavi finite per oggi o rifiutate"
+    motivo = "Gemini: chiavi finite per oggi o rifiutate" + (". Chiave a pagamento: credito esaurito, ricaricarlo in AI Studio, Fatturazione" if VUOTE else "")
     for gruppo in ([k for k in chiavi if k not in credito.PAGA], [k for k in chiavi if k in credito.PAGA]):
         if gruppo:
             a, motivo = _giri(testo, voce, gruppo, chiavi)
@@ -290,6 +307,8 @@ def _genera(base, d, voce, chiavi, da_fare):
         f = file_di(base, d, t)
         if f.is_file():
             continue
+        if FERMA:
+            raise Errore("lettura fermata")
         a = leggi_voce(t, voce, chiavi)
         tmp = f.with_suffix(".part")
         try:
@@ -302,6 +321,7 @@ def _genera(base, d, voce, chiavi, da_fare):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: FERMA.append(1))
     try:
         chiavi = da_ambiente(os.environ)
     except Errore as e:
@@ -317,3 +337,4 @@ if __name__ == "__main__":
         sys.exit(f"ERRORE: {e}")
     finally:
         credito.mostra(chiavi)
+        print(f"SPESA: {credito.spesa_mia():.6f} dollari")      # la legge l'operaio

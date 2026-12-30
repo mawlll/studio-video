@@ -31,12 +31,18 @@ def sigilla(pubblica, chiave, servizio):
 import contextlib, fcntl, hashlib, ipaddress, re
 from pathlib import Path
 from urllib.parse import urlsplit
+import piano
 
 # cartella sua: la voce deve leggere queste chiavi senza vedere i segreti di YouTube
 SEGRETI = Path(os.environ.get("COLLEGAMENTI") or os.environ.get("SEGRETI", "/segreti"))
 # servizio: nome, ha un livello gratuito
-SERVIZI = {"gemini": ("Google Gemini", True), "openai": ("OpenAI", False), "claude": ("Claude", False), "grok": ("Grok", False),
-           "deepseek": ("DeepSeek", False), "telegram": ("Telegram", True)}
+SERVIZI = {"gemini": ("Google Gemini", True), "openai": ("OpenAI", False), "claude": ("Claude a consumo", False), "grok": ("Grok", False),
+           "deepseek": ("DeepSeek", False), "telegram": ("Telegram", True), "pixabay": ("Pixabay", True), "coverr": ("Coverr", True), "pexels": ("Pexels", True)}
+IMMAGINI = {"pixabay", "coverr", "pexels"}               # foto e clip per i video: app/immagini.py
+MUTI = {"telegram"} | IMMAGINI                           # non scrivono testi: niente conti, niente modelli, mai predefiniti
+FONTI_LIBERE = ("commons", "openverse", "controllo")     # senza chiave, accese di serie: qui si ricorda solo quali sono spente. «controllo» = le miniature a Gemini, app/occhio.py
+GOOGLE = r'^ya29\.|"ya29\.|refresh_token|^"?1//0|^4/0[\w-]'      # gettoni e codici di accesso di Google, non chiavi. Come pannello/collegamenti.py
+OPENAI = r'^eyJ[\w-]+\.[\w-]+\.|"auth_mode"|"id_token"|"account_id"|^rt_[\w-]{20}'      # accesso di un conto ChatGPT (gettoni o auth.json), non una chiave. Come pannello/collegamenti.py
 TETTO_GIORNO, TETTO_MESE = 0.50, 5.0      # dollari, di serie per ogni chiave a pagamento
 
 
@@ -54,7 +60,7 @@ def massimi():
 
 BUSTA_SCADE = 30 * 60
 STRANI = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u00ad\ud800-\udfff\U000e0000-\U000e007f]")      # anche mezzi caratteri e segni invisibili
-CAMPI = {"id", "servizio", "nome", "tipo", "creata", "ultime4", "tetto_giorno", "tetto_mese", "busta"}
+CAMPI = {"id", "servizio", "nome", "tipo", "creata", "ultime4", "tetto_giorno", "tetto_mese", "busta"}      # su disco si chiama ancora «ultime4», ma ne tiene 3
 
 
 class Errore(Exception):
@@ -130,7 +136,7 @@ def sigla(chiave):
 
 def riconosci(chiave):
     """Servizi possibili dal prefisso; vuoto = non si sa (DeepSeek non dichiara il suo)."""
-    for r, s in ((r"sk-ant-", ["claude"]), (r"xai-", ["grok"]), (r"AIza|AQ\.", ["gemini"]), (r"\d{6,}:[\w-]{30,}$", ["telegram"]),
+    for r, s in ((r"sk-ant-", ["claude"]), (r"xai-", ["grok"]), (r"AIza|AQ\.", ["gemini"]), (r"\d{6,}:[\w-]{30,}$", ["telegram"]), (r"\d{5,10}-[0-9a-f]{20,40}$", ["pixabay"]),
                  (r"sk-proj-", ["openai"]), (r"sk-", ["openai", "deepseek"])):
         if re.match(r, chiave):
             return s
@@ -142,7 +148,7 @@ def avviso(servizio, chiave):
     r = riconosci(chiave)
     if r and servizio not in r:
         return f"Questa sembra una chiave di {' o '.join(SERVIZI[x][0] for x in r)}, non di {SERVIZI[servizio][0]}: controllare."
-    if not r and servizio not in ("deepseek", "gemini"):
+    if not r and servizio not in ("deepseek", "gemini", "coverr", "pexels"):
         return f"Non ha la forma solita di una chiave di {SERVIZI[servizio][0]}: controllare di averla copiata tutta."
     return ""
 
@@ -152,6 +158,8 @@ def _leggi():
         d = json.loads((SEGRETI / "collegamenti.json").read_text("utf-8"))
         if not isinstance(d["chiavi"], list) or not all(isinstance(c, dict) and CAMPI <= set(c) and c["servizio"] in SERVIZI for c in d["chiavi"]):
             raise ValueError
+        for c in d["chiavi"]:
+            c["ultime4"] = str(c["ultime4"])[-3:]              # archivi di prima: ne tenevano 4
         return {"predefinita": d.get("predefinita"), "chiavi": d["chiavi"]}
     except FileNotFoundError:
         return {"predefinita": None, "chiavi": []}
@@ -174,7 +182,7 @@ def _tetto(x, mese=False):
 
 def _pagante(c):
     """Quello che vale per una chiave della pagina. Un archivio vecchio senza tetti prende quelli di serie."""
-    v = {k: c[k] for k in CAMPI - {"busta"}} | {"origine": "pagina", "pagata": c["tipo"] == "pagamento" or c.get("pagata") is True, "voce": c.get("voce") is True}
+    v = {k: c[k] for k in CAMPI - {"busta", "ultime4"}} | {"ultime3": c["ultime4"], "origine": "pagina", "pagata": c["tipo"] == "pagamento" or c.get("pagata") is True, "voce": c.get("voce") is True}
     if c["tipo"] == "pagamento":
         for k, serie, massimo in zip(("tetto_giorno", "tetto_mese"), (TETTO_GIORNO, TETTO_MESE), massimi()):
             v[k] = min(serie if c[k] is None else c[k], massimo)
@@ -211,7 +219,7 @@ def _da_file():
 
     def metti(servizio, tipo, chiave, nome, giorno=None):
         if chiave and all(chiave != c for _, c in r):
-            r.append(({"id": sigla(chiave), "servizio": servizio, "nome": nome, "tipo": tipo, "creata": None, "ultime4": chiave[-4:],
+            r.append(({"id": sigla(chiave), "servizio": servizio, "nome": nome, "tipo": tipo, "creata": None, "ultime3": chiave[-3:],
                        "tetto_giorno": giorno, "tetto_mese": None, "origine": "file"}, chiave))
     paga = [x.strip() for x in os.environ.get("GEMINI_API_KEY_PAGAMENTO", "").split(",") if x.strip()]
     try:
@@ -254,7 +262,7 @@ def locali():
         if u.strip() and (u := _indirizzo(u)):
             nome = STRANI.sub("", nome).strip()[:40] or "Locale"
             r.append({"id": "ollama" if servizio == "ollama" else "locale-" + sigla(nome), "servizio": servizio, "nome": nome, "tipo": "locale",
-                      "creata": None, "ultime4": "", "tetto_giorno": None, "tetto_mese": None, "origine": "ambiente", "url": u})
+                      "creata": None, "ultime3": "", "tetto_giorno": None, "tetto_mese": None, "origine": "ambiente", "url": u})
     return r
 
 
@@ -269,7 +277,7 @@ def canale():
 def _tutte(d):
     da_file = [v for v, _ in _da_file()]
     visti = {v["id"] for v in da_file}
-    return da_file + [_pagante(c) for c in d["chiavi"] if c["id"] not in visti] + locali()
+    return da_file + [_pagante(c) for c in d["chiavi"] if c["id"] not in visti] + locali() + piano.voce()
 
 
 def elenco():
@@ -322,6 +330,12 @@ def aggiungi(servizio, nome, tipo, busta, tetto_giorno=None, tetto_mese=None, pr
         chiave = chiave.strip() if isinstance(chiave, str) else ""
         if not re.fullmatch(r"[\x21-\x7e]{8,400}", chiave):
             raise Errore("Chiave non valida: incollarla intera, senza spazi in mezzo.")
+        if re.search(r"sk-ant-o[ar]t", chiave):
+            raise Errore("Questo è l'accesso di un abbonamento Claude, non una chiave: qui non si incolla mai. L'abbonamento si collega dal PC.")
+        if re.search(OPENAI, chiave):
+            raise Errore("Questo è l'accesso di un conto ChatGPT, non una chiave: qui non si incolla mai. L'abbonamento si collega dal PC.")
+        if re.search(GOOGLE, chiave):
+            raise Errore("Questo è l'accesso di un conto Google, non una chiave: qui non si incolla mai. L'abbonamento si collega dal PC.")
         if re.match(r"sk-admin-|sk-ant-admin", chiave):
             raise Errore("Questa è una chiave di amministrazione: può troppo. Crearne una normale.")
         if servizio == "telegram" and not re.fullmatch(r"\d{6,20}:[\w-]{20,100}", chiave, re.A):
@@ -333,10 +347,10 @@ def aggiungi(servizio, nome, tipo, busta, tetto_giorno=None, tetto_mese=None, pr
         _doppio(d, servizio, nome)
         if len(d["chiavi"]) >= 50:
             raise Errore("Troppe chiavi: toglierne qualcuna.")
-        d["chiavi"].append({"id": i, "servizio": servizio, "nome": nome, "tipo": tipo, "creata": int(time.time()), "ultime4": chiave[-4:],
+        d["chiavi"].append({"id": i, "servizio": servizio, "nome": nome, "tipo": tipo, "creata": int(time.time()), "ultime4": chiave[-3:],
                             "tetto_giorno": giorno, "tetto_mese": mese, "pagata": tipo == "pagamento", "voce": voce is True and servizio == "gemini",
                             "busta": sigilla(_pub(priv), chiave, servizio)})
-        if servizio != "telegram" and predefinita is True:
+        if servizio not in MUTI and predefinita is True:
             d["predefinita"] = i
         _salva(d)
     return next(x for x in elenco() if x["id"] == i), avviso(servizio, chiave)
@@ -353,8 +367,8 @@ def modifica(i, **k):
         if not v:
             raise Errore("Questo collegamento non c'è più.")
         if "predefinita" in k:
-            if v["servizio"] == "telegram":
-                raise Errore("Telegram non scrive testi: non può essere il predefinito.")
+            if v["servizio"] in MUTI:
+                raise Errore(f"{SERVIZI[v['servizio']][0]} non scrive testi: non può essere il predefinito.")
             scelta = k.pop("predefinita") is True
             d["predefinita"] = i if scelta else None if d["predefinita"] == i else d["predefinita"]
         if k:
@@ -378,6 +392,26 @@ def modifica(i, **k):
                 c["voce"] = k["voce"] is True and c["servizio"] == "gemini"
         _salva(d)
     return next(x for x in elenco() if x["id"] == i)
+
+
+# ---- fonti di immagini senza chiave ----
+
+def spente():
+    """Quelle spente dalla pagina. Un file che non si legge le spegne tutte: chi le ha spente non deve ritrovarsele accese."""
+    try:
+        d = json.loads((SEGRETI / "fonti_immagini.json").read_text("utf-8"))
+        return {x for x in d["spente"] if x in FONTI_LIBERE}
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError, KeyError, TypeError):
+        return set(FONTI_LIBERE)
+
+
+def fonte(nome, accesa):
+    if nome not in FONTI_LIBERE or not isinstance(accesa, bool):
+        raise Errore("Fonte sconosciuta.")
+    with _blocco():
+        _scrivi(SEGRETI / "fonti_immagini.json", json.dumps({"spente": sorted(spente() - {nome} if accesa else spente() | {nome})}))
 
 
 def scollega(i):

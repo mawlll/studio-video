@@ -1,5 +1,5 @@
 """Dentro il container, senza rete, su cartelle usa-e-getta. YouTube e Gemini finti: niente parte davvero."""
-import contextlib, io, json, os, subprocess, sys
+import contextlib, io, json, os, shutil, subprocess, sys
 from pathlib import Path
 sys.path[:0] = ["/app", str(Path(__file__).parent)]
 import progetto, studio, youtube, voce
@@ -65,6 +65,41 @@ if PARTE == "riprese":          # riprese: tagli, buchi, telefono girato, valori
     with contextlib.redirect_stdout(io.StringIO()) as o:
         studio.monta("r", muto=True)
     ok("titolo fuori schermo segnalato", "esce dallo schermo" in o.getvalue())
+    # computer lento: la prima foto di ogni tipo non arriva in tempo. Si riprova e i fotogrammi restano gli stessi
+    from playwright.sync_api import Page, TimeoutError as Tardi
+    vera, chieste = Page.screenshot, []
+    def tarda(quante):
+        def foto(s, **k):
+            chieste.append(k.get("timeout", 30000))
+            if len(chieste) in quante: raise Tardi("Page.screenshot: Timeout exceeded.")
+            return vera(s, **k)
+        return foto
+    impronta = lambda: [subprocess.run(["ffmpeg", "-v", "error", "-i", str(T / "u/r" / x), "-f", "framemd5", "-"], capture_output=True, check=True).stdout for x in ("video.mp4", "miniatura.jpg")]
+    scrivi("r", scene=[{"tipo": "clip", "file": "vr.mp4", "a": 0.5}, {"tipo": "elenco", "titolo": "A", "punti": ["uno", "due"], "secondi": 1}]); studio.monta("r"); prima = impronta()
+    try:
+        Page.screenshot = tarda(()); studio.monta("r"); tutte = len(chieste); chieste.clear()
+        Page.screenshot = tarda((1, 3, 10, tutte + 3)); studio.monta("r")
+        ok(f"foto in ritardo: riprovate, stessi fotogrammi {len(chieste)} {tutte}", len(chieste) == tutte + 4 and impronta() == prima)
+        ok("foto: due minuti di tempo", set(chieste) == {120000})
+        chieste.clear(); Page.screenshot = tarda((1, 2))
+        try: studio.monta("r"); ok("foto mai arrivata: ci si ferma", False)
+        except Tardi: ok("foto mai arrivata: ci si ferma, il video di prima resta", len(chieste) == 2 and impronta() == prima)
+    finally: Page.screenshot = vera
+    # sottotitoli degli Short: due righe sopra il nome del canale di YouTube (1443 su 1920), sotto testi e riprese
+    studio.scrivi_ass(T / "s.ass", [(0, 1, "Prima riga lunga abbastanza da andare a capo Qgpj")], "short")
+    studio.ff("-f", "lavfi", "-i", "color=black:s=1080x1920:d=1", "-vf", f"ass={T}/s.ass", "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", T / "s.raw")
+    crudo = (T / "s.raw").read_bytes(); piene = [k for k in range(1920) if max(crudo[k * 1080:(k + 1) * 1080]) > 60]; su, giu = piene[0], piene[-1]; x, y, w, h = studio.RIQ_SUB["short"]
+    ok(f"sottotitoli short: da {su} a {giu}, riprese fino a {y + h}", y + h < su and giu - su > 120 and giu < 1380)
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        pg = pw.chromium.launch().new_page(viewport={"width": 1080, "height": 1920}); pg.goto("file:///app/scena.html")
+        def sta(punti, **k):
+            e = pg.evaluate("d=>prepara(d)", {"tipo": "punti", "formato": "short", "sub": True, "vivo": True, "titolo": "Un titolo che prende due righe intere", "punti": punti} | k)
+            return e, pg.evaluate("[document.body.classList.contains('fitto'),Math.max(...[...document.querySelectorAll('li')].map(x=>x.getBoundingClientRect().bottom))]")
+        lungo = "Un punto scritto su due righe piene, come capita"
+        a, b, c = sta([lungo] * 2), sta([lungo] * 6), sta([lungo] * 12)
+        ok(f"testi sopra i sottotitoli: normali, stretti, poi avviso {a} {b} {c}", a[0] and not a[1][0] and a[1][1] < su and b[0] and b[1][0] and b[1][1] < su and not c[0])
+        ok("senza sottotitoli non si stringe", not sta([lungo] * 6, sub=False)[1][0])
     studio.scrivi_ass(T / "s.ass", [(0, 1, r"a {b} c:\Nuovo")], "short"); q = (T / "s.ass").read_text()
     ok("graffe protette", r"\{b\}" in q and r"\N" not in q.split("Text\n")[1])
 
@@ -267,7 +302,7 @@ if PARTE == "voci":          # Gemini finto
     for k in ("401", "402", "giorno"):
         nuovo_conto(0.5); rifiuta(f"chiave {k}", lambda: voce.una("Ciao.", "Kore", [k]), "finite"); ok(f"{k}: una richiesta sola {viste} {sonni}", viste == [k] and sonni == [])
     credito.PAGA.update({"402", "pieno-p"}); nuovo_conto(0.5)
-    rifiuta("pagamento rifiutato", lambda: voce.una("Ciao.", "Kore", ["402"])); q = mostrato(["b", "402"]); ok("chiave a pagamento rifiutata: detto", "a pagamento rifiutata da Google (402)" in q and "402" not in mostrato(["b"], {"paga"}))
+    rifiuta("pagamento rifiutato", lambda: voce.una("Ciao.", "Kore", ["402"])); q = mostrato(["b", "402"]); ok("chiave a pagamento senza saldo: detto", "a pagamento col credito esaurito" in q and "rifiutata" not in q and "402" not in mostrato(["b"], {"paga"}))
     rifiuta("429 senza attesa sulla pagata: detto cosa guardare", lambda: voce.una("Ciao.", "Kore", ["pieno-p"]), "Fatturazione")
     # il tetto e' di oggi, non di sempre
     nuovo_conto(0.5); credito._aggiungi({"ts": int(time.time()) - 172800, "k": "x", "pag": 1, "in": 0, "out": 60000}); voce.una("Ciao.", "Kore", ["paga"])
@@ -406,6 +441,109 @@ if PARTE == "youtube":          # YouTube finto
     studio.monta("z", muto=True)
     rifiuta("prova muta non si carica", lambda: youtube.carica("z", yt), "muto")
     rifiuta("non collegato", lambda: (setattr(youtube, "SEGRETI", T), youtube.servizio()), "collega")
+
+    # sostituisci: il vecchio si tocca per ultimo, e solo se il nuovo e' uscito
+    class Due(Finto):
+        def __init__(s, **k):
+            super().__init__(); s.v = {"abc": {"privacyStatus": "private", "uploadStatus": "processed"}, "VECCHIO0001": {"privacyStatus": "public", "uploadStatus": "processed", "license": "youtube"}}
+            s.di, s.fermo, s.sordo, s.no, s.perso, s.vuoti = "C", False, False, None, False, 0; s.__dict__.update(k)
+        def execute(s):
+            nome, k = s.chiamate[-1]
+            if s.ultimo.startswith("channels"): return {"items": [{"id": s.canale, "snippet": {"title": "Canale"}}]}
+            if nome == "update":
+                i, q = k["body"]["id"], k["body"]["status"]
+                if s.no == i: raise guaio(403, "forbidden")
+                if not (s.fermo and i == "abc"): s.v[i] = {"uploadStatus": s.v[i]["uploadStatus"]} | q
+                return {"status": q}
+            if nome == "delete":
+                if s.no == k["id"]: raise guaio(403, "forbidden")
+                if s.perso: s.perso = False; s.vuoti = 1; raise ConnectionResetError()
+                if not s.sordo: s.v.pop(k["id"], None)
+                return ""
+            if s.vuoti and k["id"] == "VECCHIO0001" and any(c == "delete" for c, _ in s.chiamate): s.vuoti -= 1; return {"items": []}
+            return {"items": [{"id": k["id"], "snippet": {"channelId": s.di if k["id"] != "abc" else "C"}, "status": dict(s.v[k["id"]])}] if k["id"] in s.v else []}
+        fatte = property(lambda s: [(c, k.get("id") or k["body"]["id"]) for c, k in s.chiamate if c in ("update", "delete")])
+    def pronto_(): (T / "u/x/caricato.json").write_text(json.dumps({k: q for k, q in json.loads((T / "u/x/caricato.json").read_text()).items() if k not in ("sostituisce", "uscito")} | {"stato": "private", "messi": {}, "impronta": youtube.impronta(T / "u/x")}))
+    segno_ = lambda: json.loads((T / "u/x/caricato.json").read_text()).get("sostituisce")
+    youtube.SEGRETI = T / "s"; W = "VECCHIO0001"; cambio = lambda f, modo="cancella", si=True, v=W: detto(lambda: youtube.sostituisci("x", v, modo, si, f))
+    import tinte
+    c_ = [tinte.di({"titolo": x_}) for x_ in ("Cioccolata calda", "Curare il prato", "Impastare il cemento", "Rendere pratico un armadio")]
+    ok(f"barretta: il colore segue l'argomento {c_}", c_ == ["#a8642c", "#4caf50", "#a3a39c", tinte.GIALLO] and tinte.di({"titolo": "caffè", "colore": "#123456"}) == "#123456")
+    ok("barretta: conta anche il testo delle scene, il titolo pesa di piu'", tinte.di({"titolo": "x", "scene": [{"voce": "Pianta nel prato."}]}) == "#4caf50" and tinte.di({"titolo": "Caffè", "scene": [{"voce": "Prato, erba, foglie, giardino."}]}) == "#a8642c")
+    class Uscita:                                        # solo «status», come lo tiene YouTube: quello che non si rimanda si azzera
+        def __init__(s, **st): s.st, s.messi = {"privacyStatus": "private", "uploadStatus": "processed", "license": "youtube"} | st, []
+        def videos(s): return s
+        def channels(s): return s
+        def list(s, **k): s.fa = lambda: {"items": [{"id": "C", "snippet": {"title": "c"}}]} if k.get("mine") else {"items": [{"id": "abc", "status": dict(s.st)}]}; return s
+        def update(s, body, **k):
+            def f():
+                s.messi.append(body["status"]); s.st = {"uploadStatus": "processed"} | body["status"]; return {"status": dict(s.st)}
+            s.fa = f; return s
+        def execute(s): return s.fa()
+    g_ = youtube.USCITE / "stati_canale.json"; prima_g = g_.read_text() if g_.exists() else None
+    D1, D2 = "2099-01-01T10:00:00Z", "2099-02-02T11:30:00Z"
+    dati_ = lambda: json.loads(g_.read_text()).get("programmati")
+    pg = lambda f, d, si=True: detto(lambda: youtube.programma("x", d, si, f))
+    pronto_(); u_ = Uscita(); rifiuta("programma senza --si", lambda: pg(u_, D1, False), "--si"); rifiuta("data storta", lambda: pg(u_, "domani"), "non valida")
+    rifiuta("data passata", lambda: pg(u_, "2001-01-01T00:00:00Z"), "passata"); ok("fin qui niente e' partito", not u_.messi)
+    pg(u_, D1); ok(f"programmata: resta privato, con la data {u_.st}", u_.st["privacyStatus"] == "private" and u_.st["publishAt"] == D1 and u_.st["license"] == "youtube" and dati_()["abc"] == D1)
+    pg(u_, D2); ok("data cambiata", u_.st["publishAt"] == D2 and dati_()["abc"] == D2)
+    pg(u_, ""); ok(f"data tolta: privato senza data {u_.st}", u_.st["privacyStatus"] == "private" and "publishAt" not in u_.st and "abc" not in dati_())
+    n_ = len(u_.messi); pg(u_, ""); ok("toglierla due volte: nessuna modifica", len(u_.messi) == n_)
+    u_ = Uscita(privacyStatus="public"); rifiuta("video pubblico: non si tocca", lambda: pg(u_, D1), "non è privato"); ok("nessuna modifica", not u_.messi)
+    c_ = T / "u/x/caricato.json"; c_.write_text(json.dumps(json.loads(c_.read_text()) | {"uscito": True})); rifiuta("gia' stato pubblico: no", lambda: pg(Uscita(), D1), "mai usciti")
+    pronto_(); g_.write_text(prima_g) if prima_g else g_.unlink()
+    pronto_(); f2 = Due(); rifiuta("sostituisci senza --si", lambda: cambio(f2, si=False), "--si"); ok("e niente e' partito", not f2.chiamate)
+    rifiuta("se stesso: no", lambda: cambio(Due(), v="abc"), "non valida"); rifiuta("modo inventato: no", lambda: cambio(Due(), modo="tutto"), "non valida")
+    f2 = Due(); cambio(f2); ok(f"cancella: prima esce il nuovo, poi sparisce il vecchio {f2.fatte}", f2.fatte == [("update", "abc"), ("delete", W)] and W not in f2.v and f2.v["abc"]["privacyStatus"] == "public" and segno_() == {"id": W, "modo": "cancella", "giro": "", "fatto": True, "sparito": True})
+    f2 = Due(v={"abc": {"privacyStatus": "public", "uploadStatus": "processed"}}); cambio(f2); ok("rifarlo a cose fatte: nessuna modifica", not f2.fatte and segno_()["fatto"])
+    pronto_(); (T / "u/vecchio").mkdir(); (T / "u/vecchio/caricato.json").write_text(json.dumps({"id": W, "stato": "public", "fatti": []})); f2 = Due(); cambio(f2, "privato"); q = json.loads((T / "u/vecchio/caricato.json").read_text())
+    ok("privato: niente si cancella, e il file del vecchio lo sa", f2.fatte == [("update", "abc"), ("update", W)] and f2.v[W]["privacyStatus"] == "private" and q["stato"] == "private" and segno_()["fatto"])
+    pronto_(); cambio(Due()); ok("cancellato: il progetto vecchio risulta sparito", json.loads((T / "u/vecchio/caricato.json").read_text())["sparito"] > 0)
+    for nome, f2, dice in (("di un altro canale", Due(di="ALTRO"), "non e' di questo canale"), ("nuovo ancora in elaborazione", Due(), "elaborando"), ("vecchio che non c'e'", Due(), "non c'e' piu'"), ("nuovo che non c'e'", Due(), "video nuovo non e' sul canale"),
+                           ("canale collegato diverso", Due(canale="ALTRO"), "canale diverso")):
+        pronto_()
+        if "elaborazione" in nome: f2.v["abc"]["uploadStatus"] = "uploaded"
+        if "vecchio che" in nome: del f2.v[W]
+        if "nuovo che" in nome: del f2.v["abc"]
+        rifiuta(f"sostituisci, {nome}", lambda: cambio(f2), dice); ok("e nessuno dei due e' cambiato", not f2.fatte and segno_() is None)
+    pronto_(); f2 = Due(fermo=True); rifiuta("YouTube dice pubblico ma non lo e'", lambda: cambio(f2), "vecchio non e' stato toccato"); ok("il vecchio e' ancora li'", f2.fatte == [("update", "abc")] and f2.v[W]["privacyStatus"] == "public" and segno_()["fatto"] is False)
+    pronto_(); f2 = Due(no="abc")
+    try: cambio(f2); ok("nuovo rifiutato", False)
+    except HttpError: ok("nuovo rifiutato: il vecchio non si tocca", f2.fatte == [("update", "abc")] and W in f2.v and segno_() is None)
+    pronto_(); f2 = Due(no=W)
+    try: cambio(f2); ok("cancellazione rifiutata", False)
+    except HttpError: ok("cancellazione rifiutata: resta il segno a meta'", W in f2.v and segno_()["fatto"] is False)
+    f2.no = None; f2.chiamate.clear(); cambio(f2); ok("e rifarlo finisce solo quello che mancava", f2.fatte == [("delete", W)] and segno_()["fatto"])
+    pronto_(); f2 = Due(sordo=True); rifiuta("dice cancellato ma c'e' ancora", lambda: cambio(f2), "non si sa"); ok("non lo da' per fatto", segno_()["fatto"] is False)
+    pronto_(); f2 = Due(perso=True); rifiuta("risposta persa e una lettura vuota: non basta", lambda: cambio(f2), "non si sa"); ok("il vecchio c'e' ancora davvero", W in f2.v and segno_()["fatto"] is False)
+    # com'e' finita davvero, e l'elenco del canale che non lo mostra piu'
+    g = T / "u/stati_canale.json"; g.write_text(json.dumps({"ora": 5, "video": {W: "public", "ALTRO": "public"}})); pronto_(); youtube.sostituisci("x", W, "cancella", True, Due(), "G1"); q = json.loads(g.read_text())
+    ok("cancellato: fra gli spariti, e il segno dice di quale richiesta", W not in q["video"] and "ALTRO" in q["video"] and q["spariti"][W] > 0 and segno_()["giro"] == "G1")
+    f2 = Due(); del f2.v[W]; cambio(f2, "privato"); ok("sparito, rifatto con «privato»: il segno dice sparito", segno_()["sparito"] is True and segno_()["modo"] == "privato")
+    class Svanisce(Due):                                 # c'e' alla prima lettura, poi qualcuno lo cancella da Studio
+        def execute(s):
+            r = super().execute()
+            if s.chiamate[-1][0] == "update": s.v.pop(W, None)
+            return r
+    pronto_(); cambio(Svanisce(), "privato"); ok("svanito in mezzo: sparito, non privato", segno_()["sparito"] is True)
+    pronto_(); cambio(Due(), "privato"); ok("privato vero: non sparito", segno_()["sparito"] is False)
+    shutil.rmtree(T / "u/vecchio"); g.write_text(json.dumps({"ora": 5, "video": {}})); pronto_(); f2 = Due(); cambio(f2, "privato")
+    class Tanti(Due):
+        def execute(s): return {"items": [{"id": i, "status": s.v[i]} for i in s.chiamate[-1][1]["id"].split(",") if i in s.v]}
+    f3 = Tanti(v=f2.v); detto(lambda: youtube.stati(f3)); q = json.loads(g.read_text()); ok(f"vecchio senza file sul PC: la rilettura lo segue {q['video']}", q["video"][W] == "private")
+    class Vuota(Tanti):
+        def execute(s): return {"items": []}
+    detto(lambda: youtube.stati(Vuota())); ok("una risposta vuota non lo fa dimenticare", json.loads(g.read_text())["video"].get(W) == "private")
+    class Intanto(Tanti):                                # un altro comando scrive mentre si legge
+        def execute(s): r = super().execute(); youtube.segna(None, W, "private"); return r
+    g.write_text(json.dumps({"ora": 5, "video": {W: "public"}})); detto(lambda: youtube.stati(Intanto(v={W: {"privacyStatus": "public"}}))); ok("scritto mentre si leggeva: vince", json.loads(g.read_text())["video"][W] == "private")
+    g.unlink(); youtube.segna(None, W, "private"); ok("nessun elenco degli stati: si crea, e la pagina non ci crede ancora", json.loads(g.read_text()) == {"ora": 0, "video": {W: "private"}})
+    g.write_text(json.dumps({"ora": 5, "video": {}, "spariti": {W: youtube.time.time() - 3600, "abc": youtube.time.time()}})); (T / "u/vivo").mkdir(); (T / "u/vivo/caricato.json").write_text(json.dumps({"id": W})); detto(lambda: youtube.stati(Tanti(v={W: {"privacyStatus": "public"}, "abc": {"privacyStatus": "public"}}))); z = json.loads(g.read_text())
+    ok(f"creduto sparito ma riletto vivo: torna; appena sparito: resta {z}", z["video"] == {W: "public"} and set(z["spariti"]) == {"abc"}); shutil.rmtree(T / "u/vivo")
+    detto(lambda: youtube.stati(Tanti(v={W: {"privacyStatus": "private", "publishAt": "2099-01-01T10:00:00Z"}}))); a_ = json.loads(g.read_text()).get("programmati"); youtube.segna(None, W, "public"); b_ = json.loads(g.read_text()).get("programmati")
+    detto(lambda: youtube.stati(Tanti(v={W: {"privacyStatus": "private"}}))); ok(f"programmato, poi pubblico, poi privato: la data non resta {a_} {b_}", a_ == {W: "2099-01-01T10:00:00Z"} and b_ == {} and "programmati" not in json.loads(g.read_text()))
+    q["spariti"] = {"MORTO": youtube.time.time(), "ANTICO": 5}; g.write_text(json.dumps(q)); detto(lambda: youtube.stati(Tanti(v=f2.v))); ok("la rilettura non perde gli spariti, e dopo un mese li lascia", set(json.loads(g.read_text())["spariti"]) == {"MORTO"})
 
 
     class R:  # risorsa finta a due pagine

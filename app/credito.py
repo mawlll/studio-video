@@ -9,6 +9,7 @@ import progetto
 LIMITE = 10
 PAGA, TETTO = set(), 0.0          # chiavi a pagamento (messe da voce.py) e tetto in dollari al giorno, comune a quelle di .env
 DELLA_PAGINA = set()              # sigle di tutte le chiavi della pagina, anche quelle che la voce non usa: non consumano il tetto di .env
+MIE = set()                       # prenotazioni di questo programma: quanto ha speso lui, senza quello che fanno gli altri intanto
 LIMITI = {}                       # chiave a pagamento messa dalla pagina -> (tetto al giorno, tetto al mese) suoi; None = senza
 PACIFICO, ROMA = ZoneInfo("America/Los_Angeles"), ZoneInfo("Europe/Rome")
 
@@ -68,6 +69,11 @@ def speso(righe, da=0, mia=lambda k: True):
     return sum(dollari(r) for r in righe if r.get("pag") and "out" in r and r["ts"] >= da and mia(r["k"]))
 
 
+def spesa_mia():
+    """Dollari spesi da questo programma: le richieste chiuse coi numeri veri, quelle perse con la stima."""
+    return sum(dollari(r) for r in _righe() if r.get("pre") in MIE or r.get("fine") in MIE)
+
+
 def testi(da=0, mia=lambda k: True):
     """Quanto hanno speso i testi (conti_ai.py) sulle chiavi Gemini. Registro che non si legge = OSError: chi controlla il tetto si ferma."""
     import conti_ai
@@ -107,6 +113,7 @@ def prenota(chiave, ingresso, uscita):
             mia, tetti = _tetti(chiave)
             if any(speso(_righe(), da, mia) + testi(da, mia) + dollari(r) > t for t, da in tetti) or _massimo(chiave, dollari(r)) or not _aggiungi(r):
                 return None
+            MIE.add(r["pre"])
             return r["pre"] if any(x.get("pre") == r["pre"] for x in _righe()) else None
     except OSError:
         return None
@@ -154,7 +161,8 @@ def mostra(chiavi):
         r = _righe()
         ultime = {x["k"]: x.get("rifiutata") for x in r}
         for c in sorted({ultime[k] for k in map(sigla, PAGA) if ultime.get(k)}):
-            print(f"ATTENZIONE: chiave a pagamento rifiutata da Google ({c}): guardare AI Studio, Fatturazione")
+            print("ATTENZIONE: chiave a pagamento col credito esaurito: ricaricarlo in AI Studio, Fatturazione" if c == 402 else
+                  f"ATTENZIONE: chiave a pagamento rifiutata da Google ({c}): guardare AI Studio, Fatturazione")
         da = datetime.now(PACIFICO).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         try:
             scritti = f"{testi(da):.3f}"

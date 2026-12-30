@@ -11,31 +11,49 @@ SCADE = 30 * 60                                          # una richiesta ferma d
 
 # azione: nome per chi legge, punti stimati (al massimo), caricamenti, vietato ripeterla senza aver guardato
 AZIONI = {
+    "tutto": ("Fai tutto", 452, 1, False),              # voce, immagini, montaggio e caricamento privato, uno dopo l'altro: catena.py. Mai la pubblicazione
+    "voce": ("Fai la voce", 0, 0, False),               # niente punti di YouTube; puo' costare soldi, dentro i tetti di app/credito.py
+    "immagini": ("Cerca le immagini", 0, 0, False),     # con «scena»: un'altra per quella sola
     "monta": ("Monta il video", 0, 0, False),
     "carica": ("Carica privato", 452, 1, True),         # canale 1, sottotitoli 400, lettura 1, copertina 50
+    "sostituisci": ("Sostituisci", 110, 0, False),     # letture, due modifiche. Rifarla riprende da dove si era fermata
     "completa": ("Copertina e sottotitoli", 452, 0, False),
     "pubblica": ("Pubblica", 52, 0, True),              # letture 2, modifica 50
+    "programma": ("Programma", 52, 0, False),          # mette, cambia o toglie la data di uscita di un video privato
     "telegram": ("Manda su Telegram", 1, 0, True),
     "via": ("Togli da tutte e due", 52, 0, False),      # prima «privato», poi «togli»: rifarle non fa danni
     "privato": ("Metti privato", 52, 0, False),         # letture 2, modifica 50
     "togli": ("Togli da Telegram", 0, 0, False),
     "annulla": ("Annulla", 0, 0, False),                # ferma «Pubblica» o «Manda su Telegram» ancora in fila
+    "ferma": ("Ferma", 0, 0, False),                    # ferma «Fai tutto»
+    "elimina": ("Elimina", 0, 0, False),                # nel cestino, solo se mai pubblicato: cestino.py
+    "rimetti": ("Rimetti", 0, 0, False),
+    "svuota": ("Elimina per sempre", 0, 0, False),
 }
-FERMABILI = ("pubblica", "telegram")
-URGENTI = {"via", "privato", "togli", "annulla"}                    # passano davanti alla fila, e non aspettano le azioni lunghe
-CONFERMA = URGENTI - {"annulla"} | {"pubblica", "telegram"}
+FERMABILI = ("pubblica", "programma", "telegram", "sostituisci")
+MODI = ("privato", "cancella")                           # «Sostituisci»: cosa si fa del video vecchio
+DA_SOLO = ("voce", "immagini", "monta", "carica")        # i passi di «Fai tutto», in ordine
+URGENTI = {"via", "privato", "togli", "annulla", "ferma"}                    # passano davanti alla fila, e non aspettano le azioni lunghe
+CONFERMA = URGENTI - {"annulla", "ferma"} | {"pubblica", "programma", "telegram", "elimina", "svuota", "sostituisci"}
+DAL_CESTINO = ("rimetti", "svuota")                      # comandano un cassetto del cestino, non un video dell'elenco
+CESTINO, GIORNI, BUTTATO = ".cestino", 30, re.compile(r"([a-z0-9][a-z0-9_-]{0,60})\.(\d{10})")
 FRESCO = 120                                             # YouTube per un po' puo' ridare lo stato di prima: le letture cosi' vicine non contano
 # Letture di tutto il canale, senza un video: stessa forma di AZIONI. Non cambiano niente su YouTube
-LETTURE = {"stati": ("Aggiorna stati", 2, 0, False), "statistiche": ("Aggiorna i numeri", 7, 0, False)}
+LETTURE = {"stati": ("Aggiorna stati", 2, 0, False), "statistiche": ("Aggiorna i numeri", 7, 0, False), "consigli": ("Aggiorna i consigli", 6, 0, False)}
 OGNI = 15 * 60                                           # ogni quanto l'operaio rilegge gli stati (1 punto ogni 50 video)
-RIPETI = {"stati": 60, "statistiche": 15 * 60}           # prima di cosi' a mano non si rilegge: non cambierebbe niente
+RIPETI = {"stati": 60, "statistiche": 15 * 60, "consigli": 3600}           # prima di cosi' a mano non si rilegge: non cambierebbe niente
 PUNTI_GIORNO, CARICAMENTI_GIORNO = 10000, 100
 
 # Collegamenti e testi: fila a parte, non aspetta i montaggi. azione -> (nome per chi legge, serve l'id di un collegamento)
 RICHIESTE_AI, ESITI_AI = RICHIESTE / "ai", ESITI / "ai"
 AZIONI_AI = {"aggiungi": ("Collega", False), "modifica": ("Cambia", True), "scollega": ("Togli", True), "prova": ("Prova", True), "modelli": ("Leggi i modelli", True),
-             "scrivi": ("Scrivi", False), "salva": ("Salva il progetto", False)}
-IDCHIAVE = re.compile(r"[0-9a-f]{8}|ollama|locale-[0-9a-f]{8}")      # come app/ai.py
+             "scrivi": ("Scrivi", False), "salva": ("Salva il progetto", False), "fonte": ("Fonte di immagini", False)}
+IDCHIAVE = re.compile(r"[0-9a-f]{8}|ollama|claude-piano|gemini-piano|codex-piano|locale-[0-9a-f]{8}")      # come app/ai.py
+# --- la libreria della musica: la pagina lascia i file in coda/musica/, li apre solo il montatore (musicista.py)
+MUSICA, ARRIVI = Path(os.environ.get("MUSICA", "/musica")), CODA / "musica"
+BRANO = re.compile(r"[0-9a-f]{16}")
+MUSICA_PESO, MUSICA_MASSIMO, BRANI_MASSIMO = 90 << 20, 4 << 30, 300      # un file (Cloudflare ne lascia passare 100 MB), tutti insieme, quanti
+VOLUMI = {"0.15": "Bassa", "0.25": "Media", "0.4": "Alta", "0.8": "Piena, per video senza voce"}
 PESO_AI = 400_000                                        # byte di una richiesta: ci sta il copione piu' lungo
 
 
@@ -165,8 +183,15 @@ def _ora(c, chiave="stato_ora"):
     return o if type(o) in (int, float) and 0 < o < time.time() + 60 else 0
 
 
+def file_suoi(d):
+    """Usa riprese, musica o immagini sue? Allora «Scrivi» non ne salva una versione nuova: i file resterebbero indietro. Come _file in app/bozza.py."""
+    m, s, x = d.get("musica"), d.get("scene"), d.get("miniatura")
+    return bool(m and not (isinstance(m, str) and re.fullmatch(r"libreria:[0-9a-f]{16}", m)) or any(d.get(k) for k in ("sopra", "stile")) or isinstance(x, dict) and x.get("file")
+                or isinstance(s, list) and any(isinstance(y, dict) and any(y.get(k) for k in ("file", "figura", "audio")) for y in s))
+
+
 def _progetto(n):
-    e = {"chiave": n, "nome": n, "id": None, "problema": None}
+    e = {"chiave": n, "tipo": "progetto", "nome": n, "id": None, "problema": None}
     out = USCITE / n
     try:
         d, s, c = leggi_json(PROGETTI / n / "video.json") or {}, leggi_json(out / "scheda.json") or {}, leggi_json(out / "caricato.json")
@@ -186,12 +211,29 @@ def _progetto(n):
         e["pubblico_da"] = float("inf")
     fatti = (c or {}).get("fatti")
     e["mancano"] = [x for x in ("miniatura", "sottotitoli") if x not in (fatti if isinstance(fatti, list) else [])] if c else []
+    # mai stato pubblico, per quello che si sa da qui: solo allora si puo' eliminare
+    e["uscito"] = bool(c) and (c["stato"] == "public" or c.get("uscito") is True)
+    e["sostituisce"] = c["sostituisce"] if c and isinstance(c.get("sostituisce"), dict) else {}
+    e["file_suoi"] = file_suoi(d)
+    e["parla"] = any(isinstance(x, dict) and isinstance(x.get("voce"), str) and x["voce"].strip() for x in d["scene"]) if isinstance(d.get("scene"), list) else False
+    e["scritti"] = not d.get("sopra") and bool(d.get("sottotitoli_video", e["verticale"]))      # sottotitoli dentro le immagini: come app/studio.py
     montato = bool(e["video"] and s)
     e["cambiato"] = bool(montato and not c and _piu_nuovo(PROGETTI / n / "video.json", e["video"]))
+    e["montato"] = montato
+    e["scene_foto"], e["salto"] = _sfondi(d), _salto(d)
+    e["sfondi"] = [] if c else e["scene_foto"]
+    scelte = immagini(n) if e["scene_foto"] else {}
+    vere = [scelte[i] for i, _ in e["scene_foto"] if scelte.get(i, {}).get("tipo") in ("foto", "clip")]
+    e["scelte"] = sum(i in scelte for i, _ in e["scene_foto"])
+    e["con_foto"], e["da_guardare"] = len(vere), sum(v.get("controllata") is not True for v in vere)      # da_guardare: l'AI non le ha viste, tocca a chi pubblica
+    e["rimontare"] = bool(montato and e["sfondi"] and _piu_nuovo(PROGETTI / n / "immagini/fonti.json", e["video"]))      # immagini scelte dopo il montaggio
+    e["vecchie"] = bool(e["sfondi"]) and _piu_nuovo(PROGETTI / n / "video.json", PROGETTI / n / "immagini/.blocco")      # testo cambiato dopo aver scelto le immagini
+    e["da_cercare"] = len(e["sfondi"]) if e["vecchie"] else sum(i not in scelte for i, _ in e["sfondi"])      # una scena senza niente di adatto e' scritta lo stesso: «grafica»
     if c is None and not e["problema"] and os.path.lexists(out / "caricamento_in_corso"):
         e["problema"] = ("Un caricamento è in corso o è rimasto a metà. Se non sta girando, guarda in YouTube Studio se il video c'è: "
                          "si sblocca solo dal PC.")
-    e["senza_voce"] = senza_voce(n, d) if c is None else 0
+    e["letture"], mancano = letture(n, d)
+    e["senza_voce"], e["stima"] = (len(mancano), stima_voce(mancano)) if c is None else (0, 0)
     e["stato"] = ("controllare" if e["problema"] else {"private": "privato", "public": "pubblico"}[c["stato"]] if c else
                   "pronto" if montato and not e["muto"] else "montare")
     return e
@@ -200,15 +242,111 @@ def _progetto(n):
 VOCE_DI_SERIE = "gemini-3.8-flash-tts", "Kore"          # come app/voce.py: il nome del file di una lettura viene da qui
 
 
-def senza_voce(n, d):
-    """Quante scene di un progetto hanno un testo da leggere e nessun audio: con anche una sola il montaggio si ferma."""
-    base, manca = PROGETTI / n / "voce", 0
+def letture(n, d):
+    """(quanti testi diversi vanno letti ad alta voce, quelli ancora senza audio): con anche uno solo il montaggio si ferma."""
+    base, tutti = PROGETTI / n / "voce", {}
     for s in d.get("scene") if isinstance(d.get("scene"), list) else []:
         x = s.get("voce") if isinstance(s, dict) and not s.get("audio") else None
         if isinstance(x, str) and x.strip():
             k = "|".join((VOCE_DI_SERIE[0], d["voce"] if isinstance(d.get("voce"), str) and d["voce"] else VOCE_DI_SERIE[1], x.strip()))
-            manca += not (base / (hashlib.sha256(k.encode("utf-8", "replace")).hexdigest()[:20] + ".wav")).is_file()
-    return manca
+            tutti[x.strip()] = (base / (hashlib.sha256(k.encode("utf-8", "replace")).hexdigest()[:20] + ".wav")).is_file()
+    return len(tutti), [x for x, c_e in tutti.items() if not c_e]
+
+
+def stima_voce(testi, adesso=None):
+    """Dollari al massimo se servono le chiavi a pagamento. Come app/voce.py: la stima di ogni richiesta, e per un testo al massimo quattro
+    (una risposta vuota si riprova, un audio troppo lungo si rifa')."""
+    entra, esce = (1, 18) if (adesso or time.time()) >= 1798790400 else (0.5, 9)      # listino dal 1/1/2027, ora del Pacifico: app/credito.py
+    secondi = lambda x: (len(x.split()) * 0.65 + 2.5 + 0.6 * len(re.findall(r"\d|[/\\:@#_=+*$%&|<>{}\[\]-]|\.(?=\S)", x)) + sum(max(0, len(p) - 14) for p in x.split()) / 8)
+    return sum(4 * (int(len(x) / 3 + 10) * entra + int(secondi(x) * 25) * esce) for x in testi) / 1e6
+
+
+def cestino():
+    """Quello che c'e' nel cestino: cassetto -> cosa. Il nome del cassetto dice progetto e istante; non serve nessun registro."""
+    try:
+        nomi = sorted((x.name for x in os.scandir(PROGETTI / CESTINO) if x.is_dir(follow_symlinks=False) and BUTTATO.fullmatch(x.name)), key=lambda x: x[-10:], reverse=True)
+    except OSError:
+        return {}
+    r = {}
+    for x in nomi:
+        nome, ora = BUTTATO.fullmatch(x).groups()
+        def leggi(p):
+            try:
+                return leggi_json(p) or {}
+            except Rotto:
+                return {}
+        c = leggi(USCITE / CESTINO / x / "caricato.json") if not (USCITE / CESTINO).is_symlink() else {}
+        i = c.get("id")
+        r[x] = {"chiave": x, "tipo": "cestino", "nome": nome, "titolo": _testo(leggi(PROGETTI / CESTINO / x / "video.json"), "titolo") or nome, "id": i if isinstance(i, str) and IDVIDEO.fullmatch(i) else None,
+                "problema": None, "telegram": False, "stato": "cestino", "copertina": None, "verticale": False, "quando": int(ora), "scade": int(ora) + GIORNI * 86400}
+    return r
+
+
+def pubblicato(voci, chiave):
+    """Fra le azioni segnate c'e' una pubblicazione, o un tentativo dall'esito ignoto."""
+    # «Programma» riuscita non e' una pubblicazione: la data si puo' togliere, e finche' c'e' lo dice blocco()
+    return any(v["oggetto"] == chiave and v["azione"] in FERMABILI and v["stato"] in (("incerto",) if v["azione"] == "programma" else ("fatto", "avvisi", "incerto", "meta")) for v in voci)
+
+
+def prossimo(e):
+    """Il primo passo che manca a un progetto per stare su YouTube, privato. None = non manca niente."""
+    return (None if e["id"] else "voce" if e["senza_voce"] else "immagini" if e["da_cercare"] else
+            "monta" if e["stato"] != "pronto" or e["cambiato"] or e["rimontare"] else "carica")
+
+
+def passi_di(e):
+    """I passi di «Fai tutto» che servono a questo video: senza scene adatte, o con le immagini spente, quel passo non c'e'."""
+    return tuple(a for a in DA_SOLO if a != "immagini" or e["scene_foto"])
+
+
+def catene():
+    """A che punto e' «Fai tutto» per ogni progetto: lo scrive solo l'operaio (catena.py). Se non si legge, nessuna."""
+    try:
+        d = (leggi_json(ESITI / "catene.json") or {}).get("catene")
+    except Rotto:
+        d = None
+    return {k: c for k, c in d.items() if isinstance(c, dict)} if isinstance(d, dict) else {}
+
+
+def _sfondi(d):
+    """[(numero, titolo)] delle scene che possono avere una foto o una clip dietro; vuoto se il progetto ha immagini o stile suoi. Come app/immagini.py."""
+    if d.get("sopra") or d.get("immagini") is False or d.get("stile") and d.get("immagini") is not True or not isinstance(d.get("scene"), list):
+        return []
+    return [(i, _testo(s, "titolo")) for i, s in enumerate(d["scene"], 1) if isinstance(s, dict) and s.get("tipo") in ("titolo", "elenco")][:40]
+
+
+def _salto(d):
+    """Perche' il passo delle immagini non si fa per questo video. Vuoto = si fa."""
+    if _sfondi(d):
+        return ""
+    return "Le hai spente per questo video." if d.get("immagini") is False else "Questo video ha immagini o uno stile suoi." if d.get("sopra") or d.get("stile") and d.get("immagini") is not True else "Nessuna scena adatta."
+
+
+MINI, PESO_MINI = re.compile(r"m\d{1,3}_[0-9a-f]{8}\.(?:jpg|png|webp)"), 1 << 20
+
+
+def immagini(nome):
+    """{scena: scelta} da progetti/<nome>/immagini/fonti.json. Quello che c'e' scritto viene anche da fuori: chi lo mostra lo controlla."""
+    f = file_vero(PROGETTI, nome, "immagini", "fonti.json")
+    try:
+        d = (leggi_json(f) if f else None) or {}
+    except Rotto:
+        d = {}
+    v = d.get("scene")
+    return {int(k): x for k, x in v.items() if re.fullmatch(r"[1-9]\d{0,2}", k) and isinstance(x, dict)} if isinstance(v, dict) else {}
+
+
+def miniatura(nome, scena):
+    """(byte, tipo) della miniatura di una scena, o None: nome di forma chiusa, dentro il progetto, mai un collegamento, peso col tetto. Il tipo lo dicono i byte."""
+    m = immagini(nome).get(scena, {}).get("mini")
+    f = file_vero(PROGETTI, nome, "immagini", m) if isinstance(m, str) and MINI.fullmatch(m) else None
+    try:
+        with os.fdopen(apri(f), "rb") as h:
+            b = h.read(PESO_MINI + 1)
+    except (OSError, TypeError):
+        return None
+    tipo = "image/jpeg" if b[:3] == b"\xff\xd8\xff" else "image/png" if b[:8] == b"\x89PNG\r\n\x1a\n" else "image/webp" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else None
+    return (b, tipo) if tipo and len(b) <= PESO_MINI else None
 
 
 def _piu_nuovo(a, b):
@@ -228,6 +366,24 @@ def stati_veri():
     if type(ora) not in (int, float) or not 0 < ora < 1e11 or not isinstance(v, dict):
         return 0, {}
     return ora, {k: {"private": "privato", "public": "pubblico"}[s] for k, s in v.items() if s in ("private", "public")}
+
+
+def spariti():
+    """{id: quando} dei video che non sono piu' su YouTube, scritti da «Sostituisci»."""
+    try:
+        s = (leggi_json(USCITE / "stati_canale.json") or {}).get("spariti")
+    except Rotto:
+        s = None
+    return {k: x for k, x in s.items() if type(x) in (int, float)} if isinstance(s, dict) else {}
+
+
+def programmati():
+    """{id: data} dei video privati che YouTube fara' uscire da solo, dall'ultima lettura degli stati."""
+    try:
+        s = (leggi_json(USCITE / "stati_canale.json") or {}).get("programmati")
+    except Rotto:
+        s = None
+    return {k: x for k, x in s.items() if isinstance(x, str)} if isinstance(s, dict) else {}
 
 
 def punti_usati(da):
@@ -292,22 +448,56 @@ def ultimo_incerto(registro, azione, chiave):
     return bool(x and x["stato"] == "incerto")
 
 
+RIMONTA = {"immagini": "Le immagini sono cambiate dopo il montaggio: su YouTube andrebbe il video di prima. Prima va rimontato.",
+           "copione": "Il copione è cambiato dopo il montaggio: su YouTube andrebbe il video di prima. Prima va rimontato."}
+PUBBLICATO = "È stato pubblicato: i video pubblicati da qui non si eliminano."
+
+
+def _nomi(d):
+    try:
+        return os.listdir(d)
+    except OSError:
+        return []
+
+
 def blocco(azione, e):
     """Perche' l'azione adesso non si puo' fare, in parole semplici. None = si puo'."""
     if azione not in AZIONI:
         return "Azione sconosciuta."
-    if azione == "annulla":
-        return None                                      # cosa c'e' in fila lo sa chi legge la fila
+    if azione in ("annulla", "ferma"):
+        return None                                      # cosa c'e' in fila, o al lavoro, lo sa chi legge la fila
+    if e["tipo"] == "cestino":
+        if azione not in DAL_CESTINO:
+            return "È nel cestino: prima va rimesso."
+        occupato = azione == "rimetti" and any(os.path.lexists(x / e["nome"]) for x in (PROGETTI, USCITE))
+        return f"C'è già un progetto «{e['nome']}»: elimina quello, poi rimetti questo." if occupato else None
+    if azione in DAL_CESTINO:
+        return "Non è nel cestino."
     if e["problema"]:
         return e["problema"]
     s = e["stato"]
+    if azione == "elimina":
+        if e["nome"] == "canale" or any(x.endswith(".stato.json") for x in _nomi(USCITE / e["nome"])):
+            return "In questa cartella ci sono anche altre cose del canale: da qui non si elimina."
+        if e["id"] in programmati():
+            return "Ha una data di uscita su YouTube: prima annulla la programmazione."
+        return PUBBLICATO if e["uscito"] or e.get("vero", s) in ("pubblico", "youtube") or e["id"] and e["telegram"] is not False else None
     if s == "sparito" and azione != "togli" and not (azione == "via" and e["telegram"]):
         return "Su YouTube questo video non c'è più."
+    if azione == "immagini":
+        return ("È già su YouTube: cambiare qui le immagini non cambierebbe il video online." if e["id"] else None if e["sfondi"] else
+                "Questo progetto ha immagini o uno stile suoi, o nessuna scena adatta: qui non si cercano.")
+    if azione in ("tutto", "voce") and e["id"]:
+        return "È già su YouTube."
+    if azione == "tutto":
+        return None
+    if azione == "voce":
+        return None if e["senza_voce"] else "La voce c'è già."
     if azione == "monta":
         return "È già su YouTube: rimontarlo qui non cambierebbe quello online." if e["id"] else "Prima serve la voce." if e["senza_voce"] else None
     if azione == "carica":
         return ("È già su YouTube." if e["id"] else "È una prova senza voce: va montato con la voce." if e["muto"] else
-                "Prima va montato." if s != "pronto" else None)
+                "Prima va montato." if s != "pronto" else RIMONTA["immagini"] if e["rimontare"] else RIMONTA["copione"] if e["cambiato"] else None)
     if not e["id"]:
         return "Prima va caricato su YouTube."
     if azione in URGENTI:
@@ -318,6 +508,8 @@ def blocco(azione, e):
                 None if su_tg else "Non ha un post su Telegram.")
     if azione == "pubblica":
         return "È già pubblico." if s == "pubblico" else None
+    if azione == "programma":
+        return ("È già pubblico." if s == "pubblico" else "È già stato pubblico: YouTube programma solo i video mai usciti." if e["uscito"] else None)
     if azione == "telegram":
         return ("Un invio è in corso, o non si sa com'è finito. Se non sta girando, guarda il canale Telegram: si sblocca solo dal PC." if e["telegram"] is None else
                 "È già sul canale Telegram." if e["telegram"] else "Prima va reso pubblico." if s == "privato" else None)
@@ -332,6 +524,13 @@ def presto(azione, voci, adesso=None):
         return "Sto già leggendo da YouTube."
     if u and 0 <= adesso - (u["fine"] or 0) < RIPETI[azione]:
         return f"Letti da YouTube meno di {'un minuto' if RIPETI[azione] == 60 else f'{RIPETI[azione] // 60} minuti'} fa: aspetta un momento."
+    if azione == "consigli":                             # quelli fatti da soli non stanno nel registro, e ogni giro costa ricerche e una richiesta all'AI
+        try:
+            d = leggi_json(USCITE / "consigli.json", 1 << 20) or {}
+        except Rotto:
+            d = {}
+        if type(d.get("ora")) in (int, float) and 0 <= adesso - d["ora"] < RIPETI[azione] and not d.get("guasto") and d.get("senza") not in ("risposta", "meta"):
+            return "Fatti da meno di un'ora: aspetta un momento."
     return None
 
 
@@ -348,3 +547,20 @@ def post_telegram(titolo, descrizione):
     coda = "\n\n" + tag[:200] if tag else ""
     testo = (titolo + "\n\n" + "\n".join(righe))[:800].encode("utf-16-le")[:2048 - len(coda.encode("utf-16-le"))]
     return testo.decode("utf-16-le", "ignore") + coda
+
+
+def brani():
+    """{impronta: {titolo, secondi, aggiunto, byte}}, il piu' nuovo per primo. Uno rovinato non c'e'."""
+    r = {}
+    try:
+        nomi = [x.name for x in os.scandir(MUSICA) if x.name.endswith(".m4a") and BRANO.fullmatch(x.name[:-4]) and x.is_file(follow_symlinks=False)]
+    except OSError:
+        return r
+    for n in nomi:
+        try:
+            d, peso = leggi_json(MUSICA / f"{n[:-4]}.json", 4096), (MUSICA / n).lstat().st_size
+        except (Rotto, OSError):
+            continue
+        if d and isinstance(d.get("titolo"), str) and all(type(d.get(k)) in (int, float) and 0 <= d[k] < 1e11 for k in ("secondi", "aggiunto")):
+            r[n[:-4]] = {"titolo": pulisci(d["titolo"], 80) or "Senza titolo", "secondi": d["secondi"], "aggiunto": d["aggiunto"], "byte": peso}
+    return dict(sorted(r.items(), key=lambda x: -x[1]["aggiunto"]))

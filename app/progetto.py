@@ -47,10 +47,13 @@ TIPI = {"titolo", "elenco", "codice", "clip", "immagine", "battuta"}
 
 
 COMUNI = {"tipo", "voce", "audio", "secondi", "capitolo"}
-CHIAVI = {"titolo": {"titolo", "sotto", "figura"}, "elenco": {"titolo", "punti", "figura", "quando"}, "codice": {"titolo", "codice", "figura"},
+CHIAVI = {"titolo": {"titolo", "sotto", "figura", "cerca", "cerca_it"}, "elenco": {"titolo", "punti", "figura", "quando", "cerca", "cerca_it"}, "codice": {"titolo", "codice", "figura"},
           "clip": {"file", "scritta", "da", "a", "velocita", "copri"}, "immagine": {"file", "scritta", "copri"}, "battuta": {"da"}}
 TESTATA = {"formato", "lingua", "titolo", "descrizione", "tag", "categoria", "colore", "voce", "musica", "volume_musica", "miniatura",
-           "sottotitoli_video", "per_bambini", "scene", "sopra", "volume_originale", "fermo", "stile", "movimento", "logo"}
+           "sottotitoli_video", "per_bambini", "scene", "sopra", "volume_originale", "fermo", "stile", "movimento", "logo", "immagini", "titolo_video"}
+
+
+LIBRERIA = re.compile(r"libreria:[0-9a-f]{16}")          # musica scelta dalla libreria della dashboard, non un file del progetto
 
 
 class Errore(Exception):
@@ -75,6 +78,17 @@ def interno(base, nome):
     except OSError:
         c = None
     raise Errore(f"file mancante: {nome}" + (f" (c'e' «{c}»: maiuscole e minuscole contano)" if c else ""))
+
+
+def brano(base, d):
+    """Il file della musica del video: della libreria, o del progetto."""
+    m = d["musica"]
+    if not LIBRERIA.fullmatch(m):
+        return interno(base, m)
+    f = Path(os.environ.get("MUSICA", "/musica")) / f"{m[9:]}.m4a"
+    if f.is_symlink() or not f.is_file():
+        raise Errore("la musica scelta non e' piu' nella libreria: sceglierne un'altra in «Scrivi»")
+    return f
 
 
 def sonda(p, cosa):
@@ -170,7 +184,7 @@ def leggi(nome):
             _testo(x, f"miniatura {k}", 200)
         if "file" in d["miniatura"]:
             immagine(interno(base, d["miniatura"]["file"]))
-    for k in ("movimento", "per_bambini", "sottotitoli_video", "logo"):
+    for k in ("movimento", "per_bambini", "sottotitoli_video", "logo", "immagini", "titolo_video"):
         if not isinstance(d.get(k, False), bool):
             raise Errore(f"{k}: true oppure false")
     if d.get("stile") and interno(base, d["stile"]).suffix.lower() != ".css":
@@ -185,6 +199,9 @@ def leggi(nome):
         for k in ("titolo", "sotto", "codice", "scritta", "voce", "capitolo", "audio", "file", "figura"):
             if k in s:
                 _testo(s[k], f"{q}, {k}")
+        for k in ("cerca", "cerca_it"):
+            if k in s:
+                _testo(s[k], f"{q}, {k}", 200)
         if "punti" in s and (not isinstance(s["punti"], list) or not all(isinstance(x, str) for x in s["punti"])):
             raise Errore(f"{q}: punti = elenco di testi")
         if "quando" in s:
@@ -231,6 +248,6 @@ def leggi(nome):
             raise Errore("con «sopra» servono solo scene «battuta» con voce e da (secondi), in ordine")
     elif any(s["tipo"] == "battuta" for s in d["scene"]):
         raise Errore("«battuta» vale solo con «sopra» (video già fatto)")
-    if d.get("musica"):
+    if d.get("musica") and not LIBRERIA.fullmatch(d["musica"]):      # quella della libreria si cerca al montaggio: qui puo' non vedersi
         interno(base, d["musica"])
     return base, d

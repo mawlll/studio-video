@@ -2,8 +2,12 @@
 segreti/
 segreti_pannello/
 segreti_collegamenti/
+segreti_claude/
+segreti_gemini/
+segreti_codex/
 progetti/
 uscite/
+musica/
 conti/
 .env
 *.md

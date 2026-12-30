@@ -15,6 +15,8 @@ Le immagini `pannello/statici/marchio.png` e `giu.svg` sono disegnate per questo
 
 ## Scaricato durante la costruzione, non compreso nel repository
 
+Solo se colleghi un abbonamento: Claude Code (Anthropic) e Antigravity CLI (Google), programmi proprietari con le condizioni di chi li distribuisce; Codex CLI (OpenAI), Apache-2.0.
+
 Licenze lette nei pacchetti installati. Chi distribuisce le immagini Docker già costruite deve rispettare anche queste.
 
 | Pezzo | Licenza |

@@ -11,6 +11,7 @@ from comune import ESITI, RICHIESTA, SCADE, pulisci, scrivi_json
 
 APP = os.environ.get("APP", "/app")
 TEMPO = {"canale_aggiorna": 900, "canale_modifica": 300, "canale_ripristina": 300}
+SENZA_YOUTUBE = ("voce", "monta", "elimina", "rimetti", "svuota")                     # non toccano il permesso: un'anteprima puo' stare accanto
 TEMPO_ANTEPRIMA, TIENI = 60, 7 * 86400
 DA_POTARE = re.compile(rf"{RICHIESTA.pattern}(\.json|\.part|\.json\.part)")
 MUTO = {"ok": False, "tipo": "muto", "errore": "Il programma si è fermato senza rispondere."}
@@ -47,7 +48,7 @@ class Canale:
 
     @contextlib.contextmanager
     def posto(self, v, fretta=False):
-        """Attorno a ogni comando della fila. Il montaggio parte subito, gli altri aspettano l'anteprima in corso, una sola: al massimo un minuto.
+        """Attorno a ogni comando della fila. Voce e montaggio partono subito, gli altri aspettano l'anteprima in corso, una sola: al massimo un minuto.
         Chi toglie un video ha `fretta`: l'anteprima si interrompe e si rifa' dopo. Vale anche se arriva mentre un altro sta gia' aspettando qui. Puo' stare dentro un'azione lunga, che alla fine torna quella in corso."""
         with self.uno:
             self.aspettano, prima = self.aspettano + 1, self.corrente
@@ -56,7 +57,7 @@ class Canale:
         try:
             while True:
                 with self.uno:
-                    if v["azione"] == "monta" or not self.leggo:
+                    if v["azione"] in SENZA_YOUTUBE or not self.leggo:
                         self.corrente = v
                         break
                 self.batti()
@@ -75,10 +76,10 @@ class Canale:
                 self.corrente = prima
 
     def _libero(self):
-        """Con un montaggio, o un caricamento gia' avviato, l'anteprima puo' partire: il permesso non lo toccano piu'. Se un comando aspetta, tocca a lui."""
+        """Con la voce, un montaggio, un caricamento gia' avviato, o i consigli passati all'AI, l'anteprima puo' partire: il permesso non lo toccano piu'. Se un comando aspetta, tocca a lui."""
         with self.uno:
             c = self.corrente
-            if self.aspettano or c and c["azione"] != "monta" and not (c["azione"] == "carica" and c.get("avanzamento") is not None):
+            if self.aspettano or c and c["azione"] not in SENZA_YOUTUBE and not (c["azione"] in ("carica", "consigli") and c.get("avanzamento") is not None):
                 return False
             self.leggo = True
             return True

@@ -1,5 +1,5 @@
 """La pagina. Comanda un canale vero ma non ha nessun segreto del canale: lascia una richiesta, la esegue l'operaio."""
-import asyncio, hmac, os, re, secrets, sys, threading, time
+import asyncio, hashlib, hmac, json, os, re, secrets, sys, threading, time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl
@@ -8,9 +8,9 @@ from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
-import account, aiuto, canale_comune, canale_web, collegamenti, comune, numeri, pagine, scrivi
+import account, aiuto, canale_comune, canale_web, collegamenti, comune, musica_pagina, numeri, pagine, scrivi
 from avvisi import log, prepara
-from comune import (AZIONI, CONFERMA, ESITI, FERMABILI, LETTURE, RICHIESTA, RICHIESTE, URGENTI, USCITE, Rotto, battito, blocco, elementi, leggi_json, presto, scrivi_json,
+from comune import (AZIONI, CONFERMA, DAL_CESTINO, DA_SOLO, ESITI, FERMABILI, LETTURE, MODI, RICHIESTA, RICHIESTE, SCADE, URGENTI, USCITE, Rotto, battito, blocco, elementi, leggi_json, presto, prossimo, pubblicato, scrivi_json,
                     ultimo_incerto)
 from sicurezza import DISPOSITIVO, DURATA, Accesso, Finestra, apri_registro, chi_e, evento
 
@@ -21,9 +21,10 @@ def origini(testo):
 
 ORIGINI = origini(os.environ.get("ORIGINE") or "http://127.0.0.1:8790,http://[::1]:8790")
 BISCOTTO, NOTO = "__Host-pannello", "__Host-dispositivo"
+CASA = {x[7:] for x in ORIGINI if re.fullmatch(r"http://(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?", x)}
 STATICI = {p.name: p.read_bytes() for p in (Path(__file__).parent / "statici").iterdir()}
 TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml"}
-NOTI = re.compile(r"/(accesso|azione|conferma(/[\w-]{32})?|lettura|numeri|aiuto|esci|stato\.json|favicon\.ico|v/[^/]+|f/[^/]+/[^/]+|s/[^/]+|(account|collegamenti|scrivi)(/[\w/.-]*)?|ai/[^/]+)?|"
+NOTI = re.compile(r"/(accesso|azione|conferma(/[\w-]{32})?|lettura|numeri|aiuto|esci|stato\.json|favicon\.ico|v/[^/]+|f/[^/]+/[^/]+|s/[^/]+|musica(/(carica|azione))?|m/[^/]+|(account|collegamenti|scrivi)(/[\w/.-]*)?|ai/[^/]+)?|"
                   + canale_web.VIE.pattern)
 
 FISSI = [(k.encode(), v.encode()) for k, v in {
@@ -114,6 +115,25 @@ def biscotto(h, nome):
     return v[0] if len(v) == 1 else None
 
 
+def di_casa(h):
+    """Richiesta in http da questo computer: Safari li' rifiuta i cookie Secure. Al primo segno di un tunnel: no."""
+    return (h.get("host", [""])[0].lower() in CASA and len(h["host"]) == 1
+            and not any(k.startswith(("cf-", "x-forwarded-", "x-real-")) or k in ("cdn-loop", "forwarded", "via") for k in h))
+
+
+def di_qui(nome):
+    return nome.replace("__Host-", "casa-")
+
+
+def validi(h, nome, controlla, casa):
+    """Quello che dicono i cookie buoni con questo nome. In casa vale anche quello Secure: un browser che lo manda l'ha avuto da qui."""
+    return [x for x in ([controlla(biscotto(h, di_qui(nome)), True)] if casa else []) + [controlla(biscotto(h, nome))] if x]
+
+
+def scritto(nome, x, dura, casa):
+    return f"{di_qui(nome) if casa else nome}={x}; Path=/; Max-Age={dura}; {'' if casa else 'Secure; '}HttpOnly; SameSite=Strict"
+
+
 def limiti(via):
     """Quanto puo' pesare il modulo di questo indirizzo: byte, secondi per mandarlo, campi (quello dei testi del canale ne usa 8)."""
     return (400_000, 20, 1200) if via == "/scrivi/foglio" else (60_000 if via == "/scrivi/copione" else canale_web.tetto(via), 10, 16)
@@ -152,9 +172,12 @@ class Cancello:
     async def decidi(self, scope, receive):
         h, chi = chi_e(scope)
         via, posta = scope["path"], scope["method"] == "POST"
-        s = accesso.sessione(biscotto(h, BISCOTTO))
+        casa = di_casa(h)
+        scope["casa"] = casa and h.get("origin", []) in ([], ["http://" + h["host"][0].lower()])      # che cookie dare: col modulo arrivato da un indirizzo pubblico, quelli Secure
+        tutte = scope["sessioni"] = validi(h, BISCOTTO, accesso.sessione, casa)
+        s = tutte[0] if tutte else None
         if s and via != "/robots.txt":
-            if not (file_ if via.startswith(("/f/", "/s/", "/c/")) else dentro).passa(s[0]):
+            if not (file_ if via.startswith(("/f/", "/s/", "/c/", "/m/")) else dentro).passa(s[0]):
                 evento("troppe", chi)
                 return avviso(429, "Troppe richieste", "Aspetta un minuto e ricarica.")
             scope["sessione"], scope["chi"], scope["modulo"] = s[0], chi, {}
@@ -163,6 +186,11 @@ class Cancello:
                 if h.get("origin", []) not in [[x] for x in ORIGINI]:
                     evento("origine_negata", chi)
                     return avviso(403, "Richiesta rifiutata", "Non arriva da questa pagina.")
+                if via == "/musica/carica":              # a pezzi sul disco, non in memoria
+                    r = await musica_pagina.carica(h, s[1], receive)
+                    if r.status_code in (403, 413):
+                        evento("gettone_sbagliato" if r.status_code == 403 else "troppo_grande", chi)
+                    return r
                 try:
                     m = await corpo(h, receive, *limiti(via))
                 except (Grande, TimeoutError):
@@ -187,9 +215,9 @@ class Cancello:
             if not NOTI.fullmatch(via) or scope["method"] not in ("GET", "HEAD", "POST"):
                 evento("sonda", chi)
             return porta()
-        return await self.entra(h, chi, receive)
+        return await self.entra(h, chi, receive, scope["casa"])
 
-    async def entra(self, h, chi, receive):
+    async def entra(self, h, chi, receive, casa):
         if not all(tentativi.passa(*k) for k in chi["freni"]):
             evento("troppe", chi)
             return avviso(429, "Troppe richieste", "Aspetta un minuto e ricarica.")
@@ -197,7 +225,7 @@ class Cancello:
             evento("origine_negata", chi)
             return avviso(403, "Richiesta rifiutata", "Non arriva da questa pagina.")
         # chi da qui e' gia' entrato salta i freni che contano tutti insieme; restano i suoi, per IP e per dispositivo
-        noto, ip = accesso.dispositivo(biscotto(h, NOTO)), chi["freni"][0][0]
+        noto, ip = next(iter(validi(h, NOTO, accesso.dispositivo, casa)), None), chi["freni"][0][0]
         if noto and colpi.pieno(noto):
             noto = None
         if in_lettura.count(ip) >= 2 or len(in_lettura) >= 20 and not noto:      # moduli lenti: non devono occupare i posti di chi e' dentro
@@ -214,7 +242,7 @@ class Cancello:
         if not noto and falliti.pieno("tutti") and not lento.passa("tutti"):
             evento("accessi_chiusi", chi)
             return avviso(429, "Accesso rallentato", "Troppi tentativi sbagliati nel mondo. Riprova fra un minuto.")
-        c = await accesso.entra(m.get("utente", ""), m.get("password", ""), re.sub(r"\s", "", m.get("codice", ""))[:12], noto)
+        c = await accesso.entra(m.get("utente", ""), m.get("password", ""), re.sub(r"\s", "", m.get("codice", ""))[:12], noto, casa)
         if c is False:
             evento("troppe", chi)
             return avviso(429, "Troppe richieste", "Aspetta un minuto e ricarica.")
@@ -231,13 +259,13 @@ class Cancello:
             return porta(401, "Nome, password o codice non giusti. Ogni codice vale una volta sola.")
         evento("accesso_riuscito", chi)
         r = RedirectResponse("/", 303)
-        biscotti(r, c)
+        biscotti(r, c, casa)
         return r
 
 
-def biscotti(r, c):
+def biscotti(r, c, casa):
     for nome, x, dura in (NOTO, c[1], DISPOSITIVO), (BISCOTTO, c[0], DURATA):
-        r.headers.append("set-cookie", f"{nome}={x}; Path=/; Max-Age={dura}; Secure; HttpOnly; SameSite=Strict")
+        r.headers.append("set-cookie", scritto(nome, x, dura, casa))
 
 
 # --- coda
@@ -276,7 +304,7 @@ def titolo(x):
     """Di una richiesta ancora in fila: il nome interno non dice niente a chi legge."""
     chiave = x.get("oggetto") if isinstance(x.get("oggetto"), str) else ""
     if x.get("azione") in AZIONI:
-        return vista().get(chiave, {}).get("titolo", "")
+        return (comune.cestino() if x["azione"] in DAL_CESTINO else vista()).get(chiave, {}).get("titolo", "")
     try:
         e = canale_comune.canale() if canale_comune.OGGETTO.fullmatch(chiave) else None
     except Rotto:
@@ -295,13 +323,15 @@ def quadro():
     collegato = not (b and b.get("collegato") is False)      # a operaio spento non si sa: si dice solo quello
     punti = comune.punti_usati(int(datetime.now(ZoneInfo("America/Los_Angeles")).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()))
     letti = comune.stati_veri()[0]
-    try:
-        numeri_ = (USCITE / "statistiche.json").stat().st_mtime_ns // 10 ** 9
-    except OSError:
-        numeri_ = 0
-    lavori = coda + [v for v in voci or [] if v["stato"] == "in_corso"]
-    return {"voci": voci or [], "leggibile": voci is not None, "lavori": lavori, "vivo": vivo, "montaggio": montaggio, "ferma": fila_ferma, "collegato": collegato, "punti": punti, "letti": letti,
-            "firma": "-".join([f"{vivo:d}{montaggio:d}{fila_ferma:d}{collegato:d}", *(f"{v['id'][-6:]}{v['stato']}" for v in lavori + (voci or [])[-1:]), str(punti["tutti"]), str(int(letti)), str(numeri_)])}
+    numeri_ = 0
+    for x in ("statistiche", "consigli"):
+        try:
+            numeri_ += (USCITE / f"{x}.json").stat().st_mtime_ns // 10 ** 9
+        except OSError:
+            pass
+    lavori, catene = coda + [v for v in voci or [] if v["stato"] == "in_corso"], comune.catene()
+    return {"voci": voci or [], "leggibile": voci is not None, "lavori": lavori, "catene": catene, "vivo": vivo, "montaggio": montaggio, "ferma": fila_ferma, "collegato": collegato, "punti": punti, "letti": letti,
+            "firma": "-".join([f"{vivo:d}{montaggio:d}{fila_ferma:d}{collegato:d}", *(f"{v['id'][-6:]}{v['stato']}" for v in lavori + (voci or [])[-1:]), str(punti["tutti"]), str(int(letti)), str(numeri_), hashlib.sha256(json.dumps(catene, sort_keys=True).encode()).hexdigest()[:8]])}
 
 
 def ferma(cosa, q):
@@ -328,8 +358,14 @@ def senza_telegram():
 def perche_no(azione, e, q):
     if not q["leggibile"]:
         return "Non si legge il registro delle azioni: va guardato dal PC."
+    miei, da_solo = [x for x in q["lavori"] if x["oggetto"] == e["chiave"]], q["catene"].get(e["chiave"], {}).get("stato") == "attiva"
+    if azione == "ferma":                                # anche a operaio spento, come «Annulla»
+        return ("Sto già caricando: finisco, resta privato, e poi mi fermo da solo." if any(x["azione"] == "carica" and x["stato"] == "in_corso" for x in miei) else
+                "Mi sto già fermando." if any(x["azione"] == "ferma" for x in miei) else None if da_solo or any(x["azione"] == "tutto" for x in miei) else "Non c'è più niente da fermare: guarda com'è adesso il video.")
     if any(x["oggetto"] == e["chiave"] and (azione not in URGENTI or x["azione"] in URGENTI) for x in q["lavori"]):      # chi toglie non aspetta
         return "Aspetta che finisca l'azione in corso."
+    if da_solo and azione in ("tutto", "elimina", *DA_SOLO):
+        return "Sto già facendo tutto da solo: aspetta che finisca, o tocca «Ferma»."
     fermabile = any(x["oggetto"] == e["chiave"] and x["azione"] in FERMABILI and x["stato"] == "coda" for x in q["lavori"])
     if azione == "annulla":                              # anche a operaio spento: quando si riaccende la legge per prima
         return None if fermabile else "Non c'è più niente in fila da annullare: è già partito o finito. Guarda com'è adesso il video."
@@ -337,7 +373,10 @@ def perche_no(azione, e, q):
         return f"{no} Per fermare quello che è in fila usa «Annulla»."
     if not q["vivo"]:
         return "L'operaio è spento: va riacceso dal PC."
-    return blocco(azione, e) or (pagine.NON_COLLEGATO if not q["collegato"] and azione in ("carica", "completa", "pubblica", "privato", "via") else None) or (senza_telegram() if azione in ("telegram", "togli") or azione == "via" and e["telegram"] else None) or ("Il montaggio è spento: va riacceso dal PC." if azione == "monta" and not q["montaggio"] else None)
+    if azione == "elimina" and pubblicato(q["voci"], e["chiave"]):
+        return comune.PUBBLICATO
+    return blocco(azione, e) or (pagine.NON_COLLEGATO if not q["collegato"] and (azione in ("carica", "completa", "pubblica", "programma", "sostituisci", "privato", "via") or azione == "tutto" and prossimo(e) == "carica") else None) or (senza_telegram() if azione in ("telegram", "togli") or azione == "via" and e["telegram"] else None) or ("Il montaggio è spento: va riacceso dal PC." if not q["montaggio"] and (azione == "monta" or azione == "tutto" and prossimo(e) != "carica") else None) or (
+        "L'ultima volta non si sa com'è finito il caricamento: guarda in YouTube Studio se il video c'è già." if azione == "tutto" and prossimo(e) == "carica" and ultimo_incerto(q["voci"], "carica", e["chiave"]) else None)
 
 
 # --- pagine
@@ -351,10 +390,10 @@ def mostra(req, corpo_, stato=200):
 _vista, _uno = {"ora": -99, "firma": "", "e": {}}, threading.Lock()
 
 
-def vista(firma=None):
+def vista(firma=None, eta=10):
     """Elenco per guardare: rileggerlo ogni volta dal disco può essere lento. Si rifà a ogni azione e ogni 10 secondi."""
     with _uno:
-        if time.monotonic() - _vista["ora"] > 10 or firma not in (None, _vista["firma"]):
+        if time.monotonic() - _vista["ora"] > eta or firma not in (None, _vista["firma"]):
             _vista.update(e=elementi(), ora=time.monotonic(), firma=firma or _vista["firma"])
         return _vista["e"]
 
@@ -366,7 +405,9 @@ def al_lavoro(e, q):
 
 def casa(req):
     q = quadro()
-    return mostra(req, pagine.elenco({k: al_lavoro(e, q) for k, e in vista(q["firma"]).items()}, q, collegamenti.quadro(), req.scope["gettone"], ferma("stati", q)))
+    tutti = {k: al_lavoro(e, q) for k, e in vista(q["firma"]).items()}
+    tutti |= {k: e | {"stato": "corso", "vero": e["stato"]} for k, e in tutti.items() if e["stato"] != "corso" and q["catene"].get(k, {}).get("stato") == "attiva"}      # fra un passo e l'altro resta li'
+    return mostra(req, pagine.elenco(tutti, q, collegamenti.quadro(), req.scope["gettone"], ferma("stati", q), comune.cestino(), lambda e: perche_no("rimetti", e, q)))
 
 
 def lettura(req):
@@ -379,50 +420,124 @@ def lettura(req):
         if no := ferma(cosa, q) or ("Ci sono già troppe azioni in fila." if len(q["lavori"]) >= 10 else None):
             return rifiuto(req, no, via="/progetti" if cosa == "stati" else "/numeri")
         in_fila(cosa, "", False)
-    return RedirectResponse("/progetti" if cosa == "stati" else "/numeri", 303)
+    return RedirectResponse({"stati": "/progetti", "consigli": "/numeri#consigli"}.get(cosa, "/numeri"), 303)
 
 
-def in_fila(a, chiave, guardato):
-    scrivi_json(RICHIESTE / f"{time.time_ns():019d}-{secrets.token_hex(8)}.json", {"azione": a, "oggetto": chiave, "quando": time.time(), "guardato": guardato}, 3)
+def in_fila(a, chiave, guardato, scena=None, cambio=None):
+    scrivi_json(RICHIESTE / f"{time.time_ns():019d}-{secrets.token_hex(8)}.json", {"azione": a, "oggetto": chiave, "quando": time.time(), "guardato": guardato} | ({"scena": scena} if scena else {}) | (cambio or {}), 3)
 
 
-def trova(chiave, tutti=None):
-    """Per decidere si legge sempre dal disco; `tutti` = l'elenco per guardare."""
-    e = (elementi() if tutti is None else tutti).get(chiave)
+def trova(chiave, tutti=None, a=""):
+    """Per decidere si legge sempre dal disco; `tutti` = l'elenco per guardare; `a` = l'azione: due comandano il cestino."""
+    e = (comune.cestino() if a in DAL_CESTINO else elementi() if tutti is None else tutti).get(chiave)
     if not e:
         raise HTTPException(404)
     return e
 
 
+def esce(i):
+    """Quando esce da solo un video programmato, dall'ultima lettura del canale; None se non lo e' o non si sa."""
+    try:
+        v = (canale_comune.canale() or {"video": {}})["video"].get(i)
+    except Rotto:
+        v = None
+    if v:
+        return canale_comune.istante(v["programmato"]) if v["stato"] == "programmato" else None
+    x = canale_comune.istante(comune.programmati().get(i))      # appena caricato: non e' ancora nell'elenco del canale
+    return x if x and x > time.time() else None
+
+
+def da_sostituire(e, tutti=None):
+    """{id: video} che questo puo' sostituire: dall'ultima lettura del canale, piu' i progetti caricati dopo e il vecchio di una sostituzione a meta'."""
+    try:
+        v = (canale_comune.canale() or {"video": {}})["video"]
+    except Rotto:
+        v = {}
+    miei = (elementi() if tutti is None else tutti).values()      # l'elenco del canale puo' essere di ieri: chi e' gia' sparito non si offre
+    via = {x["id"] for x in miei if x["stato"] == "sparito"} | {s.get("id") for x in miei if (s := x.get("sostituisce")) and s.get("fatto") is True and s.get("modo") == "cancella"}
+    via |= set(comune.spariti()) - set(v)
+    s = e.get("sostituisce") or {}
+    a_meta = {s["id"]: "Il video vecchio di prima"} if s.get("fatto") is False and isinstance(s.get("id"), str) and comune.IDVIDEO.fullmatch(s["id"]) else {}
+    di_qui = {x["id"]: x for x in miei if x["id"] and not x["problema"] and x["id"] not in v}
+    v = {i: {"id": i, "titolo": di_qui[i]["titolo"] if i in di_qui else a_meta[i], "stato": di_qui[i]["stato"] if i in di_qui else None, "visite": None, "data": None} for i in di_qui.keys() | a_meta.keys() if i not in v} | v
+    return {i: x for i, x in v.items() if i != e["id"] and (i in a_meta or i not in via)}
+
+
+def da_offrire(e, tutti, voci):
+    """«Sostituisci» in vista solo dove serve: un nuovo ancora privato, una versione successiva, o una sostituzione rimasta a meta' o di esito ignoto."""
+    return e["stato"] == "privato" or bool(di_prima(e, tutti)) or (e.get("sostituisce") or {}).get("fatto") is False or ultimo_incerto(voci, "sostituisci", e["chiave"])
+
+
+def letto_il():
+    """Di quando e' l'elenco del canale; None = mai letto, o non si legge."""
+    try:
+        return (canale_comune.canale() or {}).get("ora")
+    except Rotto:
+        return None
+
+
+def di_prima(e, tutti):
+    """L'id della versione di prima: «nome_2» viene da «nome». Solo un suggerimento gia' scelto nella pagina."""
+    m = re.fullmatch(r"(.+)_\d{1,3}", e["nome"])
+    return (tutti.get(m[1]) or {}).get("id") if m else None
+
+
 def video(req):
-    q = quadro()
+    q, ai = quadro(), collegamenti.quadro()
+    if req.path_params["chiave"] not in vista(q["firma"]) and any(x["nome"] == req.path_params["chiave"] for x in comune.cestino().values()):
+        return mostra(req, pagine.avviso("Questo video è nel cestino", "Lo puoi rimettere da «Progetti sul PC», in fondo.", "/progetti#cestino"), 404)
     e = al_lavoro(trova(req.path_params["chiave"], vista(q["firma"])), q)
     no = {a: perche_no(a, e, q) for a in AZIONI}
-    return mostra(req, pagine.dettaglio(e, q, no, {a: ultimo_incerto(q["voci"], a, e["chiave"]) for a in AZIONI}, req.scope["gettone"], collegamenti.quadro().get("canale") or ""))
+    return mostra(req, pagine.dettaglio(e, q, no, {a: ultimo_incerto(q["voci"], a, e["chiave"]) for a in AZIONI}, req.scope["gettone"], ai.get("canale") or "", esce(e["id"]) if e["id"] else None, collegamenti.per_la_voce(ai),
+                                      comune.immagini(e["nome"]) if e.get("scene_foto") else {},
+                                      (da_sostituire(e, vista(q["firma"])), di_prima(e, vista(q["firma"])), letto_il()) if not no["sostituisci"] and da_offrire(e, vista(q["firma"]), q["voci"]) else None))
 
 
 def rifiuto(req, testo, stato=409, via="/"):
     return mostra(req, pagine.avviso("Non si può fare adesso", testo, via), stato)
 
 
+def casa_di(a, chiave):
+    """Dove si torna dopo un'azione."""
+    return "/progetti#cestino" if a in DAL_CESTINO else f"/v/{chiave}"
+
+
 def azione(req):
     m = req.scope["modulo"]
     a = m.get("azione", "")
-    e = trova(m.get("oggetto", ""))
-    if a not in AZIONI:
+    e = trova(m.get("oggetto", ""), a=a)
+    scena = next((i for i, _ in e.get("sfondi") or [] if str(i) == m.get("scena")), None)
+    if a not in AZIONI or "scena" in m and (a != "immagini" or not scena):
         raise HTTPException(404)
+    cambio = None
+    if a == "programma":                                 # con il campo «esce» si mette o si cambia la data, senza si toglie
+        cambio = {"data": ""}
+        if "esce" in m:
+            try:
+                t = datetime.strptime(m["esce"], "%Y-%m-%dT%H:%M").replace(tzinfo=ZoneInfo("Europe/Rome"))
+            except ValueError:
+                return rifiuto(req, "Scegli il giorno e l'ora.", via=casa_di(a, e["chiave"]))
+            if not time.time() + 900 <= t.timestamp() <= time.time() + 366 * 86400:
+                return rifiuto(req, "La data deve essere fra almeno un quarto d'ora e al massimo un anno.", via=casa_di(a, e["chiave"]))
+            cambio = {"data": t.astimezone(ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:00Z")}
+    elif a == "sostituisci":
+        if not m.get("vecchio"):
+            return rifiuto(req, "Scegli quale video sostituire.", via=casa_di(a, e["chiave"]))
+        if m.get("modo") not in MODI or m["vecchio"] not in da_sostituire(e):
+            raise HTTPException(404)
+        cambio = {"vecchio": m["vecchio"], "modo": m["modo"]}
     q = quadro()
     if no := perche_no(a, e, q):
-        return rifiuto(req, no, via=f"/v/{e['chiave']}")
+        return rifiuto(req, no, via=casa_di(a, e["chiave"]))
     dubbio = AZIONI[a][3] and ultimo_incerto(q["voci"], a, e["chiave"])
     if a in CONFERMA or dubbio:
         t = secrets.token_urlsafe(24)
         with una_coda:
             for k in [k for k, v in conferme.items() if v[3] < time.monotonic()] + list(conferme)[:-50]:
                 conferme.pop(k, None)
-            conferme[t] = req.scope["sessione"], a, e["chiave"], time.monotonic() + 300, e["titolo"], dubbio
+            conferme[t] = req.scope["sessione"], a, e["chiave"], time.monotonic() + 300, e["titolo"], dubbio, cambio
         return RedirectResponse(f"/conferma/{t}", 303)   # un indirizzo che si puo' ricaricare: la conferma si consuma solo col bottone
-    return accoda(req, a, e["chiave"], False)
+    return accoda(req, a, e["chiave"], False, scena)
 
 
 def domanda(req):
@@ -430,9 +545,10 @@ def domanda(req):
     with una_coda:
         c = conferme.get(req.path_params["t"])
     if not c or c[0] != req.scope["sessione"] or c[3] < time.monotonic():
-        return rifiuto(req, "La conferma è già stata usata o è scaduta. Riparti dal video.", via=f"/v/{c[2]}" if c and c[0] == req.scope["sessione"] else "/progetti")
-    e = trova(c[2])
-    return mostra(req, pagine.conferma(c[1], e, req.path_params["t"], c[5], req.scope["gettone"], collegamenti.quadro().get("canale") or "", perche_no("togli", e, quadro())))
+        return rifiuto(req, "La conferma è già stata usata o è scaduta. Riparti dal video.", via=casa_di(c[1], c[2]) if c and c[0] == req.scope["sessione"] else "/progetti")
+    e = trova(c[2], a=c[1])
+    return mostra(req, pagine.conferma(c[1], e, req.path_params["t"], c[5], req.scope["gettone"], collegamenti.quadro().get("canale") or "", perche_no("togli", e, quadro()),
+                                      *((da_sostituire(e).get(c[6]["vecchio"]), c[6]["modo"], canale_comune.ha_post(c[6]["vecchio"])) if c[1] == "sostituisci" else ()), data=(c[6] or {}).get("data")))
 
 
 def conferma(req):
@@ -441,33 +557,42 @@ def conferma(req):
         c = conferme.pop(m.get("conferma", ""), None)    # vale una volta sola
     if not c or c[0] != req.scope["sessione"] or c[3] < time.monotonic():
         return rifiuto(req, "La conferma è già stata usata o è scaduta. Riparti dal video.", via="/progetti")
-    via = f"/v/{c[2]}"
-    if c[4] != trova(c[2])["titolo"]:
+    via = casa_di(c[1], c[2])
+    if c[4] != trova(c[2], a=c[1])["titolo"]:
         return rifiuto(req, "Il titolo è cambiato mentre confermavi. Riparti dal video.", via=via)
     if c[5] and m.get("guardato") != "si":
         return rifiuto(req, "Prima va guardato com'è finita l'ultima volta, poi si spunta la casella.", via=via)
-    return accoda(req, c[1], c[2], bool(c[5]))
+    if c[1] == "sostituisci":
+        if c[6]["vecchio"] not in da_sostituire(trova(c[2])):
+            return rifiuto(req, "Il video vecchio non è più nell'elenco del canale. Riparti dal video.", via=via)
+        if c[6]["modo"] == "cancella" and m.get("persempre") != "si":
+            return rifiuto(req, "Per cancellare per sempre va spuntata la casella.", via=via)
+    return accoda(req, c[1], c[2], bool(c[5]), cambio=c[6])
 
 
-def accoda(req, a, chiave, guardato):
+def accoda(req, a, chiave, guardato, scena=None, cambio=None):
     with una_coda:                                       # controllo e scrittura insieme: due clic, una richiesta
         q = quadro()
-        no = perche_no(a, trova(chiave), q) or ("Ci sono già troppe azioni in fila." if len(q["lavori"]) >= (20 if a in URGENTI else 10) else None)
+        no = perche_no(a, trova(chiave, a=a), q) or ("Ci sono già troppe azioni in fila." if len(q["lavori"]) >= (20 if a in URGENTI else 10) else None)
         if no:
-            return rifiuto(req, no, via=f"/v/{chiave}")
-        in_fila(a, chiave, guardato)
-    return RedirectResponse(f"/v/{chiave}", 303)
+            return rifiuto(req, no, via=casa_di(a, chiave))
+        in_fila(a, chiave, guardato, scena, cambio)
+    return RedirectResponse("/progetti" if a in ("elimina", *DAL_CESTINO) else f"/v/{chiave}{'#immagini' if a == 'immagini' else ''}", 303)
 
 
 def stato(req):
     q = quadro()
-    return JSONResponse({"firma": q["firma"], "lavori": [{"id": v["id"], "avanzamento": v["avanzamento"]} for v in q["lavori"]], "ai": collegamenti.segni()})
+    al = {x["oggetto"] for x in q["lavori"]} | {k for k, c in q["catene"].items() if c.get("stato") == "attiva"}
+    tutti = vista(eta=60) if al else {}                  # quello che cambia ogni secondo sta nel registro, non nell'elenco
+    barre = {k: p for k in al if k in tutti and (p := pagine.progresso(al_lavoro(tutti[k], q), q))}
+    return JSONResponse({"firma": q["firma"], "barre": barre, "lavori": [{"id": v["id"], "avanzamento": v["avanzamento"], "detto": pagine.detto(v, q)} for v in q["lavori"]], "ai": collegamenti.segni()})
 
 
 def esci(req):
-    accesso.esci(req.scope["sessione"])
+    for s, _ in req.scope["sessioni"]:                   # tutte quelle di questo browser: in casa possono essere due
+        accesso.esci(s)
     r = RedirectResponse("/", 303)
-    r.headers["set-cookie"] = f"{BISCOTTO}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"
+    r.headers["set-cookie"] = scritto(BISCOTTO, "", 0, req.scope["casa"])
     return r
 
 
@@ -482,9 +607,18 @@ def file(req):
     """Solo video e copertina di un video dell'elenco. L'indirizzo sceglie una voce, mai un percorso."""
     e = trova(req.path_params["chiave"], vista())
     cosa = req.path_params["cosa"]
+    if m := re.fullmatch(r"scena-([1-9]\d{0,2})", cosa):  # la miniatura scelta per una scena, controllata in comune.py
+        x = comune.miniatura(e["nome"], int(m[1])) if e["tipo"] == "progetto" else None
+        if not x:
+            raise HTTPException(404)
+        return Response(x[0], media_type=x[1])
     p = e[cosa] if cosa in ("video", "copertina") else None
     if not p:
         raise HTTPException(404)
+    return manda_file(req, p, "video/mp4" if cosa == "video" else "image/jpeg")
+
+
+def manda_file(req, p, tipo):
     try:
         fd = comune.apri(p)
     except OSError:
@@ -511,8 +645,8 @@ def file(req):
     h = {"accept-ranges": "bytes", "content-length": str(max(0, a - da + 1))} | ({"content-range": f"bytes {da}-{a}/{n}"} if stato_ == 206 else {})
     if req.method == "HEAD":
         f.close()
-        return Response(status_code=stato_, headers=h, media_type="video/mp4" if cosa == "video" else "image/jpeg")
-    return StreamingResponse(pezzi(), stato_, h, "video/mp4" if cosa == "video" else "image/jpeg")
+        return Response(status_code=stato_, headers=h, media_type=tipo)
+    return StreamingResponse(pezzi(), stato_, h, tipo)
 
 
 def errore(req, e):
@@ -525,7 +659,7 @@ stelle = Starlette(routes=[
     Route("/azione", azione, methods=["POST"]), Route("/conferma/{t}", domanda, methods=["GET"]), Route("/conferma", conferma, methods=["POST"]), Route("/lettura", lettura, methods=["POST"]), *numeri.rotte(mostra=mostra, quadro=quadro, ferma=ferma), *aiuto.rotte(mostra=mostra),
     Route("/esci", esci, methods=["POST"]),
     *account.rotte(mostra=mostra, accesso=accesso, tentativi=tentativi, colpi=colpi, biscotti=biscotti), *collegamenti.rotte(mostra=mostra, rifiuto=rifiuto, testi=scrivi.testi),
-    *scrivi.rotte(mostra=mostra, rifiuto=rifiuto, dimentica=lambda: _vista.update(ora=-99))],
+    *musica_pagina.rotte(mostra=mostra, rifiuto=rifiuto, manda_file=manda_file), *scrivi.rotte(mostra=mostra, rifiuto=rifiuto, dimentica=lambda: _vista.update(ora=-99))],
     exception_handlers={HTTPException: errore, Exception: lambda req, e: avviso(500, "Qualcosa non ha funzionato", "Ricarica la pagina.")})
 stelle.router.redirect_slashes = False
 app = Guscio(Cancello(stelle))

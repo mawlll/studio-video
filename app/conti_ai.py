@@ -39,7 +39,7 @@ def _punta(ts):
 
 def prezzo(servizio, modello, ts=None, massimo=False):
     """(entrata, uscita) per milione di token, None = non si sa."""
-    if servizio in ("ollama", "locale"):
+    if servizio in ("ollama", "locale", "claude_piano", "gemini_piano", "codex_piano"):     # l'abbonamento si paga a parte: qui si contano richieste e token
         return 0.0, 0.0
     ts = ts or time.time()
     p = next(((a, b) for da, a, b in reversed(PREZZI.get(servizio, {}).get(modello, [])) if ts >= da), None)
@@ -228,7 +228,7 @@ def riepilogo(voci, adesso=None):
     esito, note = [], set()
     ora = (adesso or datetime.now(timezone.utc)).timestamp()
     for v in voci:
-        if v["servizio"] == "telegram":
+        if v["servizio"] in chiavi.MUTI:
             continue
         note.add(v["id"])
         g, m, azzera = giro(v["servizio"], adesso)

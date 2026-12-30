@@ -98,7 +98,7 @@ from pathlib import Path
 U = Path(os.environ["USCITE"]); io = Path(__file__).stem; a = sys.argv[1:]
 with open(U / "fatte.log", "a") as f: f.write(json.dumps([io, a, sorted(os.environ)]) + "\n")
 modo = (U / "modo").read_text() if (U / "modo").exists() else ""
-if modo not in ("permesso",) and (io == "statistiche" or a == ["stati"]): sys.exit()          # le letture da sole non disturbano le altre prove
+if modo not in ("permesso",) and (io in ("statistiche", "consigli") or a == ["stati"]): sys.exit()          # le letture da sole non disturbano le altre prove
 time.sleep({"lento": 4, "corto": 1.5, "eterno": 60}.get(modo, 0))
 if modo == "rifiuto": sys.exit("ERRORE: HttpError 403 quotaExceeded")
 if modo == "permesso" and io == "statistiche": sys.exit("ERRORE: statistiche: manca il permesso delle statistiche: rifare «collega»")
@@ -155,9 +155,13 @@ class Rete:
         if "/channels" in uri: return r(200, {"items": [{"id": "MIO", "snippet": {"title": "t"}}]})
         if method == "PUT":
             if modo == "quota": return r(403, {"error": {"code": 403, "message": "exceeded your quota", "errors": [{"reason": "quotaExceeded"}]}})
-            b = json.loads(body); v[b["id"]] = b["status"]; f.write_text(json.dumps(v))
+            b = json.loads(body); v[b["id"]] = {k: x for k, x in v.get(b["id"], {}).items() if k == "uploadStatus"} | b["status"]; f.write_text(json.dumps(v))
             if modo == "persa": (D / "modo").write_text("giu"); globals().update(modo="giu"); raise ConnectionResetError
             return r(200, {"status": b["status"]})
+        if method == "DELETE":
+            if modo == "non_cancella": return r(403, {"error": {"code": 403, "message": "no", "errors": [{"reason": "forbidden"}]}})
+            import urllib.parse as u
+            v.pop(u.parse_qs(u.urlparse(uri).query)["id"][0], None); f.write_text(json.dumps(v)); return httplib2.Response({"status": "204"}), b""
         if modo == "ritardo": v = {k: x | {"privacyStatus": "public"} for k, x in v.items()}
         import urllib.parse as u
         ids = u.parse_qs(u.urlparse(uri).query)["id"][0].split(",")
@@ -175,7 +179,7 @@ else:
 
 def finti(t):
     (t / "app").mkdir()
-    for x in ("studio", "youtube", "tg", "statistiche"):
+    for x in ("studio", "youtube", "tg", "statistiche", "consigli"):
         (t / "app" / f"{x}.py").write_text(FINTI, "utf-8")
 
 
@@ -200,15 +204,15 @@ def rete():
     threading.Thread(target=srv.run, daemon=True).start()
     while not srv.started:
         time.sleep(.05)
-    giro, dispositivo = [0], []
+    giro, dispositivo, messi = [0], [], []
 
     def ip():
         giro[0] += 1
         return f"198.51.100.{giro[0] % 240 + 1}"
 
-    def chiedi(via="/", metodo="GET", modulo=None, ip_=None, biscotto=None, origine="http://localhost:8000", segui=True, **h):
+    def chiedi(via="/", metodo="GET", modulo=None, ip_=None, biscotto=None, origine="http://localhost:8000", segui=True, casa=False, **h):
         c = http.client.HTTPConnection("127.0.0.1", 8000, timeout=20)
-        t_ = {"cf-connecting-ip": ip_ or ip()} | {k.replace("_", "-"): v for k, v in h.items()}
+        t_ = ({"host": "localhost:8000"} if casa else {"cf-connecting-ip": ip_ or ip()}) | {k.replace("_", "-"): v for k, v in h.items()}
         b = None
         if biscotto:
             t_["Cookie"] = biscotto
@@ -221,7 +225,10 @@ def rete():
         c.request(metodo, via, b, t_)
         r = c.getresponse()
         x = r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
-        dispositivo[:] = [v for k, v in r.getheaders() if k.lower() == "set-cookie" and v.startswith("__Host-dispositivo=")] or dispositivo
+        nuovi = [v for k, v in r.getheaders() if k.lower() == "set-cookie"]
+        if metodo == "POST":
+            messi[:] = nuovi
+        dispositivo[:] = [v for v in nuovi if v.startswith("__Host-dispositivo=")] or dispositivo
         c.close()
         if segui and metodo == "POST" and via == "/azione" and x[0] == 303 and x[1]["location"].startswith("/conferma/"):      # la domanda sta a un indirizzo suo
             return chiedi(x[1]["location"], biscotto=biscotto)
@@ -402,6 +409,35 @@ def rete():
     ok("conferma usata: la pagina lo dice, e niente riparte", s == 303 and y[0] == 409 and "già stata usata" in y[2].decode() and quante() == 2); [x.unlink() for x in coda.glob("*.json") if "pubblica" in x.read_text()]
     y = chiedi("/azione", "POST", m | {"azione": "pubblica", "oggetto": "pubblico"}, biscotto=b)[2].decode(); ok("rifiuto: si torna a quel video", '<a href="/v/pubblico">Torna al video</a>' in y)
     x = [re.search(r"<title>(.*?)</title>", chiedi(k_, biscotto=b)[2].decode())[1] for k_ in ("/", "/progetti", "/v/privato", "/v/pronto")]; ok(f"ogni pagina ha il suo titolo {x[1:]}", len(set(x)) == 4 and "Un video privato" in x[2] and "<b>" not in x[3])
+    # sostituire un video vecchio
+    el_ = t / "uscite/canale/elenco.json"; el_.parent.mkdir(exist_ok=True); suoi_ = b, g; b, g = dentro(); so = m | {"gettone": g} | {"azione": "sostituisci", "oggetto": "privato", "vecchio": "-AAAAAAAAA2", "modo": "privato"}; prima_n = quante()
+    x = chiedi("/v/privato", biscotto=b)[2].decode(); ok("elenco del canale mai letto: solo i progetti, detto, e il resto non si forza", '<option value="-AAAAAAAAA2">Un video pubblico (pubblico)' in x and "non c'è ancora, o non si legge" in x and chiedi("/azione", "POST", so | {"vecchio": "ZZZZZZZZZZZ"}, biscotto=b)[0] == 404)
+    vv_ = lambda i, n_: {"id": i, "titolo": n_, "descrizione": "", "impronta": "x", "tag": [], "playlist": [], "stato": "pubblico", "visite": 833, "data": "2026-12-01T10:00:00Z"}
+    el_.write_text(json.dumps({"ora": "2026-12-29T10:00:00+00:00", "canale": {"titolo": "C"}, "video": [vv_("-AAAAAAAAA2", "Vecchio <i>uno\u202e"), vv_("AAAAAAAAAA1", "Se stesso")], "playlist": []}))
+    x = chiedi("/v/privato", biscotto=b)[2].decode(); ok("si sceglie fra i video del canale, non se stesso", 'value="sostituisci"' in x and '<option value="-AAAAAAAAA2">Vecchio &lt;i&gt;uno (pubblico, 833 visite)' in x and '<option value="AAAAAAAAAA1"' not in x)
+    ok("chi non e' su YouTube non sostituisce", 'value="sostituisci"' not in chiedi("/v/pronto", biscotto=b)[2].decode() and chiedi("/azione", "POST", so | {"oggetto": "pronto"}, biscotto=b)[0] == 409)
+    ok("gia' caricato: si rifa' da Scrivi", "/scrivi/progetto/privato" in x and "Rifare questo video" in x and "Rifare questo video" not in chiedi("/v/pronto", biscotto=b)[2].decode())
+    ok("un video gia' pubblico, che non e' una versione nuova, non lo offre", 'value="sostituisci"' not in chiedi("/v/pubblico", biscotto=b)[2].decode())
+    ic_ = lambda s_: web.da_offrire(web.comune.elementi()["pubblico"], web.comune.elementi(), [{"azione": "sostituisci", "oggetto": "pubblico", "stato": s_}])
+    ok("nuovo uscito ma esito ignoto: si puo' ancora finire", ic_("incerto") and not ic_("fatto"))
+    st_ = t / "uscite/stati_canale.json"; el0_ = el_.read_text(); el_.write_text(json.dumps({"ora": "2026-12-29T10:00:00+00:00", "canale": {"titolo": "C"}, "playlist": [], "video": [vv_("PPPPPPPPPP1", "P") | {"stato": "programmato", "programmato": "2099-01-01T10:00:00Z"}, vv_("PPPPPPPPPP2", "Q") | {"stato": "programmato", "programmato": "2099-01-01T10:00:00Z"}]}))
+    st_.write_text(json.dumps({"ora": time.time(), "video": {"PPPPPPPPPP1": "private", "PPPPPPPPPP2": "private"}, "programmati": {"PPPPPPPPPP1": "2098-01-01T10:00:00Z"}})); y = web.canale_comune.canale()["video"]; ok("programmato solo se la data c'e' ancora su YouTube, non per l'elenco vecchio", [y[f"PPPPPPPPPP{n_}"]["stato"] for n_ in (1, 2)] == ["programmato", "privato"] and y["PPPPPPPPPP1"]["programmato"].startswith("2098")); st_.unlink(); el_.write_text(el0_)
+    ok("dice di quando e' l'elenco, e come rifarlo", "Elenco del canale letto 29/12" in x or "Elenco del canale letto" in x and "Aggiorna il canale" in x)
+    st_ = t / "uscite/stati_canale.json"; st_.write_text(json.dumps({"ora": 0, "video": {}, "spariti": {"-AAAAAAAAA2": time.time()}})); y = chiedi("/", biscotto=b)[2].decode(); ok("cancellato dopo la lettura: il canale non lo mostra piu'", "Se stesso" in y and "Vecchio" not in y); st_.unlink()
+    cp_ = t / "uscite/privato/caricato.json"; cp0_ = cp_.read_text(); cp_.write_text(json.dumps(json.loads(cp0_) | {"sostituisce": {"id": "YYYYYYYYYY1", "modo": "cancella", "giro": "g", "fatto": False}})); time.sleep(10.5)
+    ok("a meta' e gia' fuori dall'elenco: si puo' finire lo stesso", 'value="YYYYYYYYYY1"' in chiedi("/v/privato", biscotto=b)[2].decode() and chiedi("/azione", "POST", so | {"vecchio": "YYYYYYYYYY1"}, biscotto=b, segui=False)[0] == 303); cp_.write_text(cp0_)
+    vj_ = t / "progetti/privato/video.json"; vj0_ = vj_.read_text(); vj_.write_text(json.dumps(json.loads(vj0_) | {"stile": "x"})); time.sleep(10.5); y = chiedi("/v/privato", biscotto=b)[2].decode(); ok("con file suoi: non promette «Scrivi»", "copiando la cartella" in y and "Correggilo in" not in y); vj_.write_text(vj0_)
+    r_ = lambda *vv: web.pagine.rimasto(web.comune.elementi()["pubblico"], {"voci": [{"oggetto": "pubblico", "azione": a_, "stato": s_, "testo": ""} for a_, s_ in vv]}, {"privato": None, "togli": None}, "g")
+    ok("«ancora pubblico»: una sostituzione riuscita lo chiude, una rifiutata no", not r_(("privato", "incerto"), ("sostituisci", "fatto")) and "ancora pubblico" in r_(("privato", "incerto"), ("sostituisci", "rifiutata")))
+    ok("video o modo inventati: no", [chiedi("/azione", "POST", so | k_, biscotto=b)[0] for k_ in ({"vecchio": "ZZZZZZZZZZZ"}, {"vecchio": "AAAAAAAAAA1"}, {"modo": "tutto"}, {"vecchio": ""})] == [404, 404, 404, 409] and quante() == prima_n)
+    dom_ = lambda **k_: chiedi("/azione", "POST", so | k_, biscotto=b)[2].decode(); num_ = lambda x: re.search(r'name="conferma" value="([^"]+)"', x)[1]
+    x = dom_(); ok("conferma: dice quale vecchio, cosa succede e cosa si perde", all(k_ in x for k_ in ("Vecchio &lt;i&gt;uno", "diventa privato", "Costa circa 110 punti", "833 visite", "non passano al nuovo")) and "persempre" not in x and quante() == prima_n)
+    y = dom_(modo="cancella"); ok("per sempre: detto chiaro, con la casella", "si cancella per sempre" in y and "name='persempre'" in y and "non si recuperano" in y)
+    ok("senza casella non parte", chiedi("/conferma", "POST", {"gettone": g, "conferma": num_(y)}, biscotto=b)[0] == 409 and quante() == prima_n)
+    for k_, altro_ in (("privato", {}), ("cancella", {"persempre": "si"})):
+        s = chiedi("/conferma", "POST", {"gettone": g, "conferma": num_(dom_(modo=k_)), **altro_}, biscotto=b)[0]; r = [json.loads(x.read_text()) for x in coda.glob("*.json") if "sostituisci" in x.read_text()]
+        ok(f"{k_}: una richiesta, con il vecchio e il modo", s == 303 and len(r) == 1 and (r[0]["vecchio"], r[0]["modo"], r[0]["oggetto"]) == ("-AAAAAAAAA2", k_, "privato")); [x.unlink() for x in coda.glob("*.json") if "sostituisci" in x.read_text()]
+    el_.unlink(); el_.parent.rmdir(); b, g = suoi_
     ferma_[0] = True; time.sleep(.8); x = chiedi("/progetti", biscotto=b)[2].decode(); ferma_[0] = False; ok("fila ferma: detto in pagina, col rimedio", "La fila è ferma" in x and "restart montatore operaio" in x)
     fatti_ = t / "uscite/telegram_fatti.json"
     pagina_ = lambda k="pubblico": (web._vista.update(ora=-99), chiedi(f"/v/{k}", biscotto=b)[2].decode())[1]
@@ -500,6 +536,24 @@ def rete():
     ok("pubblico da Studio: niente seconda pubblicazione", web.comune.blocco("pubblica", web.comune.elementi()[pr["chiave"]]))
     st.write_text("{rotto"); ok("stati rotti: valgono i file", web.comune.elementi()[pr["chiave"]]["stato"] == "privato" and chiedi("/progetti", biscotto=b)[0] == 200)
     st.unlink(); reg_p.unlink()
+    # programmare l'uscita: campo data, domanda, richiesta in fila; con la data gia' su YouTube, cambia e annulla
+    libera(); [x.unlink() for x in coda.glob("*.json")]; k_ = pr["chiave"]; q_ = {"oggetto": k_, "gettone": g, "azione": "programma"}
+    leggi_ = lambda: (web._vista.update(ora=-99), chiedi(f"/v/{k_}", biscotto=b)[2].decode())[1]
+    x = leggi_(); ok("privato: si puo' programmare", 'type="datetime-local"' in x and 'value="programma"' in x and 'value="pubblica"' in x and "Annulla la programmazione" not in x)
+    for v_, no_ in (("", "Scegli il giorno"), ("ieri", "Scegli il giorno"), ("2001-01-01T10:00", "almeno un quarto d"), ("2999-01-01T10:00", "al massimo un anno")):
+        y = chiedi("/azione", "POST", q_ | {"esce": v_}, biscotto=b); ok(f"data «{v_}»: rifiutata", y[0] == 409 and no_ in y[2].decode() and not quante())
+    domani_ = (pagine.datetime.now(pagine.ROMA) + pagine.timedelta(days=3)).replace(hour=9, minute=30)
+    y = chiedi("/azione", "POST", q_ | {"esce": f"{domani_:%Y-%m-%dT%H:%M}"}, biscotto=b)[2].decode(); ok("prima chiede conferma, con l'ora italiana", "Programmare l" in y and "alle 09:30" in y and not quante())
+    s = chiedi("/conferma", "POST", {"gettone": g, "conferma": re.search(r'name="conferma" value="([^"]+)"', y)[1]}, biscotto=b)[0]; r_ = [json.loads(f_.read_text()) for f_ in coda.glob("*.json")]
+    atteso_ = domani_.astimezone(pagine.ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:00Z")
+    ok(f"confermata: in fila in ora di Greenwich {r_[0].get('data') if r_ else None}", s == 303 and len(r_) == 1 and r_[0]["azione"] == "programma" and r_[0]["data"] == atteso_)
+    [x.unlink() for x in coda.glob("*.json")]; libera()
+    st.write_text(json.dumps({"ora": time.time(), "video": {pr["id"]: "private"}, "programmati": {pr["id"]: atteso_}})); x = leggi_()
+    ok("programmato: dice quando, e si cambia o si annulla " + " | ".join(re.findall(r'class="frase">([^<]*)', x) + [w_ for w_ in ("Uscita programmata", "alle 09:30", "Cambia giorno e ora", "Annulla la programmazione", "Pubblica subito") if w_ not in x]), "Uscita programmata" in x and "alle 09:30" in x and "Cambia giorno e ora" in x and "Annulla la programmazione" in x and "Pubblica subito" in x)
+    y = chiedi("/azione", "POST", q_, biscotto=b)[2].decode(); ok("annullare chiede conferma", "Annullare la programmazione?" in y and not quante())
+    s = chiedi("/conferma", "POST", {"gettone": g, "conferma": re.search(r'name="conferma" value="([^"]+)"', y)[1]}, biscotto=b)[0]; r_ = [json.loads(f_.read_text()) for f_ in coda.glob("*.json")]
+    ok("annullata: in fila senza data", s == 303 and r_[0]["azione"] == "programma" and r_[0]["data"] == "")
+    [x.unlink() for x in coda.glob("*.json")]; st.unlink(); libera()
     # dopo il rifiuto YouTube ha risposto di nuovo: non sono piu' «finiti». Una richiesta senza risposta non vale
     righe_ = lambda *r: reg_p.write_text("".join(json.dumps({"m": "videos.update", "da": "pc"} | y) + "\n" for y in r))
     righe_({"ts": ora_ - 200, "c": 0, "finiti": 1}, {"ts": ora_ - 100, "c": 50}); x = chiedi("/progetti", biscotto=b)[2].decode(); ok("punti: risposta dopo il rifiuto, si puo' riprovare", "<b>Finiti</b>" not in x and "ha risposto di nuovo" in x)
@@ -526,7 +580,7 @@ def rete():
     # l'ultima azione andata male si legge in cima, non solo in fondo
     reg.write_text(json.dumps({"voci": [v | {"stato": "errore", "testo": "Telegram dice di no.", "azione": "completa", "righe": []}]})); x = chiedi("/v/privato", biscotto=b)[2].decode()
     ok("azione non riuscita: motivo in cima, col rimando", 'class="allarme" role="status"' in x and 0 < x.find("Telegram dice di no.") < x.find("<h2>Azioni su questo video") and 'href="#azioni"' in x)
-    reg.write_text(json.dumps({"voci": [v | {"stato": "errore", "testo": "Vecchio.", "azione": "completa", "righe": [], "fine": time.time() - 90000}]})); ok("di ieri l'altro: solo in fondo", 'role="status"' not in chiedi("/v/privato", biscotto=b)[2].decode()); reg.unlink()
+    reg.write_text(json.dumps({"voci": [v | {"stato": "errore", "testo": "Vecchio.", "azione": "completa", "righe": [], "fine": time.time() - 90000}]})); ok("di ieri l'altro: solo in fondo", 'class="allarme" role="status"' not in chiedi("/v/privato", biscotto=b)[2].decode()); reg.unlink()
     # file nella forma di altri programmi: non sono video di qui, e la chiave col punto non esiste
     (t / "uscite/serie/1_video.stato.json").write_text('{"id": "AAAAAAAAAA9"}'); ok("<video>.stato.json: ignorato", "AAAAAAAAAA9" not in str(web.comune.elementi()) and chiedi("/v/serie.1_video", biscotto=b)[0] == 404); (t / "uscite/serie/1_video.stato.json").unlink()
     # canale mai collegato: lo si dice con i passi, senza allarme, e ogni azione su YouTube e' ferma
@@ -679,6 +733,50 @@ def rete():
     b, g = dentro()
     ok("due schede: gia' dentro, si va all'elenco", (lambda r: r[0] == 303 and r[1].get("location") == "/" and "set-cookie" not in r[1])(entra(biscotto=b)))
     ok("due schede: da un altro sito no", entra(biscotto=b, origine="https://evil.test")[0] == 403)
+
+    # in http da questo computer: Safari rifiuta i cookie Secure, li' hanno un altro nome. Fuori non valgono
+    PUB = ("__Host-dispositivo", "__Host-pannello"); CASA_ = ("casa-dispositivo", "casa-pannello")
+    com = lambda: tuple(x.split("=")[0] for x in messi)
+    chiusi = lambda sicuri: all(("; Secure" in x) == sicuri and all(y in x for y in ("; HttpOnly", "; SameSite=Strict", "; Path=/;")) and "omain" not in x for x in messi)
+    libera(); s = entra(casa=True)[0]; ok(f"in casa: cookie senza Secure, gli altri limiti uguali {com()}", s == 303 and com() == CASA_ and chiusi(False))
+    nd, nb = (x.split(";")[0] for x in messi); vb = nb.split("=", 1)[1]
+    ok("in casa: si e' dentro", chiedi("/stato.json", casa=True, biscotto=nb)[0] == 200)
+    ok("in casa: chi e' fuori vede la stessa pagina", chiedi("/", casa=True)[2] == b0 and chiedi("/v/pronto", casa=True, biscotto=nb + "x")[2] == b0)
+    ok("in casa: doppio cookie, fuori", chiedi("/", casa=True, biscotto=nb + "; casa-pannello=x")[2] == b0)
+    libera(); entra(); ps = messi[1].split(";")[0]; due = nb + "; " + ps
+    ok("in casa: vale anche il cookie Secure", chiedi("/stato.json", casa=True, biscotto=ps)[0] == 200)
+    ok("dal tunnel il nome di casa non vale", chiedi("/", biscotto=nb)[2] == b0 and chiedi("/", biscotto=nb, host="localhost:8000")[2] == b0 and chiedi("/stato.json", biscotto=ps)[0] == 200)
+    ok("cambiargli nome non serve", chiedi("/", biscotto="__Host-pannello=" + vb)[2] == b0 and chiedi("/", casa=True, biscotto="__Host-pannello=" + vb)[2] == b0 and chiedi("/", casa=True, biscotto=ps.replace("__Host-", "casa-"))[2] == b0
+       and not web.accesso.dispositivo(nd.split("=", 1)[1]) and web.accesso.dispositivo(nd.split("=", 1)[1], True))
+    for o in ("http://localhost:9999", "null", None):      # un altro servizio sullo stesso computer: il cookie arriva, la richiesta no. E resta scritto
+        sic._conti.clear(); v = f.parent.parent / "coda/sicurezza/pannello.log"; q = v.read_text("utf-8").count("origine_negata")
+        ok(f"in casa: Origin {o} con la sessione, rifiutato e segnato", chiedi("/azione", "POST", {}, casa=True, biscotto=nb, origine=o)[0] == 403 and v.read_text("utf-8").count("origine_negata") == q + 1)
+    g2 = re.search(rb'name="gettone" value="(\w+)"', chiedi("/", casa=True, biscotto=due)[2])[1].decode()
+    ok("in casa: con due sessioni «Esci» le chiude tutte e due", chiedi("/esci", "POST", {"gettone": g2}, casa=True, biscotto=due)[0] == 303 and all(chiedi("/", casa=True, biscotto=x)[2] == b0 for x in (due, nb, ps)))
+    libera(); entra(casa=True); nd, nb = (x.split(";")[0] for x in messi)
+    for nome, x in {"tunnel": {"cf-ray": "1"}, "x-forwarded-proto": {"x-forwarded-proto": "https"}, "x-forwarded-for": {"x-forwarded-for": "127.0.0.1"}, "forwarded": {"forwarded": "proto=https"}, "nome estraneo": {"host": "evil.test:8000"},
+                    "altra porta": {"host": "localhost:8001"}, "nome allungato": {"host": "localhost:8000.evil.test"}, "nome non ammesso": {"host": "127.0.0.1:8000"}}.items():
+        libera(); v = chiedi("/", casa=True, biscotto=nb, **x)[2] == b0; s = entra(casa=True, **x)[0]
+        ok(f"{nome}: non e' casa {com()}", v and s == 303 and com() == PUB and chiusi(True))
+    libera(); ok("in casa: Origin estraneo no", entra(casa=True, origine="https://evil.test")[0] == 403 and not messi)
+    for _ in range(40):
+        web.falliti.segna("tutti")
+    for _ in range(6):
+        web.lento.segna("tutti")
+    ok("in casa: il dispositivo e' riconosciuto", entra(casa=True)[0] == 429 and entra(casa=True, biscotto=nd)[0] == 303)
+    libera(); web.accesso.ultimo = 0
+    g_ = lambda k: re.search(rb'name="gettone" value="(\w+)"', chiedi("/", casa=True, biscotto=k)[2])[1].decode()
+    s = chiedi("/account/togli", "POST", {"gettone": g_(nb), "password": PAROLA, "codice": codice(), "sicuro": "si"}, casa=True, biscotto=nb)[0]
+    ok(f"in casa: tolto il codice, cookie nuovi di casa {s} {com()}", s == 303 and com() == CASA_ and chiusi(False) and chiedi("/", casa=True, biscotto=nb)[2] == b0)
+    accesso(f); libera(); entra(casa=True); nb = messi[1].split(";")[0]
+    nuova = "parola nuova di prova 8"; s = chiedi("/account/password", "POST", {"gettone": g_(nb), "password": PAROLA, "codice": codice(1), "nuova": nuova, "ancora": nuova}, casa=True, biscotto=nb)[0]
+    ok(f"in casa: password cambiata, cookie nuovi di casa {s} {com()}", s == 303 and com() == CASA_ and chiusi(False) and chiedi("/", casa=True, biscotto=nb)[2] == b0)
+    nb = messi[1].split(";")[0]; ok("in casa: dentro coi cookie nuovi", chiedi("/stato.json", casa=True, biscotto=nb)[0] == 200)
+    s = chiedi("/esci", "POST", {"gettone": g_(nb)}, casa=True, biscotto=nb)[0]
+    ok(f"in casa: uscita {messi}", s == 303 and messi == ["casa-pannello=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"] and chiedi("/", casa=True, biscotto=nb)[2] == b0)
+    accesso(f); b, g = dentro(); s = chiedi("/esci", "POST", {"gettone": g}, biscotto=b)[0]
+    ok("dal tunnel: uscita come prima", s == 303 and messi == ["__Host-pannello=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"])
+    b, g = dentro()
     web.dentro.d.clear()
     c = [chiedi("/stato.json", biscotto=b)[0] for _ in range(125)]
     ok("120 al minuto con sessione", c.count(200) == 120 and c[-1] == 429)
@@ -709,7 +807,7 @@ def operaio():
     montatore = lambda: subprocess.Popen([sys.executable, "/pannello/montatore.py"], stdout=open(t / "montatore.log", "ab"), stderr=subprocess.STDOUT, env=os.environ | {"ERRORI_LOG": f"{t}/coda/montaggio/errori.log"})
     vivi = lambda: [r for x in Path("/proc").iterdir() if x.name.isdigit() and f"{t}/app/".encode() in (r := _riga(x)) and b"/ai.py" not in r]
     tutte = lambda: [json.loads(r) for r in (u / "fatte.log").read_text().splitlines()] if (u / "fatte.log").exists() else []
-    fatte = lambda: [x for x in tutte() if x[0] != "statistiche" and x[1] != ["stati"]]          # le letture che partono da sole non sono azioni
+    fatte = lambda: [x for x in tutte() if x[0] not in ("statistiche", "consigli") and x[1] != ["stati"]]          # le letture che partono da sole non sono azioni
     conto = [0]
 
     def chiedi(azione, oggetto, grezzo=None, **k):
@@ -755,11 +853,11 @@ def operaio():
         ok("i punti si sa che vengono da qui", "PUNTI_DA" in fatte()[-1][2])
         ok("al comando non arriva altro ambiente", "SEGRETO_FINTO" not in fatte()[-1][2] and "PANNELLO_FILE" not in fatte()[-1][2])
         for _ in range(200):                             # partono da sole quando la fila e' vuota: sotto carico ci mettono un po'
-            if {x[0] for x in tutte() if x[0] == "statistiche" or x[1] == ["stati"]} == {"youtube", "statistiche"}:
+            if {x[0] for x in tutte() if x[0] in ("statistiche", "consigli") or x[1] == ["stati"]} == {"youtube", "statistiche", "consigli"}:
                 break
             time.sleep(.05)
         time.sleep(.5)
-        ok("stati e numeri letti da soli, da fermo, senza altro ambiente", {x[0] for x in tutte() if x[0] == "statistiche" or x[1] == ["stati"]} == {"youtube", "statistiche"} and all("SEGRETO_FINTO" not in x[2] for x in tutte()))
+        ok("stati, numeri e consigli letti da soli, da fermo, senza altro ambiente", {x[0] for x in tutte() if x[0] in ("statistiche", "consigli") or x[1] == ["stati"]} == {"youtube", "statistiche", "consigli"} and all("SEGRETO_FINTO" not in x[2] for x in tutte()))
         ok("i punti si sa che vengono da qui", "PUNTI_DA" in fatte()[-1][2])
         prima = len(tutte()); v = voce(chiedi("stati", "")); w = voce(chiedi("stati", ""))
         ok(f"stati a mano: letti, e non due volte di fila {w['testo']}", (v["stato"], v["testo"]) == ("fatto", "Letti da YouTube.") and w["stato"] == "rifiutata" and "meno di un minuto" in w["testo"] and tutte()[prima][:2] == ["youtube", ["stati"]])
@@ -1362,7 +1460,7 @@ def browser():
                 largo = pg.evaluate("document.documentElement.scrollWidth")
                 ok(f"{w} {nome}: niente fuori dallo schermo ({largo})", largo <= w)
                 if w < 500:
-                    corti = pg.evaluate("[...document.querySelectorAll('button,input:not([type=hidden],[type=checkbox])')].filter(b=>b.offsetHeight<44).length")
+                    corti = pg.evaluate("[...document.querySelectorAll('button,input:not([type=hidden],[type=checkbox])')].filter(b=>(b.type=='radio'?b.closest('label')||b:b).offsetHeight<44).length")
                     ok(f"{w} {nome}: bottoni da dito", corti == 0)
                 if foto:
                     pg.evaluate("(async()=>{document.querySelectorAll('img[loading]').forEach(i=>i.loading='eager');await Promise.all([...document.images].map(i=>i.decode().catch(()=>0)))})()")
@@ -1384,26 +1482,26 @@ def browser():
             vedi("video")
             if not giro:
                 U = t / "uscite"; (U / "a_comando").touch()          # il finto caricamento va avanti solo quando lo dice la prova
-                pg.click("button:text('Carica privato')")
+                pg.click(".mano summary"); pg.click("button:text('Carica privato')")
 
                 def barra(x):
                     """Aspetta quel valore e segna la pagina; torna il segno che c'era: vuoto se si e' ricaricata."""
-                    pg.wait_for_function("x => document.querySelector('.adesso progress')?.value === x", arg=x, timeout=60000)
+                    pg.wait_for_function("x => document.querySelector('.ora .tratti progress:last-child')?.value === x", arg=x, timeout=60000)
                     return pg.evaluate("x => [window.primo, window.primo = x][0]", x)
                 a = [barra(10)]; (U / "oltre_10").touch(); a.append(barra(55)); (U / "oltre_55").touch(); a.append(barra(90))
                 ok(f"la barra avanza senza ricaricare {a}", 10 in a or 55 in a)         # una ricarica per una lettura nuova e' lecita, due no
-                ok("mentre lavora non dice «da controllare»", pg.inner_text(".segni").strip() == "Al lavoro")
+                ok("mentre lavora non dice «da controllare»", "Sto caricando" in pg.inner_text(".frase") and not pg.locator(".segni").count())
                 vedi("in_corso")
                 pg.goto(bianco + "/v/privato"); pg.click("button:text-is('Pubblica')"); pg.click("button:text('Sì, pubblica')"); pg.wait_for_selector(".adesso button:text-is('Annulla')"); vedi("in_fila")
                 pg.click(".adesso button:text-is('Annulla')"); pg.wait_for_selector("text=era in fila: fermata", timeout=45000); vedi("annullato")
                 ok("annullata coi clic mentre si carica altro", json.loads((U / "privato/caricato.json").read_text())["stato"] == "private" and pg.locator("button:text-is('Annulla')").count() == 0 and pg.locator("button:text-is('Pubblica')").count() == 1)
                 pg.goto(bianco + "/v/pronto"); (U / "a_comando").unlink()
                 pg.wait_for_selector(".stato.privato", timeout=45000)
-                ok("finito da solo, con l'avviso", "youtube.com/verify" in pg.inner_text("main"))
-                pg.click("button:text('Pubblica')")
+                ok("finito da solo, con l'avviso", "youtube.com/verify" in pg.inner_text("main") and "«Pubblica» è in «Fai a mano»" in pg.inner_text(".ora"))
+                pg.locator(".mano[open]").count() or pg.click(".mano summary"); pg.click("button:text('Pubblica')")
                 ok("conferma col titolo", "faro" in pg.inner_text(".conferma b")); vedi("conferma")
                 ok("primo clic: ancora privato", json.loads((t / "uscite/pronto/caricato.json").read_text())["stato"] == "private")
-                pg.click("text=No, torna indietro"); pg.click("button:text('Pubblica')"); pg.reload(); ok("conferma ricaricata: c'e' ancora", "faro" in pg.inner_text(".conferma b")); qui_ = pg.url; pg.click("button:text('pubblica')"); pg.wait_for_url(lambda x: x != qui_); pg.wait_for_selector(".passi")
+                pg.click("text=No, torna indietro"); pg.wait_for_selector(".mano[open]"); pg.click("button:text('Pubblica')"); pg.reload(); ok("conferma ricaricata: c'e' ancora", "faro" in pg.inner_text(".conferma b")); qui_ = pg.url; pg.click("button:text('pubblica')"); pg.wait_for_url(lambda x: x != qui_); pg.wait_for_selector(".passi")
                 pg.go_back(); pg.wait_for_load_state("load"); ok(f"«Indietro» dopo la conferma: non sulla conferma gia' usata {pg.url}", "/conferma" not in pg.url and "Non si può" not in pg.inner_text("main")); pg.goto(bianco + "/v/pronto"); pg.wait_for_selector(".stato.pubblico", timeout=45000)
                 pg.click("button:text('Manda su Telegram')"); pg.click("button:text('manda')"); pg.wait_for_selector(".stato.tg", timeout=45000)
                 vedi("finito")
@@ -1413,7 +1511,12 @@ def browser():
                 pg.wait_for_selector(".segni .stato.privato", timeout=45000); vedi("a_meta")
                 ok("a meta': detto, e resta il pulsante che serve", "48 ore" in pg.inner_text(".lavori") and pg.locator(".allarme button").all_inner_texts() == ["Togli da Telegram"] and pg.locator("button:text-is('Metti privato')").count() == 0)
                 (t / "uscite/tg_no").unlink(); pg.click(".allarme button"); pg.click("button:text('Sì, togli')"); pg.wait_for_selector("main:not(:has(.stato.tg)):not(:has(.adesso)) .segni", timeout=45000); vedi("tolto")
-                ok("tolto da tutte e due: si puo' ripubblicare", pg.locator(".togliere").count() == 0 and pg.locator("button:text-is('Pubblica')").count() == 1)
+                ok("tolto da tutte e due: si puo' ripubblicare", pg.locator("#togli").count() == 0 and pg.locator("button:text-is('Pubblica')").count() == 1)
+                el_ = t / "uscite/canale/elenco.json"; el_.parent.mkdir(exist_ok=True)
+                el_.write_text(json.dumps({"ora": "2026-12-29T10:00:00+00:00", "canale": {"titolo": "C"}, "playlist": [], "video": [{"id": "ZAAAAAAAAA9", "titolo": "Il faro, prima versione", "descrizione": "", "impronta": "x", "tag": [], "playlist": [], "stato": "pubblico", "visite": 833, "data": "2026-12-01T10:00:00Z"}]}))
+                pg.reload(); pg.select_option("#sostituisci select", "ZAAAAAAAAA9"); pg.check("#sostituisci input[value=cancella]"); pg.locator("#sostituisci").scroll_into_view_if_needed(); vedi("sostituisci"); pg.click("#sostituisci button"); vedi("conferma_sostituisci")
+                pg.click("button:text('Sì, sostituisci')"); ok("cancellare per sempre: senza casella il browser non manda", "/conferma/" in pg.url and pg.locator("input[name=persempre]:invalid").count() == 1 and "Il faro, prima versione" in pg.inner_text(".conferma"))
+                pg.click("text=No, torna indietro"); el_.unlink(); el_.parent.rmdir()
                 biscotti = {c["name"]: c for c in cx.cookies()}
                 ok("cookie chiuso", biscotti["__Host-pannello"]["httpOnly"] and biscotti["__Host-pannello"]["secure"] and biscotti["__Host-pannello"]["sameSite"] == "Strict" and pg.evaluate("document.cookie") == "")
             else:
@@ -1508,7 +1611,8 @@ def prova(f):
 print(prova('/conti/x'))""")
         ok(f"compose: l'operaio scrive nei conti ({v})", v == "1")
         ok("compose: registri delle spese solo all'operaio", [k for k in nomi if "conti" in fonti[k]] == ["operaio"])
-        ok("compose: montatore senza rete, senza segreti, senza coda", casa["montatore"].get("NetworkMode") == "none" and monti["montatore"] == {"/pannello", "/progetti", "/uscite", "/coda/montaggio", "/coda/avvisi"})
+        ok("compose: montatore senza rete, senza segreti, senza le richieste", casa["montatore"].get("NetworkMode") == "none" and monti["montatore"] == {"/pannello", "/progetti", "/uscite", "/musica", "/coda/musica", "/coda/montaggio", "/coda/avvisi"})
+        ok("compose: la libreria della musica la scrive solo il montatore, l'operaio non la vede", {k: [m["RW"] for m in dentro[k]["Mounts"] if m["Destination"] == "/musica"] for k in ("pannello", "operaio", "montatore", "avvisi")} == {"pannello": [False], "operaio": [], "montatore": [True], "avvisi": []} and [k for k in nomi if "/coda/musica" in monti[k]] == [k for k in nomi if k in ("pannello", "montatore")])
         v = corri("docker", "exec", nomi["montatore"], "python", "-c", "import os; p = sorted(int(x) for x in os.listdir('/proc') if x.isdigit() and b'montatore.py' in open(f'/proc/{x}/cmdline', 'rb').read())[1]; "
                   "print(sorted(os.listdir('/sys/class/net')), os.path.exists('/segreti'), len(os.sched_getaffinity(p)) == min(8, os.cpu_count()), sorted(k for k in os.environ if 'TOKEN' in k or 'KEY' in k and k != 'GPG_KEY' or 'AVVISI_ID' in k))")
         ok(f"compose: visto da dentro {v}", v == "['lo'] False True []")

@@ -7,10 +7,17 @@ The program, the dashboard and the guides are in Italian.
 ## What it does
 
 - Builds videos from a `video.json`: title cards, lists, code, clips, images, voice, subtitles, music, thumbnail, chapters.
+- Finds free photos and clips for each scene and, with a free Gemini key, has the AI check them.
+- Does voice, images, editing and private upload in one click, from the dashboard.
+- Keeps your own music library to put under the videos.
 - Uploads to YouTube, always as private. Going public takes a separate confirmation.
+- Schedules a private video to go public at a date and time you choose.
+- Replaces a published video with a new version.
+- Suggests new video ideas from your own numbers and from YouTube searches.
 - Edits titles, descriptions and tags of your channel, with a preview and the old text kept.
 - Posts videos to a Telegram channel and removes them.
 - Writes scripts and translations with the AI service you choose (Gemini, OpenAI, Claude, Grok, DeepSeek, Ollama or an OpenAI-compatible local server), with spending limits.
+- Can also write texts with your own Claude, Gemini or ChatGPT subscription (optional, see below).
 - Shows channel numbers from YouTube Analytics.
 
 Building a video needs no account and no key. YouTube, Telegram and AI are optional.
@@ -53,8 +60,21 @@ The result is `uscite/esempio_short/video.mp4`.
 | YouTube upload, Telegram posts | Tested with the real services |
 | Editing channel texts, making a video private and removing a Telegram post from the dashboard | Tested only against fake servers |
 | Gemini voice, Ollama | Tested with the real service |
+| Scheduling a video, replacing a video | Tested only against fake servers, never on a real video |
+| Claude, Gemini and ChatGPT subscriptions | Tested only against fake servers, **never with a real account** |
 | Gemini text, OpenAI, Claude, Grok, DeepSeek | Tested only against fake servers, never with a real key |
 | Error alerts on Telegram | Tested only against a fake server |
+
+## Using your own subscription (optional, experimental)
+
+`avvia claude`, `avvia gemini` and `avvia codex` sign you in with the original program of each company, in a separate container. The dashboard never sees your login. Personal use only, each person with their own account.
+
+- The Gemini and ChatGPT connections have **never been tried with a real account**, and neither has the Claude one.
+- **ChatGPT can spend credits already on your account**: OpenAI offers no setting to forbid it. The program checks the limit before each request, but a request can still go over. The only sure way is to have no credits.
+- **OpenAI's terms do not clearly cover this use** (a dashboard asking for texts). This is our reading, not an opinion from OpenAI.
+- With a Gemini subscription Google may use your texts to improve its products, and people may read them.
+
+Read [SICUREZZA.md](SICUREZZA.md) before connecting one.
 
 ## Guides (in Italian)
 

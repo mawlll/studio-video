@@ -10,8 +10,11 @@
 !busta.py
 !guide.py
 !collegamenti.py
+!immagini_pagina.py
+!musica_pagina.py
 !scrivi.py
 !numeri.py
+!abbonamento.py
 !statici/**
 !aiuto.py
 !canale_comune.py

@@ -657,7 +657,7 @@ def occhi():
         # conferma con l'operaio spento
         op_.send_signal(signal.SIGSTOP); b_ = t / "coda/esiti/battito.json"; b_.write_text('{"ora": 1}'); pg.click("button:text('Sì, cambia')"); pg.wait_for_selector("text=Non si può fare adesso"); vedi("conferma_rifiutata", False); op_.send_signal(signal.SIGCONT)
         fine = time.time() + 20
-        while '"ora": 1}' in b_.read_text() and time.time() < fine: time.sleep(.2)       # prima che il battito torni, il resto troverebbe l'operaio spento
+        while (not b_.exists() or json.loads(b_.read_bytes() or b'{"ora": 1}')["ora"] == 1) and time.time() < fine: time.sleep(.2)       # prima che il battito torni, il resto troverebbe l'operaio spento
         ok(f"{chi}: conferma rifiutata, la bozza resta non finita", bozza().get("testi", {}).get("titolo") == "Testo da non perdere" and not bozza().get("mandata")); pg.click("text=Torna all'anteprima"); pg.wait_for_selector("text=Così cambia")
         pg.evaluate("localStorage.clear()"); guai[:] = [x for x in guai if "503" not in x]; f_e.write_text(salvo, "utf-8"); e = json.loads(salvo); l = next(p for p in e["playlist"] if p.get("altrui")); mie = sum(l["id"] in v["playlist"] for v in e["video"])
         pg.goto(bianco + f"/?playlist={l['id']}#lista"); ok(f"{chi}: filtro playlist, numero del menu = video trovati ({mie})", pg.locator("select[name=playlist] option:checked").inner_text().endswith(f"({mie})") and pg.inner_text("#lista").startswith(f"{mie} ")); vedi("filtro_playlist", False)
@@ -705,7 +705,7 @@ def occhi():
             guai.clear(); entra()
             ok(f"{chi}: si apre su Canale, 70 video", "70 video" in pg.inner_text(".totali") and pg.locator(".menu nav a[aria-current]").text_content() == "Canale")
             if w < 720:                                  # il menu si apre anche senza JavaScript
-                pg.click(".menu summary"); ok(f"{chi}: menu aperto, sette voci", pg.locator(".menu nav a:visible").count() == 7 and pg.locator(".barra").is_hidden()); vedi("menu", False); pg.click(".menu summary")
+                pg.click(".menu summary"); ok(f"{chi}: menu aperto, otto voci", pg.locator(".menu nav a:visible").count() == 8 and pg.locator(".barra").is_hidden()); vedi("menu", False); pg.click(".menu summary")
             rotte = pg.evaluate("Promise.all([...document.images].map(i=>(i.loading='eager',i.decode().then(()=>0,()=>1)))).then(x=>x.reduce((a,b)=>a+b,0))")
             ok(f"{chi}: copertine tutte aperte, da qui", rotte == 0 and pg.evaluate("[...document.images].every(i=>i.src.startsWith(location.origin))"))
             vedi("canale", False); vedi("canale_intera")

@@ -2,6 +2,9 @@
 # pannello  = la pagina, unica che ascolta (solo su questo PC, fuori ci pensa il tunnel); NON vede i segreti del canale
 # operaio   = YouTube, Telegram e servizi AI, da un elenco chiuso; vede i segreti del canale e le chiavi dei collegamenti, non quelli della pagina. Nessuna porta
 # montatore = monta i video: nessuna rete, nessun segreto. Lavora solo quando glielo dice l'operaio, che aspetta: una azione per volta
+# claude    = facoltativo (avvia claude): Claude Code originale con l'abbonamento dell'utente. Unico che vede segreti_claude/, e non vede nient'altro. Nessuna porta
+# gemini    = facoltativo (avvia gemini): lo stesso con Antigravity CLI originale e il conto Google dell'utente. Unico che vede segreti_gemini/
+# codex     = facoltativo (avvia codex): lo stesso con Codex CLI originale e il conto ChatGPT dell'utente. Unico che vede segreti_codex/
 # avvisi    = errori gravi su Telegram, in privato; muto finche' in .env mancano AVVISI_ID (il tuo numero), AVVISI_TOKEN e AVVISI_CASA
 # Prima volta: avvia.ps1 o avvia.sh (crea le cartelle, chiede la password); il codice a 6 cifre e' facoltativo (avvia codice, o pagina Account)
 # Facoltativi in .env, spiegati uno per uno in .env.example: ORIGINE (indirizzo della pagina se passa da un tunnel, es. https://studio.example.com), TITOLO (il nome scritto in alto nella pagina), OLLAMA_URL, OLLAMA_MODELLO, LOCALI (altri programmi sul PC),
@@ -58,6 +61,8 @@ services:
       - ./segreti_pannello:/segreti
       - ./progetti:/progetti:ro
       - ./uscite:/uscite:ro
+      - ./musica:/musica:ro
+      - ./coda/musica:/coda/musica         # i brani appena caricati: li apre solo il montatore
       - ./coda/richieste:/coda/richieste
       - ./coda/sicurezza:/coda/sicurezza
       - ./coda/avvisi/pannello:/coda/avvisi
@@ -97,9 +102,13 @@ services:
       LOCALI: "${LOCALI:-}"
       TG_CANALE: "${TG_CANALE:-}"
       FUSO: "${FUSO:-Europe/Rome}"
+      WIKIMEDIA_CONTATTO: "${WIKIMEDIA_CONTATTO:-}"      # facoltativo, per app/immagini.py: la pagina o l'indirizzo che Wikimedia chiede ai programmi
+      CLAUDE_CODA: /coda/claude          # solo la fila dei lavori: l'accesso all'abbonamento sta in segreti_claude/, che qui non c'e'
+      GEMINI_CODA: /coda/gemini          # lo stesso per il conto Google
+      CODEX_CODA: /coda/codex            # e per il conto ChatGPT
     volumes:
       - ./pannello:/pannello:ro
-      - ./progetti:/progetti             # ci scrive solo i testi salvati da «Scrivi» (app/bozza.py)
+      - ./progetti:/progetti             # ci scrive solo i testi salvati da «Scrivi» (app/bozza.py) e le letture (app/voce.py)
       - ./uscite:/uscite
       - ./segreti:/segreti
       - ./segreti_collegamenti:/segreti_collegamenti
@@ -107,6 +116,9 @@ services:
       - ./coda/richieste:/coda/richieste
       - ./coda/esiti:/coda/esiti
       - ./coda/montaggio:/coda/montaggio
+      - ./coda/claude:/coda/claude
+      - ./coda/gemini:/coda/gemini
+      - ./coda/codex:/coda/codex
       - ./coda/avvisi/operaio:/coda/avvisi
     healthcheck:
       test: ["CMD", "python", "-c", "import json,time; assert time.time() - json.load(open('/coda/esiti/battito.json'))['ora'] < 60"]
@@ -134,6 +146,8 @@ services:
       - ./pannello:/pannello:ro
       - ./progetti:/progetti:ro
       - ./uscite:/uscite
+      - ./musica:/musica                 # la libreria: ci scrive solo lui
+      - ./coda/musica:/coda/musica
       - ./coda/montaggio:/coda/montaggio
       - ./coda/avvisi/montatore:/coda/avvisi
     healthcheck:
@@ -142,6 +156,72 @@ services:
       timeout: 6s
       retries: 3
       start_period: 20s
+  claude:
+    <<: *base
+    profiles: [claude]                   # chi non lo usa non lo scarica e non lo accende
+    network_mode: bridge
+    image: ${STUDIO_IMMAGINE_CLAUDE:-studio-claude:latest}
+    build: ./claude
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    pids_limit: 128
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1
+    # Qui mai ANTHROPIC_API_KEY o simili: farebbero pagare a consumo. Il servente comunque non le passa a Claude Code
+    environment: { HOME: /segreti_claude, CLAUDE_CONFIG_DIR: /segreti_claude/claude, DISABLE_UPDATES: "1" }
+    volumes:
+      - ./segreti_claude:/segreti_claude
+      - ./coda/claude:/coda/claude
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,time; assert time.time() - json.load(open('/coda/claude/stato.json'))['ora'] < 60"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+  gemini:
+    <<: *base
+    profiles: [gemini]
+    network_mode: bridge
+    image: ${STUDIO_IMMAGINE_GEMINI:-studio-gemini:latest}
+    build: { context: ./gemini, additional_contexts: { servente: ./claude } }      # coda, tempi e ciclo sono quelli di claude/servente.py
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    pids_limit: 128
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1
+    # Qui mai GEMINI_API_KEY o simili: farebbero pagare a consumo. Il servente comunque non le passa ad Antigravity
+    environment: { HOME: /segreti_gemini, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }
+    volumes:
+      - ./segreti_gemini:/segreti_gemini
+      - ./coda/gemini:/coda/gemini
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,time; assert time.time() - json.load(open('/coda/gemini/stato.json'))['ora'] < 60"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+  codex:
+    <<: *base
+    profiles: [codex]
+    network_mode: bridge
+    image: ${STUDIO_IMMAGINE_CODEX:-studio-codex:latest}
+    build: { context: ./codex, additional_contexts: { servente: ./claude } }      # coda, tempi e ciclo sono quelli di claude/servente.py
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    pids_limit: 128
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1
+    # Qui mai OPENAI_API_KEY, CODEX_API_KEY o simili: farebbero pagare a consumo. Il servente comunque non le passa a Codex
+    environment: { HOME: /segreti_codex }
+    volumes:
+      - ./segreti_codex:/segreti_codex
+      - ./coda/codex:/coda/codex
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,time; assert time.time() - json.load(open('/coda/codex/stato.json'))['ora'] < 60"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
   avvisi:
     <<: *base
     image: ${STUDIO_IMMAGINE_PANNELLO:-youtube-pannello:latest}

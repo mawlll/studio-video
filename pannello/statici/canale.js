@@ -131,7 +131,7 @@
       }
       q.append(el("p", stessi ? `Ho rimesso quello che stavi scrivendo (${quando(b.ora)}). Non è ancora salvato sul PC.` : `Stavi scrivendo qui (${quando(b.ora)}), ma nel frattempo il testo è cambiato. Quello che avevi scritto è qui sotto: copia quello che serve.`));
       if (!stessi) q.append(leggilo(b));
-      const via = el("button", stessi ? "Butta e torna al testo di prima" : "Butta", { type: "button", className: "piano" });
+      const via = el("button", stessi ? ("idea" in scritto.dataset ? "Butta e usa l'idea" : "Butta e torna al testo di prima") : "Butta", { type: "button", className: "piano" });
       via.addEventListener("click", () => { clearTimeout(fra); fra = 0; if (stessi) metti(prima); togli(chiave); q.remove(); });
       q.append(via);
       scritto.before(q);
@@ -169,7 +169,7 @@
     const giro = async () => {
       let fra = 3000;
       if (!document.hidden) try {
-        const r = await fetch("/stato.json", { cache: "no-store" });
+        const r = await fetch("/stato.json", { cache: "no-store", signal: AbortSignal.timeout(8000) });
         if (!r.ok) fra = 30000;
         else if (!(r.headers.get("content-type") || "").includes("json") || (await r.json()).firma !== attesa.dataset.attesa && !document.activeElement?.closest(".cerca")) return location.reload();
       } catch { fra = 20000; }

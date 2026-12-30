@@ -17,6 +17,7 @@ services:
     volumes:
       - ./progetti:/progetti
       - ./uscite:/uscite
+      - ./musica:/musica:ro                                  # i brani caricati dalla pagina Musica
   voce:
     <<: *base
     entrypoint: ["python", "/app/voce.py"]
@@ -27,6 +28,16 @@ services:
       - ./progetti:/progetti
       - ./conti:/conti                                       # registri delle spese: qui il montatore non arriva
       - ./segreti_collegamenti:/segreti_collegamenti:ro      # chiavi Gemini messe dalla pagina Collegamenti
+  immagini:                # cerca e scarica foto e clip: unico con la rete, non le apre mai. Le apre studio, che la rete non ce l'ha
+    <<: *base
+    entrypoint: ["python", "/app/immagini.py"]
+    network_mode: bridge
+    environment: { HOME: /tmp, COLLEGAMENTI: /segreti_collegamenti, CONTI: /conti, WIKIMEDIA_CONTATTO: "${WIKIMEDIA_CONTATTO:-}",
+                   GEMINI_API_KEY: "${GEMINI_API_KEY:-}", GEMINI_API_KEY_PAGAMENTO: "${GEMINI_API_KEY_PAGAMENTO:-}" }      # controllo delle miniature: solo le gratuite; l'altra serve a riconoscerla
+    volumes:
+      - ./progetti:/progetti
+      - ./conti:/conti                                       # richieste gia' fatte e risposte conservate, in conti/immagini/
+      - ./segreti_collegamenti:/segreti_collegamenti:ro
   youtube:
     <<: *base
     entrypoint: ["python", "/app/youtube.py"]

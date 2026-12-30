@@ -48,7 +48,7 @@ Previsto ma non provato, né su Intel né su Apple Silicon: se qualcosa non torn
        bash avvia.sh
 
 Tieni il progetto dentro la tua cartella utente (per esempio in Documenti): Docker la vede già.
-Per la dashboard usa Chrome o Firefox: Safari può rifiutare l'accesso all'indirizzo `http://127.0.0.1`.
+Safari: c'è un accorgimento per l'indirizzo `http://127.0.0.1`, ma non è mai stato provato su un Mac vero. Se dopo la password torna la pagina di accesso, usa Chrome o Firefox.
 
 ## La prima volta
 
@@ -78,9 +78,14 @@ Nella tabella `avvia` sta per `powershell -ExecutionPolicy Bypass -File .\avvia.
 | `avvia ferma` | spegne; i dati restano |
 | `avvia password` | cambia la password |
 | `avvia codice` | mette il codice a 6 cifre, o lo rifà (telefono nuovo) |
+| `avvia claude` | collega il tuo abbonamento Claude (facoltativo); `avvia claude esci` lo scollega |
+| `avvia gemini` | collega il tuo conto Google, gratuito o con Google AI Pro o Ultra, per i testi (facoltativo); `avvia gemini esci` lo scollega. Google può usare testi e risposte per migliorare i suoi prodotti, e delle persone possono leggerli |
+| `avvia codex` | collega il tuo piano ChatGPT, per i testi (facoltativo); `avvia codex esci` lo scollega. Prima, nelle impostazioni di sicurezza di ChatGPT, va acceso l'accesso col codice del dispositivo |
 | `avvia cartelle` | elenca le cartelle del computer collegate |
 | `avvia esegui studio nuovo mio_video lungo` | crea il video da preparare, in `progetti/mio_video` (`short` al posto di `lungo` per uno Short) |
 | `avvia esegui studio monta mio_video` | monta il video |
+
+**Abbonamenti (`claude`, `gemini`, `codex`): mai provati con un conto vero**, solo contro servizi finti. Con ChatGPT, finito il piano, OpenAI può consumare i crediti che hai già sul conto e non c'è modo di vietarlo: sicuro è solo non averne. Le condizioni di OpenAI non coprono chiaramente questo uso. Prima di collegarne uno leggi [SICUREZZA.md](SICUREZZA.md).
 
 ## Far leggere al progetto una cartella del computer
 
@@ -153,4 +158,4 @@ Per tornare indietro: `avvia ferma`, `docker compose -f compose.pannello.yml dow
 | Password dimenticata | `avvia password` |
 | Non riesco a scrivere in una cartella (Linux) | Lancia il comando `sudo chown ...` che il programma ti mostra |
 
-Per spostare tutto su un altro computer copia la cartella intera, `.env`, `segreti/`, `segreti_pannello/`, `segreti_collegamenti/` e `conti/` compresi: sono le tue chiavi e le spese già fatte, non mandarli a nessuno. Poi lancia `avvia` e ricollega le cartelle, perché i percorsi cambiano. Se arrivi da un altro computer, su Linux e Mac le righe `STUDIO_UID` e `STUDIO_GID` in `.env` devono corrispondere al tuo utente: se `STUDIO_UID` è diversa, `avvia` si ferma e dice quale numero scrivere.
+Per spostare tutto su un altro computer copia la cartella intera, `.env`, `segreti/`, `segreti_pannello/`, `segreti_collegamenti/`, `segreti_claude/`, `segreti_gemini/`, `segreti_codex/` e `conti/` compresi: sono le tue chiavi e le spese già fatte, non mandarli a nessuno. Poi lancia `avvia` e ricollega le cartelle, perché i percorsi cambiano. Se arrivi da un altro computer, su Linux e Mac le righe `STUDIO_UID` e `STUDIO_GID` in `.env` devono corrispondere al tuo utente: se `STUDIO_UID` è diversa, `avvia` si ferma e dice quale numero scrivere.

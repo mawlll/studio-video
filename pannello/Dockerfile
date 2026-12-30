@@ -3,7 +3,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /tmp/
 RUN pip install --no-cache-dir --no-deps -r /tmp/requirements.txt && rm /tmp/requirements.txt && pip uninstall -y pip
-COPY comune.py avvisi.py sicurezza.py pagine.py web.py account.py qr.py busta.py guide.py collegamenti.py scrivi.py numeri.py aiuto.py canale_comune.py canale_pagine.py canale_web.py /pannello/
+COPY comune.py avvisi.py sicurezza.py pagine.py web.py account.py qr.py busta.py guide.py collegamenti.py immagini_pagina.py musica_pagina.py scrivi.py numeri.py abbonamento.py aiuto.py canale_comune.py canale_pagine.py canale_web.py /pannello/
 COPY statici /pannello/statici
 RUN chmod -R a+rX /pannello
 WORKDIR /pannello

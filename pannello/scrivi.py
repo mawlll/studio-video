@@ -6,14 +6,19 @@ from types import SimpleNamespace
 from starlette.exceptions import HTTPException
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
-from collegamenti import TIPI, allarmi, cerca, conti_di, manda, quadro, servizio, soldi, voci
-from comune import IDCHIAVE, NOME, PROGETTI, RICHIESTA, USCITE, Rotto, cartelle, leggi_json
-from pagine import comando, quando
+import abbonamento
+from collegamenti import TIPI, allarmi, cerca, conti_di, guasto, manda, per_la_voce, quadro, servizio, soldi, voci
+from immagini_pagina import MUTI
+from comune import IDCHIAVE, NOME, PROGETTI, RICHIESTA, USCITE, Rotto, cartelle, file_suoi, leggi_json, letture, stima_voce
+from comune import VOLUMI, brani
+import musica_pagina
+from pagine import costo_voce, quando
 
 C = SimpleNamespace()
-SCENE = {"titolo": ("titolo", "sotto", "voce"), "elenco": ("titolo", "punti", "voce"), "codice": ("titolo", "codice", "voce"),
+SCENE = {"titolo": ("titolo", "sotto", "voce", "cerca", "cerca_it"), "elenco": ("titolo", "punti", "voce", "cerca", "cerca_it"), "codice": ("titolo", "codice", "voce"),
          "clip": ("scritta", "voce"), "immagine": ("scritta", "voce"), "battuta": ("voce",)}      # come app/bozza.py
-ETICHETTE = {"titolo": "Titolo sullo schermo", "sotto": "Riga sotto", "punti": "Punti, uno per riga", "codice": "Codice", "scritta": "Scritta sullo schermo", "voce": "Voce"}
+ETICHETTE = {"titolo": "Titolo sullo schermo", "sotto": "Riga sotto", "punti": "Punti, uno per riga", "codice": "Codice", "scritta": "Scritta sullo schermo", "voce": "Voce",
+             "cerca": "Immagini da cercare, in inglese (separate da virgola)", "cerca_it": "Le stesse, in italiano"}
 FORME = {"titolo": "titolo", "elenco": "elenco", "codice": "codice", "clip": "ripresa", "immagine": "immagine", "battuta": "battuta"}
 LINGUE = {"it": "Italiano", "en": "Inglese", "es": "Spagnolo", "fr": "Francese", "de": "Tedesco", "pt": "Portoghese", "pt-BR": "Portoghese del Brasile"}
 SIGLA = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
@@ -22,7 +27,7 @@ RILEGGI = "Rileggi tutto prima di usarlo: l'AI può sbagliare fatti, numeri e no
 
 # ---- scelta della chiave ----
 def usabili(q):
-    return [v for v in q["collegamenti"] if v["servizio"] != "telegram"]
+    return [v for v in q["collegamenti"] if v["servizio"] not in MUTI]
 
 
 def di_serie(q):
@@ -39,11 +44,13 @@ def scelta(q, ora=""):
     for v in usabili(q):
         m = q["modelli"].get(v["id"]) or []
         o = c.get(v["id"])
-        guasta = ", non funziona" if o and o.get("guasta") else ", finita per oggi" if o and o["esaurita"] else ""
+        guasta = f", {guasto(o['guasta'])}" if o and o.get("guasta") else ", finita per oggi" if o and o["esaurita"] else ""
+        if v["tipo"] == "abbonamento":
+            guasta = "" if abbonamento.sano(p := abbonamento.di(q, v["id"])) else ", " + abbonamento.come(p).lower()
         resta = guasta or (f", restano {soldi(o['oggi']['resta'])} oggi" if v["tipo"] == "pagamento" and o and o["oggi"]["resta"] is not None else "")
-        voci_ = [("", "modello consigliato")] if not m else [(x["id"], x["id"] + (" (consigliato)" if x["consigliato"] else "")) for x in m[:12]]
+        voci_ = [("", "modello consigliato")] if not m else [(x["id"], x["id"] + (" (consigliato)" if x["consigliato"] else "")) for x in m[:40 if v["tipo"] == "abbonamento" else 12]]
         tipo = TIPI[v["tipo"]][0].lower() + TIPI[v["tipo"]][1:]
-        costa = "a pagamento" if v["tipo"] == "pagamento" else ""      # nella scelta chiusa si vede solo questa riga: qui resta quello che puo' far spendere
+        costa = {"pagamento": "a pagamento", "abbonamento": "abbonamento"}.get(v["tipo"], "")      # nella scelta chiusa si vede solo questa riga: qui resta quello che puo' far spendere
         r += f'<optgroup label="{t(v["nome"])}: {servizio(v)}, {tipo}{resta}">'
         for k, x in voci_:
             val = f"{v['id']} {k}".strip()
@@ -52,7 +59,8 @@ def scelta(q, ora=""):
             r += f'<option value="{t(val)}"{" selected" if si else ""}>{t(v["nome"])}{f" ({(costa + guasta).removeprefix(', ')})" if costa + guasta else ""}: {t(x)}</option>'
         r += "</optgroup>"
     vuoto = "" if preso else '<option value="" selected disabled>Scegli</option>'
-    return f'<label>Chi scrive<select name="chi" required>{vuoto}{r}</select></label><p class="nota">Il testo va al servizio scelto. Con un modello sul PC resta qui. Se la scelta non funziona te lo dico: non passo mai da solo a un\'altra, tanto meno a una a pagamento.</p>'
+    return f'<label>Chi scrive<select name="chi" required>{vuoto}{r}</select></label><p class="nota">Il testo va al servizio scelto. Con un modello sul PC resta qui. Se la scelta non funziona te lo dico: non passo mai da solo a un\'altra, tanto meno a una a pagamento.</p>' + (
+        "".join(f'<p class="nota">{p["voce"]} è il tuo abbonamento: niente costo a richiesta. {p["limiti"]}{p["scrivi"]}</p>' for i, p in abbonamento.PIANI.items() if any(v["id"] == i for v in usabili(q))))
 
 
 def chi_scrive(m):
@@ -68,19 +76,24 @@ def lingue(nome, ora, etichetta):
 
 # ---- pagina d'inizio ----
 def inizio(req, errore="", stato=200, d=None, chi="", altro=""):
-    q, d, g = quadro(), d or {}, req.scope["gettone"]
+    q, g = quadro(), req.scope["gettone"]
+    idea = False
+    if d is None and (x := req.query_params.get("argomento", "")):      # un'idea dalla pagina Numeri: riempie il modulo e basta
+        d = {"argomento": " ".join(x.split())[:1000]} | ({"formato": "lungo", "secondi": 180} if req.query_params.get("formato") == "lungo" else {})
+        idea = True
+    d = d or {}
     f, sec = d.get("formato", "short"), d.get("secondi", 40)
     corpo = f"""{allarmi(q)}<h1>Scrivi con l'AI</h1>{f"<div class='allarme' role='alert'><p>{t(errore)}</p>{altro}</div>" if errore else ""}<div class="bozze" data-fogli></div>"""
     if not usabili(q):
         corpo += "<p>Prima serve un servizio che scriva: Gemini ha un livello gratuito, oppure un modello sul tuo PC.</p><p class='lancio'><a class='bottone' href='/collegamenti/nuovo'>Collega un servizio</a></p>"
     else:
-        corpo += f"""<form method="post" action="/scrivi/copione" class="modulo largo" data-bozza="/scrivi"{" data-rimesso" if d else ""}><input type="hidden" name="gettone" value="{g}">
+        corpo += f"""<form method="post" action="/scrivi/copione" class="modulo largo" data-bozza="/scrivi"{" data-idea" if idea else " data-rimesso" if d else ""}><input type="hidden" name="gettone" value="{g}">
 <label>Di cosa parla il video<textarea name="argomento" rows="5" maxlength="4000" required>{t(d.get("argomento", ""))}</textarea></label><p class="nota">Metti qui i fatti veri: quello che non scrivi, il modello può inventarlo.</p>
 <div class="fila"><label>Formato<select name="formato"><option value="short"{" selected" if f == "short" else ""}>Short</option><option value="lungo"{" selected" if f == "lungo" else ""}>Lungo</option></select></label>
 <label>Durata in secondi<input name="secondi" inputmode="numeric" value="{t(str(sec))}" maxlength="3" required></label>{lingue("lingua", d.get("lingua", "it"), "Lingua")}</div>
 <label>Note, se servono<textarea name="note" rows="2" maxlength="2000">{t(d.get("note", ""))}</textarea></label>
 <label class="casella"><input type="checkbox" name="codice" value="si"{" checked" if d.get("codice") else ""}> Il video mostra comandi o codice</label>
-{scelta(q, chi)}<button>Scrivi il copione</button></form>"""
+{scelta(q, chi)}<button>Scrivi il copione</button><p class="nota">Poi lo rileggi e lo correggi tu. Quando lo salvi faccio il resto da solo, fino a YouTube, privato.</p></form>"""
     nomi = [n for n in cartelle(PROGETTI) if os.path.lexists(PROGETTI / n / "video.json")]
     if nomi:
         corpo += f"""<section><h2>Parti da un progetto</h2><p>Per rifare titolo, descrizione e tag, tradurlo o correggerlo a mano.</p><form method="post" action="/scrivi/apri" class="modulo"><input type="hidden" name="gettone" value="{g}">
@@ -137,7 +150,14 @@ def da_progetto(n):
     testo = lambda x: x if isinstance(x, str) else ""
     v = {"formato": testo(d.get("formato")), "lingua": testo(d.get("lingua")) or "it", "titolo": testo(d.get("titolo")), "descrizione": testo(d.get("descrizione")), "tag": [x for x in d.get("tag") or [] if isinstance(x, str)],
          "scene": [{"tipo": s["tipo"]} | {k: ([x for x in s.get(k) or [] if isinstance(x, str)] if k == "punti" else testo(s.get(k))) for k in SCENE[s["tipo"]]} for s in d["scene"]]}
-    suoi = any(d.get(k) for k in ("musica", "sopra", "stile")) or any(s.get(k) for s in d["scene"] for k in ("file", "figura", "audio")) or bool(isinstance(d.get("miniatura"), dict) and d["miniatura"].get("file"))
+    if not d.get("sopra"):
+        v["titolo_video"] = d["titolo_video"] if isinstance(d.get("titolo_video"), bool) else not d.get("stile")
+    di_libreria = isinstance(d.get("musica"), str) and re.fullmatch(r"libreria:[0-9a-f]{16}", d["musica"])
+    if not d.get("sopra") and (di_libreria or not d.get("musica")):
+        v["musica"] = d.get("musica") or ""
+        if di_libreria and type(d.get("volume_musica")) in (int, float):
+            v["volume_musica"] = d["volume_musica"]
+    suoi = file_suoi(d)
     return {"base": n, "video": v, "nome": n if suoi or not su_youtube(n) else libero(n), "file": suoi}
 
 
@@ -163,6 +183,14 @@ def dal_modulo(m):
         return None
     v = {"formato": m.get("formato", ""), "lingua": m.get("lingua", "it"), "titolo": m.get("titolo", "").strip(), "descrizione": righe(m.get("descrizione", "")).strip(),
          "tag": [x.strip() for x in m.get("tag", "").split(",") if x.strip()], "scene": scene}
+    if m.get("titolo_video") in ("si", "no"):
+        v["titolo_video"] = m["titolo_video"] == "si"
+    if "musica" in m:
+        if m["musica"] and not re.fullmatch(r"libreria:[0-9a-f]{16}", m["musica"]):
+            return None
+        v["musica"] = m["musica"]
+        if m["musica"] and m.get("volume_musica") in VOLUMI:
+            v["volume_musica"] = float(m["volume_musica"])
     return {"base": base, "video": v, "nome": m.get("nome", "").strip(), "file": m.get("file") == "si"}
 
 
@@ -178,15 +206,40 @@ def casella(n, si=False):
     return (f'<label class="casella"><input type="checkbox" name="sopra" value="{t(n)}" form="foglio"{" checked" if si else ""}> Sì, sostituisci il testo di «{t(n)}». Quello di prima resta in una copia sul PC</label>')
 
 
+def da_solo(f, q):
+    """Cosa succede salvando: si legge prima di toccare. Le letture gia' fatte non si contano."""
+    try:
+        d = (leggi_json(PROGETTI / f["base"] / "video.json") if f["base"] else None) or {}
+    except Rotto:
+        d = {}
+    suoi = [bool(isinstance(s, dict) and s.get("audio")) for s in d.get("scene") or []] if isinstance(d.get("scene"), list) else []
+    scene = [s | {"audio": suoi[i] if i < len(suoi) else False} for i, s in enumerate(f["video"]["scene"])]
+    _, mancano = letture(f["nome"] if NOME.fullmatch(f["nome"]) else "video", {"scene": scene, "voce": d.get("voce")})
+    costo = costo_voce(len(mancano), stima_voce(mancano), per_la_voce(q))
+    return ('<div class="prima"><p><b>Se tocchi «Salva e fai tutto» parto da solo.</b> Faccio la voce, cerco le immagini, monto il video e lo carico su YouTube, privato: lo vedi solo tu. '
+            f'Poi mi fermo: decidi tu se renderlo pubblico.</p><p class="nota">{costo} Puoi fermarmi dalla pagina del video.</p></div>')
+
+
+SALVA = {"salva": "Salva e fai tutto", "salva_solo": "Salva soltanto"}
+
+
+def in_alto(v, base):
+    if base and "titolo_video" not in v:                 # video finito con la voce sopra: le scritte sono gia' dentro
+        return ""
+    no = v.get("titolo_video") is False
+    return (f'<label>Titolo del video a schermo<select name="titolo_video"><option value="si"{"" if no else " selected"}>Sì, piccolo in alto mentre la voce spiega</option>'
+            f'<option value="no"{" selected" if no else ""}>No, solo il titolo di ogni scena</option></select></label>')
+
+
 def esiste(n):
     return bool(NOME.fullmatch(n)) and os.path.lexists(PROGETTI / n) and not su_youtube(n)
 
 
-def foglio(req, f, sopra="", stato=200, chi="", sostituisci=False, titolo="Rileggi e correggi", spunta=False):
+def foglio(req, f, sopra="", stato=200, chi="", sostituisci=False, titolo="Rileggi e correggi", spunta=False, come="salva"):
     """`sopra` = HTML gia' pronto da mettere in cima. `sostituisci`: la domanda e la risposta stanno li', non in fondo al foglio."""
     q, v = quadro(), f["video"]
     if sostituisci:
-        sopra = f"<div class='allarme' role='alert'>{sopra}{casella(f['nome'], spunta)}<p class='bottoni'><button form='foglio' name='cosa' value='salva'>Salva il progetto</button></p></div>"
+        sopra = f"<div class='allarme' role='alert'>{sopra}{casella(f['nome'], spunta)}<p class='bottoni'><button form='foglio' name='cosa' value='{come}'>{SALVA[come]}</button></p></div>"
     # la bozza nel browser (canale.js): una per indirizzo. Dopo un invio la pagina ha un altro indirizzo: `da` ricorda da quale risultato si era partiti
     da = req.path_params.get("id") or req.scope["modulo"].get("da", "")
     da = da if RICHIESTA.fullmatch(da) else ""
@@ -198,12 +251,12 @@ def foglio(req, f, sopra="", stato=200, chi="", sostituisci=False, titolo="Rileg
     ai = "" if not usabili(q) else f"""<section class="aiuto"><h2>Fallo cambiare all'AI</h2>{scelta(q, chi)}<div class="fila bottoni"><button name="cosa" value="testata" class="piano">Rifai titolo, descrizione e tag</button></div>
 <div class="fila bottoni">{lingue("verso", meta, "Traduci in")}<button name="cosa" value="traduci" class="piano">Traduci tutto</button></div><p class="nota">Lavora su quello che vedi adesso, correzioni comprese.</p></section>"""
     return C.mostra(req, f"""<p class="indietro"><a href="/scrivi">Scrivi con l'AI</a></p><h1>{titolo}</h1>{sopra}
-<form method="post" action="/scrivi/foglio" class="modulo largo" id="foglio" data-foglio data-bozza="{bozza}"{" data-rimesso" if req.method == "POST" else ""}><input type="hidden" name="gettone" value="{req.scope["gettone"]}"><input type="hidden" name="da" value="{da}"><input type="hidden" name="base" value="{f["base"] or ""}"><input type="hidden" name="formato" value="{t(v["formato"])}"><input type="hidden" name="file" value="{"si" if f.get("file") else ""}">
+<form method="post" action="/scrivi/foglio" class="modulo largo" id="foglio" data-foglio data-bozza="{bozza}"{" data-rimesso" if req.method == "POST" else ""}><input type="hidden" name="gettone" value="{req.scope["gettone"]}"><input type="hidden" name="da" value="{da}"><input type="hidden" name="base" value="{f["base"] or ""}"><input type="hidden" name="formato" value="{t(v["formato"])}"><input type="hidden" name="file" value="{"si" if f.get("file") else ""}"><button name="cosa" value="salva_solo" hidden tabindex="-1">Salva soltanto</button>
 <label>Titolo del video<input name="titolo" value="{t(v["titolo"])}" maxlength="100" required></label><label>Descrizione<textarea name="descrizione" rows="5" maxlength="5000">{chr(10)}{t(v["descrizione"])}</textarea></label>
-<label>Tag, separati da virgola<input name="tag" value="{t(", ".join(v["tag"]))}" maxlength="600"></label>{lingue("lingua", v["lingua"], "Lingua del testo")}
+<label>Tag, separati da virgola<input name="tag" value="{t(", ".join(v["tag"]))}" maxlength="600"></label>{lingue("lingua", v["lingua"], "Lingua del testo")}{in_alto(v, f["base"])}
 <section><h2>Scene <small>{len(v["scene"])}, circa {round(parole / 2.4)} secondi di voce</small></h2>{scene}</section>
 <section class="salva"><h2>Salva</h2><label>Nome del progetto<input name="nome" value="{t(f["nome"])}" pattern="[a-z0-9][a-z0-9_\\-]{{0,60}}" maxlength="61" autocapitalize="none" spellcheck="false" required></label>
-<p class="nota">Minuscole, numeri, _ e -. Diventa una cartella sul PC. Se il nome c'è già, prima te lo chiedo.{" Questo progetto usa file suoi: si salva solo con il suo nome." if f.get("file") else ""}</p>{qui}<button name="cosa" value="salva">Salva il progetto</button></section>{ai}</form>""", stato)
+<p class="nota">Minuscole, numeri, _ e -. Diventa una cartella sul PC. Se il nome c'è già, prima te lo chiedo.{" Questo progetto usa file suoi: si salva solo con il suo nome." if f.get("file") else ""}</p>{qui}{musica_pagina.scelta(v, f["base"], req.scope["gettone"])}{da_solo(f, q)}<div class="fila bottoni"><button name="cosa" value="salva">{SALVA["salva"]}</button><button name="cosa" value="salva_solo" class="piano">{SALVA["salva_solo"]}</button></div></section>{ai}</form>""", stato)
 
 
 def apri(req):
@@ -231,7 +284,7 @@ def testi_di(v):
         for k in SCENE[s["tipo"]]:
             if k == "punti":
                 r += [(("scene", i, k, j), x) for j, x in enumerate(s.get(k) or [])]
-            elif k != "codice":                          # i comandi non si traducono
+            elif k not in ("codice", "cerca", "cerca_it"):       # comandi e parole da cercare non si traducono
                 r.append((("scene", i, k), s.get(k) or ""))
     return [(d, x) for d, x in r if x.strip()]
 
@@ -244,19 +297,21 @@ def lavora(req):
         return C.rifiuto(req, "La pagina è cambiata o è arrivata a metà: torna indietro e riprova.")
     def no(x, altro="", sostituisci=False):
         testo = f"<p>{t(x)}</p>{altro}"
-        return foglio(req, f, testo if sostituisci else f"<div class='allarme' role='alert'>{testo}</div>", 409, m.get("chi", ""), sostituisci=sostituisci, spunta=m.get("sopra") == f["nome"])
+        return foglio(req, f, testo if sostituisci else f"<div class='allarme' role='alert'>{testo}</div>", 409, m.get("chi", ""), sostituisci=sostituisci, spunta=m.get("sopra") == f["nome"], come=cosa if cosa in SALVA else "salva")
     v = f["video"]
-    if cosa == "salva":
+    if cosa in SALVA:
         n = f["nome"]
         if not NOME.fullmatch(n):
             return no("Nome del progetto: minuscole senza accenti, numeri, _ e -, senza spazi.")
         if f["file"] and n != f["base"]:
             return no(f"Questo progetto usa riprese, musica o immagini sue: si salva solo con il suo nome, «{f['base']}».")
+        if v.get("musica") and v["musica"][9:] not in brani():
+            return no("La musica scelta non c'è più: scegline un'altra, o «Nessuna».")
         if su_youtube(n):
             return no("Con questo nome c'è già un video su YouTube, o ci sta andando: scegline un altro.")
         if os.path.lexists(PROGETTI / n) and m.get("sopra") != n:      # la casella vale per il nome che si vedeva
             return no(f"C'è già un progetto «{n}». Cambia nome, oppure spunta la casella per sostituirlo.", sostituisci=True)
-        return manda(req, "salva", {"nome": n, "video": v, "base": f["base"], "sopra": m.get("sopra") == n}, no=lambda x, altro="": no(x, altro, esiste(n)))
+        return manda(req, "salva", {"nome": n, "video": v, "base": f["base"], "sopra": m.get("sopra") == n, "parti": cosa == "salva"}, no=lambda x, altro="": no(x, altro, esiste(n)))
     chi = chi_scrive(m)
     if cosa not in ("testata", "traduci"):
         raise HTTPException(404)
@@ -307,7 +362,7 @@ def applica(f, compito, r, dati):
 
 def altre(r):
     a = [x for x in r.get("alternative") or [] if isinstance(x, dict)]
-    return "" if not a else "<p>Puoi riprovare scegliendo qui sotto: " + ", ".join(f"{t(str(x.get('nome')))} ({'a pagamento' if x.get('costa') else 'gratis'})" for x in a[:6]) + ".</p>"
+    return "" if not a else "<p>Puoi riprovare scegliendo qui sotto: " + ", ".join(f"{t(str(x.get('nome')))} ({'a pagamento' if x.get('costa') else 'con l&#x27;abbonamento' if x.get('id') in abbonamento.PIANI else 'gratis'})" for x in a[:6]) + ".</p>"
 
 
 def testi(req, v, d):
@@ -319,12 +374,14 @@ def testi(req, v, d):
             f = {"base": base, "video": dati["video"], "nome": dati["nome"], "file": bool(base) and base == dati["nome"]}
             if not r.get("ok"):
                 testo, gia = f"<p>{t(r.get('errore') or 'Non salvato.')}</p>", r.get("tipo") == "esiste"
-                return foglio(req, f, testo if gia else f"<div class='allarme' role='alert'>{testo}</div>", sostituisci=gia, spunta=dati.get("sopra") is True, titolo="Non salvato")
+                return foglio(req, f, testo if gia else f"<div class='allarme' role='alert'>{testo}</div>", sostituisci=gia, spunta=dati.get("sopra") is True, titolo="Non salvato", come="salva" if dati.get("parti") is True else "salva_solo")
             C.dimentica()                                # l'elenco dei video si rilegge
             n = r["nome"]
-            return C.mostra(req, f"""<h1>Salvato</h1><p>Il progetto è «{t(n)}».</p>{"".join(f"<p class='nota'>{t(x)}</p>" for x in r.get("avvisi") or [])}
-<h2>Adesso</h2><ol class="istruzioni"><li>La voce si crea dal PC, perché può costare (<a href="/aiuto#voce">dove si scrive</a>):{comando(f"docker compose run --rm voce {n}")}</li><li>Poi si monta da qui.</li></ol>
-<p class="lancio"><a class="bottone" href="/v/{t(n)}">Apri il progetto</a><a class="bottone piano" href="/scrivi/progetto/{t(n)}">Continua a correggere</a></p>""")
+            avvisi = "".join(f"<p class='nota'>{t(x)}</p>" for x in r.get("avvisi") or [])
+            cosa = ("<p>Adesso faccio tutto da solo: voce, immagini, montaggio e caricamento su YouTube, privato. Non devi fare niente.</p><p>Poi mi fermo: guardi il video e decidi tu se renderlo pubblico.</p>" if r.get("partito") else
+                    "<p class='allarme'>Non sono riuscito a partire da solo: apri il video e tocca «Fai tutto».</p>" if dati.get("parti") is True else "<p>Il resto non è partito: quando vuoi, apri il video e tocca «Fai tutto».</p>")
+            return C.mostra(req, f"""<h1>Salvato</h1><p>Il progetto è «{t(n)}».</p>{cosa}{avvisi}
+<p class="lancio"><a class="bottone" href="/v/{t(n)}">{"Guarda a che punto sono" if r.get("partito") else "Apri il video"}</a><a class="bottone piano" href="/scrivi/progetto/{t(n)}">Continua a correggere</a></p>""")
         compito, chi = dati["compito"], f"{dati['id']} {dati.get('modello') or ''}".strip()
         if not r.get("ok"):
             errore = r.get("errore") or "Non riuscito."

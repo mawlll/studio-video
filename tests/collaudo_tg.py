@@ -64,7 +64,7 @@ class Banco:
                 if modo == "perdi":
                     return h.connection.close()
                 if modo == "lento":
-                    time.sleep(1.5)
+                    time.sleep(8)     # piu' dell'avvio di Python su un computer lento: 1,5 s non bastavano su un Mac di GitHub
                 if m == "deleteMessage":
                     modo = s.cancella
                     if modo == "perdi":
@@ -273,7 +273,7 @@ def privato():
     ok("privato: fatto e riletto", r[0] == "" and "PRIVATO" in r[1] and [x[0] for x in y.fatte] == ["list", "update", "list"], (r, y.fatte))
     ok("privato: gli altri campi restano, e niente data di uscita", y.modifiche == [{"id": V, "status": {"license": "creativeCommon", "embeddable": False, "publicStatsViewable": False, "selfDeclaredMadeForKids": False,
                                                                                                            "containsSyntheticMedia": True, "privacyStatus": "private"}}], y.modifiche)
-    ok("privato: file aggiornati, il resto intatto", c.pop("stato_ora") > time.time() - 60 and c == {"id": V, "stato": "private", "impronta": "i", "fatti": ["miniatura"], "messi": {"a": 1}}
+    ok("privato: file aggiornati, il resto intatto", c.pop("stato_ora") > time.time() - 60 and c == {"id": V, "stato": "private", "impronta": "i", "fatti": ["miniatura"], "messi": {"a": 1}, "uscito": True}
        and leggi("stati_canale.json") == {"ora": 5.5, "video": {V: "private", W: "public", ALTRUI: "public"}}, c)
     y = Y(stato="private"); r = prova(y); ok("gia' privato: nessuna modifica", r[0] == "" and not y.modifiche and len(y.fatte) == 1, (r, y.fatte))
     fai(); y = Y(stato="private", publishAt="2027-01-01T00:00:00Z"); r = prova(y); ok("gia' privato ma programmato: lo dice", r[0] == "" and "programmato" in r[1] and not y.modifiche and leggi("v/caricato.json")["stato"] == "private", r)

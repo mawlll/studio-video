@@ -5,47 +5,59 @@ a un riavvio diventa «incerto» e non riparte mai da solo.
 
 CHI PUO' GIRARE INSIEME A CHI. Quattro gruppi e due lucchetti, che tiene anche il comando partito: «una_sola» in coda/montaggio/, comune col montatore;
 «fuori» in coda/esiti/, dove scrive solo l'operaio, cosi' il montatore non puo' tenere fermo chi toglie un video:
-  urgenti   via, privato, togli, annulla         lucchetto «fuori»
-  corte     pubblica, telegram, canale_modifica, canale_ripristina      tutti e due i lucchetti
-  lunghe    monta, carica, completa, canale_aggiorna, e le letture stati e statistiche      lucchetto «una_sola»
+  urgenti   via, privato, togli, annulla, ferma  lucchetto «fuori»
+  corte     pubblica, telegram, canale_modifica, canale_ripristina, elimina, rimetti, svuota      tutti e due i lucchetti
+  lunghe    voce, immagini, monta, carica, completa, canale_aggiorna, e le letture stati, statistiche e consigli      lucchetto «una_sola»
   a parte   anteprime dei testi (filo loro, canale_operaio.py) e testi con l'AI (corsia.py)      nessun lucchetto
 1. Chi ha un lucchetto in comune non gira insieme: la fila e' una sola, e gli urgenti passano davanti a tutti.
 2. Un urgente gira ACCANTO alle lunghe: durante l'attesa ognuna chiama `davanti` una volta al secondo. Aspetta solo una corta gia' partita
    (al massimo 5 minuti: toccano lo stesso video e in due si pesterebbero i piedi) o un altro urgente.
-3. Le letture stati e statistiche si fermano se arriva un urgente, e si rifanno dopo: cosi' il permesso di YouTube non si rinnova in due.
+3. Le letture si fermano se arriva un urgente, e si rifanno dopo: cosi' il permesso di YouTube non si rinnova in due.
    Quelle partite da sole lasciano il posto a qualunque richiesta.
-4. Un'anteprima parte solo da ferma, o accanto a un montaggio o a un invio gia' avviato, che il permesso non lo toccano piu'. Gli altri comandi
+4. Un'anteprima parte solo da ferma, o accanto alla voce, a un montaggio o a un invio gia' avviato, che il permesso non lo toccano piu'. Gli altri comandi
    aspettano che finisca (un minuto al massimo); se fra chi aspetta c'e' un urgente, si interrompe subito e si rifa' dopo.
-5. I testi con l'AI non usano ne' YouTube ne' i lucchetti: non aspettano e non fanno aspettare nessuno."""
+5. «Fai tutto» (catena.py) non e' un lavoro: e' un segno. Mette in fila voce, immagini, montaggio e caricamento uno per volta, con le regole di tutti gli altri. «Ferma» e'
+   un urgente: toglie il passo dalla fila o interrompe voce, immagini e montaggio; un caricamento partito no, si lascia finire.
+6. I testi con l'AI non usano ne' YouTube ne' i lucchetti: non aspettano e non fanno aspettare nessuno."""
 import fcntl, logging, os, re, signal, sys, threading, time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).parent))
-import canale_operaio
+import canale_comune, canale_operaio, cestino, comune
 from avvisi import log, prepara
 from canale_comune import AZIONI_CANALE
-from comando import lancia, occupa
+from catena import Catena, chiedi
+from comando import lancia, occupa, parti
 from corsia import Corsia
-from comune import (AZIONI, ESITI, FERMABILI, LETTURE, MONTAGGIO, NOME, OGNI, RICHIESTA, RICHIESTE, SCADE, URGENTI, USCITE, Rotto, battito, blocco,
-                    elementi, leggi_json, presto, pulisci, scrivi_json, ultimo_incerto)
+from comune import (AZIONI, DAL_CESTINO, DA_SOLO, ESITI, FERMABILI, LETTURE, MONTAGGIO, NOME, OGNI, IDVIDEO, MODI, PUBBLICATO, RICHIESTA, RICHIESTE, SCADE, URGENTI, USCITE, Rotto, battito, blocco,
+                    elementi, immagini, leggi_json, presto, pubblicato, pulisci, scrivi_json, ultimo_incerto)
 
-TEMPO = {"monta": 5460, "carica": 4 * 3600, "completa": 1800, "pubblica": 300, "telegram": 180, "privato": 90, "togli": 60, "stati": 60, "statistiche": 120}
-CORTE = {"pubblica", "telegram", "canale_modifica", "canale_ripristina"}
+TEMPO = {"voce": 5400, "immagini": 2400, "monta": 5460, "carica": 4 * 3600, "completa": 1800, "pubblica": 300, "programma": 300, "telegram": 180, "privato": 90, "sostituisci": 300, "togli": 60, "stati": 60, "statistiche": 120, "consigli": 900}
+CORTE = {"pubblica", "programma", "sostituisci", "telegram", "canale_modifica", "canale_ripristina", *cestino.FA}
 TUTTE = AZIONI | LETTURE
 COMANDO = {
+    "immagini": lambda e: ["immagini.py", e["nome"], *(["--cambia", str(e["scena"])] if e.get("scena") else [])],
+    "voce": lambda e: ["voce.py", e["nome"]],
     "carica": lambda e: ["youtube.py", "carica", e["nome"]],
     "completa": lambda e: ["youtube.py", "completa", e["nome"]],
     "pubblica": lambda e: ["youtube.py", "pubblica", e["chiave"], "--si"],
     "privato": lambda e: ["youtube.py", "privato", e["chiave"], "--si"],
+    "programma": lambda e: ["youtube.py", "programma", e["chiave"], f"--data={e['data']}", "--si"],
+    "sostituisci": lambda e: ["youtube.py", "sostituisci", e["chiave"], f"--vecchio={e['vecchio']}", "--modo", e["modo"], "--si", f"--giro={e['giro']}"],
     "togli": lambda e: ["tg.py", "togli", e["id"], "--si"],
     "telegram": lambda e: ["tg.py", "pubblica", e["id"], "--si"],
     "stati": lambda e: ["youtube.py", "stati"],
     "statistiche": lambda e: ["statistiche.py"],
+    "consigli": lambda e: ["consigli.py"],
 }
-CONTRO = {"annulla": FERMABILI, "via": FERMABILI, "privato": FERMABILI, "togli": ("telegram",)}      # chi toglie ferma cio' che in fila lo rimetterebbe fuori
+DATA = re.compile(r"(20\d\d-\d\d-\d\dT\d\d:\d\d:00Z)?")     # «programma»: vuota toglie la data
+CONTRO = {"annulla": FERMABILI, "via": FERMABILI, "privato": FERMABILI, "togli": ("telegram",), "ferma": ("tutto",)}      # chi toglie ferma cio' che in fila lo rimetterebbe fuori
 ANNULLATA = ("Annullata: dopo averla chiesta hai chiesto di togliere il video.", "Annullata: l'hai fermata prima che partisse.")
 PERMESSO = os.path.join(os.environ.get("SEGRETI", "/segreti"), "permesso.json")      # lo scrive «collega»: senza, il canale non e' mai stato collegato
+FERMATO = "Fermato da te. Quello che era già fatto resta."
+OCCUPATO = "Sto già facendo tutto da solo: aspetta che finisca, o tocca «Ferma»."
+ACCESO = time.time()
 TIENI, ATTESA = 300, int(os.environ.get("ATTESA_MONTATORE", 20))
 PAROLE = [      # pezzo del messaggio dei comandi -> spiegazione
     ("message can't be deleted", "Telegram non lascia togliere questo post: di solito succede quando ha più di 48 ore, o se al bot manca il permesso di eliminare."),
@@ -58,11 +70,11 @@ PAROLE = [      # pezzo del messaggio dei comandi -> spiegazione
     ("non si raggiunge", "YouTube non risponde."),
     ("non e' di questo canale", "Il video non è del canale collegato: non si tocca."),
     ("non trovato sul canale", "YouTube non trova più questo video sul canale."),
-    ("voce mancante", "Manca la voce. Si crea dal PC, nella cartella del progetto: docker compose run --rm voce NOME"),
+    ("voce mancante", "Manca la voce di una scena: tocca «Fai tutto»."),
     ("permesso delle statistiche", "Il collegamento non ha il permesso delle statistiche. Il canale va ricollegato dal PC: i passi sono nella pagina Aiuto."),
     ("Analytics API non abilitata", "Nel progetto Google manca YouTube Analytics API: si abilita dal suo sito."),
     ("quota", "Punti di oggi finiti. Si riprova domani dopo le 9."),
-    ("non collegato", "Il canale non è collegato. Si collega dal PC: i passi sono nella pagina Aiuto."),
+    ("non collegato", "Il canale non è collegato. Si collega una volta sola, dal PC: i passi sono nella pagina Aiuto."),
     ("permesso scaduto", "Il permesso di YouTube è scaduto. Il canale va ricollegato dal PC: i passi sono nella pagina Aiuto."),
     ("canale diverso", "Il canale collegato non è quello giusto. Va ricollegato dal PC."),
     ("youtube.com/verify", "YouTube chiede di verificare il canale su youtube.com/verify, poi «Copertina e sottotitoli»."),
@@ -74,6 +86,19 @@ PAROLE = [      # pezzo del messaggio dei comandi -> spiegazione
     ("TELEGRAM_TOKEN", "Manca il bot di Telegram: si collega dalla pagina Collegamenti."),
     ("TG_CANALE", "Manca il canale Telegram, o è scritto male. Si sceglie sul PC: i passi sono nella pagina Aiuto."),
     ("c'e' un collegamento", "Fra i file di questo video c'è un collegamento: va guardato dal PC."),
+]
+VOCE = [        # lo stesso per app/voce.py; vale la prima che si trova
+    ("rovinato: chiavi a pagamento ferme", "Le letture gratuite sono finite e il registro delle spese è rovinato: per prudenza non spendo. Va guardato dal PC."),
+    ("Chiave a pagamento: credito esaurito", "Credito esaurito: la chiave Gemini a pagamento va bene, ma non ha più saldo, e quelle gratuite per oggi sono finite. Ricarica il credito sul sito di Google (AI Studio, Fatturazione), oppure aspetta domani dopo le 9."),
+    ("forse credito o tetto", "Gemini non accetta la chiave a pagamento e non dice perché: può essere il credito esaurito, o il tetto messo su Google. Guarda in AI Studio, Fatturazione."),
+    ("tetto di spesa di oggi raggiunto", "Le letture gratuite di oggi sono finite, e il tetto di spesa non ne permette altre a pagamento. Domani dopo le 9 tornano quelle gratuite."),
+    ("manca GEMINI_API_KEY", "Per fare la voce serve una chiave Gemini."),
+    ("chiavi finite per oggi", "Le letture gratuite di oggi sono finite. Tornano domani dopo le 9."),
+    ("gia' in corso", "La voce di questo video la sta già facendo un altro comando, dal PC."),
+    ("rifiutato o troncato", "Gemini non ha voluto leggere il testo di una scena: correggilo in Scrivi."),
+    ("non accettati", "Gemini non ha accettato il testo di una scena: correggilo in Scrivi."),
+    ("voce non salvata", "Non riesco a scrivere sul disco del PC."),
+    ("ERRORE: Gemini", "Gemini in questo momento non risponde bene. Riprova fra qualche minuto."),
 ]
 DUBBIO = re.compile(r"guardare|non risponde|a meta'|ERRORE: (?!HttpError 4)[A-Z]\w*(Error|Exception|Timeout|NotFound)\b|Telegram rifiuta \w+: 5|Traceback")
 CERTO = re.compile(r"^(ERRORE: |Telegram rifiuta |gia' pubblicato|il video non e' |id del video|questo video non ha |\S+ e' rovinato|un altro comando Telegram|manca TELEGRAM_TOKEN|manca TG_CANALE|TG_CANALE in|usage:)")
@@ -121,7 +146,7 @@ class Registro:
     def chiudi(self, v, stato, testo):
         if stato == "incerto":                           # chi ha dato il comando puo' non essere piu' davanti alla pagina
             log.error("%s: esito incerto", v["azione"], extra={"tipo": "EsitoIncerto_" + v["azione"]})
-        v |= {"stato": stato, "testo": testo, "fine": time.time(), "avanzamento": None}
+        v |= {"stato": stato, "testo": testo, "fine": time.time(), "avanzamento": None, "arrivato": v["avanzamento"]}      # la barra di chi si ferma resta dov'era
         self.indietro = True
         self.recupera()
 
@@ -137,12 +162,18 @@ class Registro:
 
 
 def interrotto(azione):
+    if azione == "voce":
+        return "errore", "Interrotta a metà. Le letture già fatte restano."
+    if azione in cestino.FA:
+        return "errore", "Interrotto a metà. Non si è perso niente: guarda se il video è fra i progetti o nel cestino."
     if azione in URGENTI:
         return "incerto", "Interrotto a metà. Guarda qui sotto cosa risulta ancora fuori: rifarlo non fa danni."
     if azione in AZIONI_CANALE:
         return canale_operaio.interrotto(azione)
     if azione in LETTURE:
         return "errore", "Lettura interrotta: restano i dati di prima. Si può ripetere."
+    if azione == "immagini":
+        return "errore", "Interrotta a metà: le immagini già scelte restano. Si può riprendere."
     return ("errore", "Interrotto a metà. Si può rimontare.") if azione == "monta" else (
         "incerto", "Interrotto a metà: guardare il canale Telegram prima di riprovare." if azione == "telegram" else
         "Interrotto a metà: guardare YouTube prima di riprovare.")
@@ -177,6 +208,16 @@ def esito_privato(e, codice, righe):
     return "incerto", ("YouTube lo dà ancora pubblico" if any("lo da' ancora" in r for r in righe) else "Non si sa se è diventato privato") + f": riprova, o {a_mano}."
 
 
+def esito_programma(codice, righe):
+    if codice == 0 and any(r.startswith("PROGRAMMATO:") for r in righe):
+        return "fatto", "Programmato: resta privato, e quel giorno YouTube lo pubblica."
+    if codice == 0 and any(r.startswith("PROGRAMMAZIONE TOLTA") for r in righe):
+        return "fatto", "Data tolta: resta privato."
+    if u := certo(codice, righe):
+        return "errore", ("Punti di oggi finiti." if "quota" in u.lower() else spiega([u], "YouTube ha detto no."))
+    return "incerto", "Non si sa se la data è cambiata: guarda in YouTube Studio."
+
+
 def esito_togli(e, codice, righe):
     if e and e["telegram"] is False:
         if any(r.startswith(("post non c'era", "questo video non ha un post")) for r in righe):
@@ -188,6 +229,34 @@ def esito_togli(e, codice, righe):
     return "incerto", "Telegram non ha confermato: non si sa se il post è stato tolto. Riprova: rifarlo non fa danni."
 
 
+def esito_sostituisci(e, giro, codice, righe):
+    """Conta il segno scritto dal comando nel file del nuovo, e solo quello di questa richiesta: «fatto» solo se il vecchio e' stato riletto tolto."""
+    s = e["sostituisce"] if e and giro and e["sostituisce"].get("giro") == giro else {}
+    attenti = [r for r in righe if r.startswith("ATTENZIONE")]
+    if s.get("fatto") is True:
+        testo = "Sostituito: il nuovo è pubblico, il vecchio è " + ("cancellato." if s.get("modo") == "cancella" else "privato.")
+        if s.get("sparito") is True and s.get("modo") != "cancella":
+            return "avvisi", "Il nuovo è pubblico. Il vecchio non è più su YouTube: non si può rimettere."
+        if any("programmato" in r for r in righe):
+            return "avvisi", testo + " Ma il vecchio ha una data di uscita su YouTube: quel giorno torna pubblico. Si toglie in YouTube Studio."
+        if codice or any("mai messi su YouTube" not in r for r in attenti):
+            return "avvisi", testo + " Dai un'occhiata in YouTube Studio: un controllo non è riuscito."
+        return ("avvisi", testo + " Al nuovo manca la copertina o i sottotitoli: tocca «Copertina e sottotitoli».") if attenti else ("fatto", testo)
+    u, t = certo(codice, righe), "\n".join(righe)
+    if "il nuovo non risulta ancora pubblico" in t:
+        return "meta", "YouTube non dà ancora il nuovo per pubblico: il vecchio non è stato toccato. Ripeti «Sostituisci» fra qualche minuto."
+    if s and u:
+        return "meta", f"Il nuovo è pubblico, ma il vecchio c'è ancora: {spiega([u], 'YouTube ha detto no.')} Poi ripeti «Sostituisci» con lo stesso video: riprende da qui."
+    if s:
+        return "meta", "Il nuovo è su YouTube, ma non so se il vecchio è stato tolto. Guarda in YouTube Studio, o ripeti «Sostituisci» con lo stesso video: riprende da qui."
+    if u:
+        return "errore", next((d for p, d in (
+            ("sta ancora elaborando", "YouTube sta ancora elaborando il video nuovo: riprova fra qualche minuto."), ("il video vecchio non c'e'", "Il video vecchio non è più sul canale."),
+            ("il video nuovo non e' sul canale", "Il video nuovo non è più sul canale."), ("non e' di questo canale", "Quel video non è del canale collegato: non lo tocco."),
+            ("YouTube non si raggiunge", "YouTube non si raggiunge.")) if p in t), spiega([u], "YouTube ha detto no.")) + " Stavolta il vecchio non è stato toccato."
+    return "incerto", "Non si sa com'è finita: il vecchio si tocca solo dopo che il nuovo è pubblico. Guarda in YouTube Studio, poi si può ripetere."
+
+
 def esito_via(e, a, b):
     """Due parti indipendenti: si dice com'e' andata ognuna, e «fatto» solo se lo sono tutte e due."""
     y, g = esito_privato(e, *a), esito_togli(e, *b) if b else (
@@ -197,14 +266,44 @@ def esito_via(e, a, b):
     return stato, f"YouTube: {y[1]} Telegram: {g[1]}"
 
 
+def detto(ultima):
+    """Il motivo con le parole del programma, quando non ce n'e' uno piu' semplice."""
+    return f" Il programma dice: «{ultima[8:].strip()[:200]}»." if ultima.startswith("ERRORE: ") else ""
+
+
+def esito_voce(e, codice, righe):
+    t, manca = "\n".join(righe), e["senza_voce"] if e else 1
+    if codice == 0 and not manca:
+        return ("avvisi", "Voce pronta, ma una lettura è più lunga del previsto: ascoltala nel video prima di pubblicare.") if "audio lungo" in t else ("fatto", "Voce pronta.")
+    ultima = next((r for r in reversed(righe) if r.startswith("ERRORE")), "")
+    perche = next((s for p, s in VOCE if p in (t if "chiavi finite" in ultima else ultima)), "La voce non è riuscita." + detto(ultima))
+    if "chiave a pagamento «" in ultima:                 # c'e', ma scelta solo per i testi: per spendere serve un si' suo
+        perche += " Hai anche una chiave a pagamento, che per la voce non uso: si accende in Collegamenti."
+    elif "chiavi finite" in ultima and re.search(r"ATTENZIONE: chiave .*rifiutata", t):
+        perche += " Una chiave è stata rifiutata da Google: guarda in Collegamenti."
+    return "errore", perche
+
+
 def giudica(azione, chiave, codice, righe):
     """L'esito si legge dai file scritti dai comandi, non solo dalla loro parola. Nel dubbio: incerto."""
     if azione in LETTURE:
         return ("fatto", "Letti da YouTube.") if codice == 0 else ("errore", spiega(righe, "YouTube non ha risposto: restano i dati di prima."))
     e = com_e(chiave)
+    if azione == "voce":
+        return esito_voce(e, codice, righe)
+    if azione == "immagini" and codice == 0:
+        avvisi, scelte = [r for r in righe if r.startswith("ATTENZIONE")], immagini(chiave)
+        n, cieche = sum(v.get("tipo") in ("foto", "clip") for v in scelte.values()), sum(v.get("controllata") is False for v in scelte.values())
+        testo = f"Scene con foto o clip: {n} su {len(scelte)}, le altre con la grafica animata." if n < len(scelte) else "Tutte le scene hanno una foto o una clip."
+        testo += f" Non controllate dall'AI: {cieche}." if cieche else ""
+        if any("resta l'immagine di prima" in r for r in avvisi):
+            testo = "I siti delle immagini non rispondono: resta quella di prima. Riprova fra poco."
+        return "avvisi" if avvisi else "fatto", testo
     if azione in URGENTI:
         return {"privato": esito_privato, "togli": esito_togli}[azione](e, codice, righe)
-    fatto = bool(e) and {"monta": codice == 0 and bool(e["video"]), "carica": bool(e["id"]), "completa": codice == 0,
+    if azione == "programma":
+        return esito_programma(codice, righe)
+    fatto = bool(e) and {"immagini": False, "monta": codice == 0 and bool(e["video"]), "carica": bool(e["id"]), "completa": codice == 0,
                          "pubblica": e["stato"] == "pubblico", "telegram": bool(e["telegram"])}[azione]
     if fatto:
         avvisi = [r for r in righe if r.startswith("ATTENZIONE")]
@@ -213,9 +312,12 @@ def giudica(azione, chiave, codice, righe):
         return "fatto", {"monta": "Montato.", "carica": "Caricato, privato.", "completa": "Copertina e sottotitoli a posto.",
                          "pubblica": "Pubblico.", "telegram": "Mandato su Telegram."}[azione]
     niente = azione == "carica" and not os.path.lexists(USCITE / chiave / "caricamento_in_corso")     # l'invio non e' mai partito
-    if azione in ("monta", "completa") or niente or certo(codice, righe):
+    if azione in ("immagini", "monta", "completa") or niente or certo(codice, righe):
         ultima = next((r for r in reversed(righe) if CERTO.search(r)), "")
-        return "errore", spiega([ultima] if ultima else righe, "Non riuscito.").replace("NOME", chiave)
+        base = {"monta": "Il montaggio non è riuscito.", "immagini": "La ricerca delle immagini non è riuscita.", "carica": "Il caricamento non è riuscito."}.get(azione, "Non riuscito.")
+        if azione in ("monta", "immagini"):
+            base += detto(ultima)
+        return "errore", spiega([ultima] if ultima else righe, base)
     return interrotto(azione)[0], ("Non si sa se il post è uscito: guardare il canale Telegram prima di riprovare." if azione == "telegram"
                                    else "Non si sa com'è finita: guardare YouTube prima di riprovare.")
 
@@ -227,6 +329,10 @@ def spiega(righe, base):
 
 def esegui(v, e, reg, uno):
     a = v["azione"]
+    if a == "voce":
+        v["totale"], v["letture"] = e["senza_voce"], e["letture"]      # per dire «3 di 4» anche quando due c'erano gia'
+    if a in cestino.FA:
+        return reg.chiudi(v, *sposta(reg, a, e))
     if a == "via":                                       # prima YouTube: il collegamento smette di funzionare. Poi il post, comunque sia andata
         parti = []
         for x in ("privato", "togli"):
@@ -237,14 +343,43 @@ def esegui(v, e, reg, uno):
                 parti.append((None, []))
         v["righe"] = [r for p in parti if p for r in p[1][-6:]]
         return reg.chiudi(v, *esito_via(com_e(v["oggetto"]), *parti))
+    if a == "sostituisci":
+        codice, righe, _ = comanda(v, a, e, reg, uno)
+        v["righe"] = righe[-12:]
+        esito = esito_sostituisci(com_e(v["oggetto"]), v["id"], codice, righe)
+        if esito[0] == "errore":
+            rendi_posto(e["vecchio"], v["id"])
+        return reg.chiudi(v, *esito)
     if a == "monta":
         uno.close()                                      # adesso lo prende il montatore
         codice, righe, fermato = fai_montare(v, e, segui(v, reg, True))
     else:
         codice, righe, fermato = comanda(v, a, e, reg, uno)
     v["righe"] = righe[-12:]
+    if a == "voce" and (m := next((m for r in reversed(righe) if (m := re.fullmatch(r"SPESA: (\d{1,6}\.\d{1,9}) dollari", r))), None)):
+        v["speso"] = float(m[1])                         # senza: ucciso a meta', la stima resta nei registri delle spese
+    if fermato and v["id"] in reg.catena.fermati:
+        return reg.chiudi(v, "errore", FERMATO)
     # chi toglie si giudica sempre dai file: rifarlo non fa danni, e spesso e' riuscito anche se poi si e' fermato
     reg.chiudi(v, *(interrotto(a) if fermato and a not in URGENTI else giudica(a, v["oggetto"], codice, righe)))
+
+
+def sposta(reg, a, e):
+    """Il cestino. Mai mentre si salva un testo nello stesso posto (corsia.py)."""
+    if not reg.scrive.acquire(timeout=20):
+        return "errore", "Sto salvando dei testi: riprova fra un minuto."
+    try:
+        esito = cestino.FA[a](e)
+        if a == "elimina":
+            reg.catena.dimentica(e["nome"])
+        return esito
+    except cestino.Fermo as x:
+        return "errore", str(x)
+    except OSError:
+        log.error("cestino: %s non riuscito", a, exc_info=True)
+        return "errore", "Non riesco a spostare i file sul disco del PC. Riprova; se non passa, va guardato dal PC."
+    finally:
+        reg.scrive.release()
 
 
 def segui(v, reg, accanto):
@@ -254,8 +389,12 @@ def segui(v, reg, accanto):
     def giro(avanzamento):
         nonlocal visto
         batti()
-        if avanzamento != visto:
-            v["avanzamento"] = avanzamento
+        # [fatte, in tutto]: per il montaggio in fondo c'e' ancora da unire le scene, che vale come una in piu'. Mai indietro
+        n = avanzamento[0] * 100 // (avanzamento[1] + (v["azione"] == "monta")) if isinstance(avanzamento, list) else avanzamento
+        if avanzamento != visto and n is not None and n >= (v["avanzamento"] or 0):
+            v["avanzamento"] = n
+            if isinstance(avanzamento, list):
+                v["parti"] = avanzamento
             try:
                 reg.salva()
                 visto = avanzamento
@@ -263,6 +402,7 @@ def segui(v, reg, accanto):
                 pass
         if accanto:
             davanti(reg)
+        return not (v["id"] in reg.catena.fermati or v["azione"] in ("voce", "immagini") and fine.is_set())      # False: ci si ferma. Voce e immagini anche allo spegnimento: quello che e' gia' fatto resta
     return giro
 
 
@@ -270,8 +410,8 @@ def comanda(v, azione, e, reg, uno):
     """(codice, righe, fermato); codice None se si e' fermato noi. Una lettura chiesta a mano lascia il posto a chi toglie un video, poi ricomincia."""
     for giri in range(3):
         giro = segui(v, reg, azione not in CORTE and azione not in URGENTI and azione not in LETTURE)
-        codice, righe, fermato = lancia(COMANDO[azione](e), TEMPO[azione], (lambda x: (giro(x), not urgenti())[1]) if azione in LETTURE else giro, uno)
-        if not (fermato and azione in LETTURE and urgenti()):
+        codice, righe, fermato = lancia(COMANDO[azione](e), TEMPO[azione], (lambda x: (giro(x), not urgenti() and not fine.is_set())[1]) if azione in LETTURE else giro, uno)
+        if fine.is_set() or not (fermato and azione in LETTURE and urgenti()):
             break
         davanti(reg)
     return None if fermato else codice, righe, fermato
@@ -297,10 +437,12 @@ def fai_montare(v, e, giro):
             except Rotto:
                 d = {}
             if d.get("id") == v["id"] and d.get("finito") is True:
+                giro(parti(d.get("avanzamento")))        # l'ultimo conto: chi si ferma subito dopo una scena resta li'
                 righe, codice = d.get("righe"), d.get("codice")
                 righe = [pulisci(r, 300) for r in righe[-40:] if isinstance(r, str)] if isinstance(righe, list) else []
                 return codice, righe, type(codice) is not int
-            giro(None)
+            if giro(parti(d.get("avanzamento")) if d.get("id") == v["id"] else None) is False:
+                break
             time.sleep(1)
         return None, [], True
     finally:
@@ -327,7 +469,7 @@ def togli(f):
 def collegamenti(chiave):
     """In uscite/ scrive anche il montatore: un collegamento farebbe mandare fuori un file che non e' del video. Qui si dice prima; la difesa
     vera e' in app/youtube.py, che apre ogni file senza seguirli, anche se arrivano a meta' dell'invio."""
-    cartella = USCITE / chiave
+    cartella = USCITE / chiave.split(".")[0]             # nel cestino la chiave e' «nome.ora»
     try:
         return cartella.is_symlink() or any(x.is_symlink() for x in os.scandir(cartella))
     except FileNotFoundError:
@@ -369,11 +511,13 @@ def urgenti(tutti=False):
 
 def ferma(reg, azione, e, i):
     """Toglie dalla fila, senza farle partire, le richieste piu' vecchie di `i` che rimetterebbero fuori il video."""
-    fatte = {v["id"] for v in reg.voci}
+    fatte, tolte = {v["id"] for v in reg.voci}, 0
     for n, d in fila():
         if n < i and n not in fatte and d.get("oggetto") == e["chiave"] and azione_di(d) in CONTRO[azione]:
-            reg.nuova(id=n, azione=d["azione"], oggetto=e["chiave"], titolo=e["titolo"][:200], stato="rifiutata", testo=ANNULLATA[azione == "annulla"])
+            reg.nuova(id=n, azione=d["azione"], oggetto=e["chiave"], titolo=e["titolo"][:200], stato="rifiutata", testo=ANNULLATA[azione in ("annulla", "ferma")])
             togli(RICHIESTE / f"{n}.json")
+            tolte += 1
+    return tolte
 
 
 def libera(preso):
@@ -404,6 +548,51 @@ def prendi(reg, soli=False):
     return False
 
 
+CANCELLA_GIORNO = 3
+
+
+def conosciuto(e, v):
+    """Il vecchio da togliere: nell'elenco del canale, fra i progetti, o in una sostituzione di questo video rimasta a meta'. La pagina da sola non basta."""
+    try:
+        if v in (canale_comune.canale() or {"video": {}})["video"]:
+            return True
+    except Rotto:
+        pass
+    return (e.get("sostituisce") or {}).get("id") == v or any(x["id"] == v for x in elementi().values())
+
+
+_posto = {"di": None}                                    # la richiesta che ha preso l'ultimo posto nuovo
+
+
+def posto_per_cancellare(v, i):
+    """Tetto alle cancellazioni per sempre, su un file che la pagina non puo' scrivere: se la bucassero, il danno resta piccolo. Se non si legge: no.
+    Rifare quella rimasta a meta' non conta due volte."""
+    f = ESITI / "cancellati.json"
+    try:
+        d = leggi_json(f) or {"video": {}}
+        x = {k: t for k, t in d["video"].items() if time.time() - t < 86400}
+        if v not in x and len(x) >= CANCELLA_GIORNO:
+            return False
+        scrivi_json(f, {"video": {v: time.time()} | x}, 5)
+        _posto["di"] = i if v not in x else None
+        return True
+    except (Rotto, OSError, KeyError, TypeError, AttributeError):
+        log.error("tetto delle cancellazioni illeggibile", exc_info=True)
+        return False
+
+
+def rendi_posto(v, i):
+    """Finita con un no sicuro, il vecchio non toccato: non conta fra le cancellazioni di oggi. Solo se il posto l'ha preso questa richiesta."""
+    if _posto["di"] != i:
+        return
+    _posto["di"], f = None, ESITI / "cancellati.json"
+    try:
+        x = (leggi_json(f) or {"video": {}})["video"]
+        scrivi_json(f, {"video": {k: t for k, t in x.items() if k != v}}, 5)
+    except (Rotto, OSError, KeyError, TypeError, AttributeError):
+        log.warning("posto non reso", exc_info=True)     # resta contato: dalla parte prudente
+
+
 def una(reg, i, d, uno):
     f = RICHIESTE / f"{i}.json"
     if any(v["id"] == i for v in reg.voci):
@@ -411,13 +600,28 @@ def una(reg, i, d, uno):
     if azione_di(d) in AZIONI_CANALE:
         return reg.canale.prendi(f, i, d, reg, uno)
     azione, chiave, quando = d.get("azione"), d.get("oggetto"), d.get("quando")
-    forma = set(d) == {"azione", "oggetto", "quando", "guardato"} and isinstance(azione, str) and isinstance(chiave, str) and type(quando) in (int, float)
+    scena, cambio = d.get("scena"), {k: d[k] for k in ("vecchio", "modo", "data") if k in d}
+    if azione == "sostituisci":
+        buono = set(cambio) == {"vecchio", "modo"} and isinstance(cambio["vecchio"], str) and IDVIDEO.fullmatch(cambio["vecchio"]) and cambio["modo"] in MODI
+    elif azione == "programma":
+        buono = set(cambio) == {"data"} and isinstance(cambio["data"], str) and DATA.fullmatch(cambio["data"])
+    else:
+        buono = not cambio
+    if not buono:
+        azione = None                                    # richiesta di forma sbagliata
+    forma = set(d) - {"scena", "vecchio", "modo", "data"} == {"azione", "oggetto", "quando", "guardato"} and ("scena" not in d or azione == "immagini" and type(scena) is int and 1 <= scena <= 999) and isinstance(azione, str) and isinstance(chiave, str) and type(quando) in (int, float)
     lettura = forma and azione in LETTURE and chiave == ""
-    giusta = lettura or forma and azione in AZIONI and bool(NOME.fullmatch(chiave))
+    giusta = lettura or forma and azione in AZIONI and all(NOME.fullmatch(x) for x in chiave.split(".")) and chiave.count(".") <= 1
     spento = False
     if giusta and azione == "monta" and (e := elementi().get(chiave)) and not blocco(azione, e):
         spento = not montatore_pronto(reg)
-    e, esito = {"titolo": "", "nome": "", "chiave": ""} if lettura else elementi().get(chiave) if giusta else None, None
+    e, esito = {"titolo": "", "nome": "", "chiave": ""} if lettura else (comune.cestino() if azione in DAL_CESTINO else elementi()).get(chiave) if giusta else None, None
+    if e and scena:
+        e = e | {"scena": scena} if scena in dict(e["sfondi"]) else None
+    if e and azione == "sostituisci":
+        e = e | cambio | {"giro": i} if e["id"] != cambio["vecchio"] and conosciuto(e, cambio["vecchio"]) else None
+    elif e and cambio:
+        e = e | cambio
     segno = ESITI / "presi" / i
     segno.parent.mkdir(exist_ok=True)
     try:                                                 # una sola volta per richiesta, chiunque la legga
@@ -425,7 +629,9 @@ def una(reg, i, d, uno):
         nuova = True
     except FileExistsError:                              # presa ma mai scritta nel registro: nessun comando e' partito
         nuova = False
-    fresca = giusta and time.time() - SCADE <= quando <= time.time() + 60       # confronto diretto: regge anche numeri enormi
+    # dietro un lavoro lungo si puo' aspettare ore: «Fai tutto» e i suoi passi non scadono, se chiesti a questo operaio e non prima di una riaccensione
+    aspettata = giusta and quando >= ACCESO and (azione == "tutto" or azione in DA_SOLO and reg.catena.sua(chiave, i))
+    fresca = giusta and quando <= time.time() + 60 and (aspettata or time.time() - SCADE <= quando)       # confronto diretto: regge anche numeri enormi
     if not e:
         perche = "Richiesta non valida."
         azione, chiave = (azione, chiave) if giusta else ("", "")
@@ -437,14 +643,23 @@ def una(reg, i, d, uno):
         perche = presto(azione, reg.voci)
     else:
         perche = blocco(azione, e) or (SPENTO if spento else "Fra i file di questo video c'è un collegamento: va guardato dal PC."
-                                       if azione in ("carica", "completa", "pubblica") and collegamenti(chiave) else None)
+                                       if azione in ("carica", "completa", "pubblica", "programma", "sostituisci") and collegamenti(chiave) else None)
         if any(azione in CONTRO.get(v["azione"], ()) and v["oggetto"] == chiave and v["id"] > i and v["stato"] != "rifiutata" for v in reg.voci):
-            perche = ANNULLATA[0]                        # senno' lo rimetterebbe fuori
+            perche = ANNULLATA[azione == "tutto"]        # senno' lo rimetterebbe fuori
+        if azione == "sostituisci" and cambio["modo"] == "cancella" and not perche and not posto_per_cancellare(cambio["vecchio"], i):
+            perche = f"Per prudenza da qui si cancellano al massimo {CANCELLA_GIORNO} video in un giorno. Riprova domani, o mettilo privato."
+        if azione in DA_SOLO and reg.catena.attiva(chiave) and not reg.catena.sua(chiave, i):
+            perche = OCCUPATO
+        if azione == "elimina" and not perche:
+            perche = "Su questo video sto lavorando: prima tocca «Ferma»." if reg.catena.attiva(chiave) else PUBBLICATO if pubblicato(reg.voci, chiave) else None
         if not perche and AZIONI[azione][3] and ultimo_incerto(reg.voci, azione, chiave) and d["guardato"] is not True:
             perche = "L'ultima volta non si sa com'è finita: prima va guardato, poi confermato."
     try:
         if e and nuova and fresca and azione in CONTRO:
-            ferma(reg, azione, e, i)
+            tolte = ferma(reg, azione, e, i)
+            if azione == "ferma":
+                no = reg.catena.ferma(chiave, reg)
+                perche, esito = (no, None) if no and not tolte else (None, ("fatto", FERMATO))
             if azione == "annulla":                      # si guarda il registro: vale anche se al giro prima ci si e' fermati a meta'
                 u = next((v for v in reversed(reg.voci) if v["oggetto"] == chiave and v["azione"] in FERMABILI and v["id"] < i), None)
                 gia = u and any(v["azione"] == "annulla" and v["oggetto"] == chiave and v["stato"] == "fatto" and v["id"] > u["id"] for v in reg.voci)
@@ -452,7 +667,10 @@ def una(reg, i, d, uno):
                     esito = "fatto", f"«{AZIONI[u['azione']][0]}» era in fila: fermata, non è partita."
                 else:
                     perche = "Non c'era più niente in fila da fermare: era già partita o finita. Guarda com'è adesso il video."
-        v = reg.nuova(id=i, azione=azione, oggetto=chiave, titolo=e["titolo"][:200] if e else "",
+        if azione == "tutto" and not perche:
+            perche = reg.catena.avvia(chiave, quando)
+            esito = "fatto", "Partito: voce, immagini, montaggio e caricamento privato."
+        v = reg.nuova(id=i, azione=azione, oggetto=chiave, titolo=e["titolo"][:200] if e else "", **({"scena": scena} if e and scena else {}), **(cambio if e else {}),
                       **({"stato": "rifiutata", "testo": perche} if perche else {"stato": esito[0], "testo": esito[1]} if esito else
                          {"punti": TUTTE[azione][1], "caricamenti": TUTTE[azione][2]}))
     except OSError:
@@ -470,15 +688,26 @@ def una(reg, i, d, uno):
 
 
 class Letture:
-    """Quelle che partono da sole, solo da fermo e col lucchetto (regola 3 in testa al file): gli stati ogni quarto d'ora, i numeri una volta al giorno. Se una non riesce
+    """Quelle che partono da sole, solo da fermo e col lucchetto (regola 3 in testa al file): gli stati ogni quarto d'ora, i numeri una volta al giorno, i consigli una alla settimana. Se una non riesce
     resta la lettura di prima, e la pagina dice di quando e'."""
     def __init__(self, canale):
         self.canale = canale
-        self.stati, self.numeri, self.zitte = 0, 0, set()
+        self.stati, self.numeri, self.consigli, self.cesto, self.zitte = 0, 0, 0, 0, set()
 
     def presto(self):
         """Qualcosa e' cambiato: si rilegge fra poco."""
         self.stati = min(self.stati, time.monotonic() + 5)
+
+    def pulisci_cestino(self, reg):
+        """Una volta l'ora, da fermo: scaduti via, e cio' che era rimasto a meta'."""
+        if time.monotonic() >= self.cesto and reg.scrive.acquire(blocking=False):
+            try:
+                self.cesto = time.monotonic() + 3600
+                cestino.sistema()
+            except (OSError, cestino.Fermo):
+                log.warning("cestino non riordinato", exc_info=True)
+            finally:
+                reg.scrive.release()
 
     def forse(self):
         ora = time.monotonic()
@@ -486,16 +715,19 @@ class Letture:
             if self.fai("stati"):
                 self.stati = ora + OGNI
         elif ora >= self.numeri:
-            try:
-                d = leggi_json(USCITE / "statistiche.json", 8 << 20) or {}
-            except Rotto:
-                d = {}
-            p = d.get("provato")
-            aspetta = p + (3 * 3600 if d.get("guasto") else 86400) - time.time() if type(p) in (int, float) and p <= time.time() else 0
-            if aspetta > 0:                              # letti da poco, anche a mano
-                self.numeri = ora + min(aspetta, 3600)
-            elif self.fai("statistiche"):
-                self.numeri = ora + 3 * 3600
+            self.numeri = ora + self.lettura("statistiche", 86400)
+        elif ora >= self.consigli:
+            self.consigli = ora + self.lettura("consigli", 7 * 86400)
+
+    def lettura(self, cosa, ogni):
+        """Rifa' una lettura quando e' vecchia. Fra quanto riguardare. Vale anche quella chiesta a mano."""
+        try:
+            d = leggi_json(USCITE / f"{cosa}.json", 8 << 20) or {}
+        except Rotto:
+            d = {}
+        p = d.get("provato")
+        aspetta = p + (min(ogni, 3 * 3600 if cosa == "statistiche" else 86400) if d.get("guasto") or d.get("senza") in ("risposta", "meta") else ogni) - time.time() if type(p) in (int, float) and p <= time.time() else 0
+        return min(aspetta, 3600) if aspetta > 0 else 3 * 3600 if self.fai(cosa) else 0
 
     def fai(self, cosa):
         """False se il lucchetto e' preso o se qualcuno aspetta: si riprova al giro dopo."""
@@ -503,10 +735,13 @@ class Letture:
         if not uno:
             return False
 
-        def giro(_):
+        v = {"azione": cosa}
+
+        def giro(avanzamento):
             batti()
+            v["avanzamento"] = avanzamento
             return not fine.is_set() and not urgenti(True)
-        with uno, self.canale.posto({"azione": cosa}):
+        with uno, self.canale.posto(v):
             codice, _, fermato = lancia(COMANDO[cosa](None), TEMPO[cosa], giro, uno)
         if fermato and urgenti(True):
             return False
@@ -541,26 +776,32 @@ def main():
     for v in reg.voci:
         if v["stato"] == "in_corso":
             reg.chiudi(v, *interrotto(v["azione"]))
+    reg.scrive = threading.Lock()                        # chi cambia le cartelle dei progetti: cestino e salvataggio dei testi
+    reg.catena = Catena(togli)                           # dopo: quello che era a meta' ha gia' il suo esito, e nessuna catena riparte da sola
     for s in (signal.SIGTERM, signal.SIGINT):            # finisce quello che sta facendo, poi esce
         signal.signal(s, lambda *_: fine.set())
     pota()
     canale = reg.canale = canale_operaio.Canale(batti, togli, fine, davanti, urgenti)
+    letture = Letture(canale)
+    letture.pulisci_cestino(reg)                         # prima di tutto il resto: niente si carica con le cartelle a meta'
     canale.avvia()
     # collegamenti e testi con l'AI: fila loro, in fondo a un altro filo. Se la cartella non si puo' preparare i video vanno avanti lo stesso
     try:
-        Corsia(fine, lambda nome: any(v["stato"] == "in_corso" and v["oggetto"] == nome for v in reg.voci)).avvia()
+        Corsia(fine, lambda nome: reg.catena.attiva(nome) or any(v["stato"] == "in_corso" and v["oggetto"] == nome for v in reg.voci), chiedi, reg.scrive).avvia()
     except OSError:
         log.error("corsia dei testi non partita", exc_info=True)
     log.info("operaio pronto")
-    letture = Letture(canale)
     while not fine.is_set():
         batti()
         try:
             if LAVORO.exists() and not togli(LAVORO):
                 raise PermissionError
-            if reg.recupera() and prendi(reg):
+            if reg.recupera():
+                reg.catena.avanti(reg)
+            if not reg.indietro and prendi(reg):
                 letture.presto()
                 continue
+            letture.pulisci_cestino(reg)
             if os.path.exists(PERMESSO):                        # senza canale collegato non c'e' niente da leggere: la pagina lo dice gia'
                 letture.forse()
                 if not reg.indietro and canale.forse_aggiorna(reg):

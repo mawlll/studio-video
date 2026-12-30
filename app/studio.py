@@ -1,9 +1,10 @@
 """studio nuovo|controlla|monta <progetto> [--muto]"""
-import argparse, base64, json, os, math, re, subprocess, sys, tempfile, wave
+import argparse, base64, json, os, math, re, subprocess, sys, tempfile, threading, wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import voce
-from progetto import FORMATI, USCITE, Errore, cartella, durata, durata_video, interno, leggi, sonda
+import sfondi, tinte, voce
+from sfondi import ATTESA, scatta
+from progetto import FORMATI, LIBRERIA, USCITE, Errore, brano, cartella, durata, durata_video, interno, leggi, sonda
 
 FPS, HZ = 30, voce.HZ
 CAMP = HZ // FPS
@@ -11,7 +12,8 @@ COLORE = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt
 DA_JPG = "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p"
 # riquadro per clip e immagini: x, y, larghezza, altezza
 RIQ = {"short": (80, 360, 870, 1080), "lungo": (120, 50, 1680, 870)}
-RIQ_SUB = {"short": (80, 360, 870, 930), "lungo": (120, 150, 1680, 760)}      # sotto passano i sottotitoli
+RIQ_SUB = {"short": (80, 360, 870, 760), "lungo": (120, 150, 1680, 760)}      # sotto passano i sottotitoli
+SUB_SHORT = 590                         # fondo dei sottotitoli a 1330 su 1920: sul telefono da 1440 in giu' YouTube mette nome del canale, titolo e bottoni
 RIGA = {"short": 30, "lungo": 70}       # due righe al massimo
 LARGA = {"short": 18, "lungo": 60}      # parola piu' lunga che entra in una riga
 LOGO = (955, 850, 84, 0.85)             # x, y, lato e opacita' su 1080x1920: a destra di testi e riprese, sopra i bottoni di YouTube
@@ -50,7 +52,7 @@ def scena_animata(pagina, n, uscita, fine):
         for k in range(n):
             if foto is None or k / FPS <= fine + 1 / FPS:
                 pagina.evaluate("t=>disegna(t)", k / FPS)
-                foto = pagina.screenshot(type="jpeg", quality=95)
+                foto = scatta(pagina, type="jpeg", quality=95)
             p.stdin.write(foto)
         p.stdin.close()
     except BrokenPipeError:
@@ -71,7 +73,7 @@ def scrivi_srt(p, srt):
 
 def scrivi_ass(p, srt, formato):
     W, H = FORMATI[formato]
-    mis, marg = (73, 413) if formato == "short" else (56, 40)
+    mis, marg = (73, SUB_SHORT) if formato == "short" else (56, 40)
 
     def parola(m):       # indirizzi: a capo dopo / . - oppure dove capita, se no escono dallo schermo
         x, pezzi = m[0], []
@@ -121,13 +123,13 @@ def apri(pw, d, base):
     W, H = FORMATI[d["formato"]]
     br = pw.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
     pg = br.new_page(viewport={"width": W, "height": H})
-    pg.goto("file:///app/scena.html")
+    pg.goto("file:///app/scena.html", timeout=ATTESA)
     if d.get("stile"):
         pg.add_style_tag(content=interno(base, d["stile"]).read_text("utf-8"))
     return br, pg
 
 
-def in_movimento(d, base, lavori):
+def in_movimento(d, base, lavori, fatta=lambda uscita: None):
     """Scene disegnate fotogramma per fotogramma: piu' browser insieme, ognuno col suo mucchio."""
     from playwright.sync_api import sync_playwright
     mucchi = [[] for _ in range(max(1, min(8, (os.process_cpu_count() or 2) // 2, len(lavori))))]
@@ -140,6 +142,7 @@ def in_movimento(d, base, lavori):
             for dati, n, uscita in mucchio:
                 pg.evaluate("d=>prepara(d)", dati)
                 scena_animata(pg, n, uscita, n / FPS)
+                fatta(uscita)
             br.close()
     with ThreadPoolExecutor(len(mucchi)) as ex:
         list(ex.map(fai, mucchi))
@@ -311,6 +314,7 @@ def monta(nome, muto=False):
     if not muto and any(s.get("voce", "").strip() and not s.get("audio") and
                         not voce.file_di(base, d, s["voce"].strip()).is_file() for s in d["scene"]):
         raise Errore(f"voce mancante: prima «voce {nome}», oppure --muto")
+    musica = brano(base, d) if d.get("musica") and not d.get("sopra") else None      # manca? si dice subito, non a montaggio finito
     if d.get("sopra"):
         if muto:
             raise Errore("con «sopra» --muto non serve")
@@ -323,13 +327,27 @@ def monta(nome, muto=False):
     with tempfile.TemporaryDirectory(dir=out) as tmp, sync_playwright() as pw:
         br, pg = apri(pw, d, base)
         lavori, sopra = [], []
+        vivo = sfondi.Sfondi(base, d, tmp, ff, COLORE) if sfondi.attivo(base, d) else None      # foto e clip scelte da immagini.py
+        fatte, una = [], threading.Lock()
+
+        def fatta(n):
+            """Una riga per ogni scena finita davvero, contate: l'operaio ne fa la barra."""
+            with una:
+                fatte.append(n)
+                print(f"scena {len(fatte)}/{len(d['scene'])}: {n/FPS:.1f}s", flush=True)
+
+        def in_alto(s):
+            """Il titolo del video, piccolo e fermo in alto, finche' la voce spiega. Non dove la scena dice gia' la stessa cosa. I progetti con uno stile loro lo chiedono."""
+            nudo = lambda x: " ".join(sfondi.parole(x or "")) or x
+            si = d.get("titolo_video", not d.get("stile")) and (s.get("voce", "").strip() or s.get("audio"))
+            return {"titolo_video": d["titolo"].strip()} if si and nudo(s.get("titolo") or s.get("scritta")) != nudo(d["titolo"]) else {}
 
         def prepara(dati):
             if dati.get("figura"):
                 f = interno(base, dati["figura"])
                 tipo = {".png": "png", ".webp": "webp"}.get(f.suffix.lower(), "jpeg")
                 dati = dati | {"figura": f"data:image/{tipo};base64,{base64.b64encode(f.read_bytes()).decode()}"}
-            dati = dati | {"formato": formato, "colore": d.get("colore"), "alto": alto, "sub": bool(brucia)}
+            dati = dati | {"formato": formato, "colore": tinte.di(d), "alto": alto, "sub": bool(brucia)}
             if not pg.evaluate("d=>prepara(d)", dati):
                 avvisi.append(f"testo troppo lungo, esce dallo schermo: {(dati.get('titolo') or dati['tipo'])[:50]}")
             return dati
@@ -349,7 +367,8 @@ def monta(nome, muto=False):
                 sec = max(sec, (fine - float(s.get("da", 0))) / float(s.get("velocita", 1)))
             if s.get("quando"):      # posizione nel testo = momento stimato, come per i sottotitoli
                 s = s | {"tempi": [testo.index(x) / len(testo) * parlato for x in s["quando"]] + [parlato]}
-            dati = prepara(s)
+            mosso = bool(vivo) and s["tipo"] in sfondi.TIPI
+            dati = prepara((s | {"vivo": True} if mosso else s) | in_alto(s))
             if s["tipo"] in ("titolo", "elenco", "codice"):
                 sec = max(sec or 3, pg.evaluate("fine()") + 0.3)      # tutte le righe entrate
             n = math.ceil((sec or 3) * FPS)
@@ -358,26 +377,36 @@ def monta(nome, muto=False):
             if testo:
                 srt += tempi_righe(testo, formato, tot / FPS, parlato)
             v = f"{tmp}/{i:03}.mp4"
-            if s["tipo"] in ("clip", "immagine"):
+            if mosso:
+                v = vivo.scena(br, pg, i, s, n, n if s.get("quando") or d.get("movimento") else math.ceil(pg.evaluate("fine()") * FPS) + 1, W, H)
+            elif s["tipo"] in ("clip", "immagine"):
                 if d.get("movimento"):
                     lavori.append((dati, n, f"{tmp}/f{i}.mp4"))
                     sopra.append((f"{tmp}/f{i}.mp4", s, base, formato, n, v, brucia))
                 else:
-                    pg.screenshot(path=f"{tmp}/fondo.png")
+                    scatta(pg, path=f"{tmp}/fondo.png")
                     scena_file(f"{tmp}/fondo.png", s, base, formato, n, v, brucia)
+                    fatta(n)
             elif d.get("movimento"):
                 lavori.append((dati, n, v))
             else:
                 scena_animata(pg, n, v, n / FPS if s.get("quando") else pg.evaluate("fine()"))      # «quando»: la riga accesa cambia fino in fondo
+                fatta(n)
             pcm += a[: n * CAMP * 2].ljust(n * CAMP * 2, b"\0")
             pezzi.append(v); tot += n
-            print(f"scena {i}/{len(d['scene'])}: {n/FPS:.1f}s", flush=True)
         if lavori:
-            in_movimento(d, base, lavori)
+            lunghe = {x[2]: x[1] for x in lavori if x[2] in pezzi}      # le altre sono solo il fondo: finiscono con la ripresa sopra
+            in_movimento(d, base, lavori, lambda v: v in lunghe and fatta(lunghe[v]))
             with ThreadPoolExecutor(3) as ex:
-                list(ex.map(lambda x: scena_file(*x), sopra))
+                list(ex.map(lambda x: (scena_file(*x), fatta(x[4])), sopra))
+        if vivo:
+            with ThreadPoolExecutor(3) as ex:
+                vivo.monta(ex)
+            avvisi += vivo.avvisi
 
         desc = coi_capitoli(d, capitoli, tot / FPS, avvisi)
+        if vivo:
+            desc = sfondi.con_crediti(desc, [vivo.usate[k] for k in sorted(vivo.usate)], d.get("lingua"), avvisi)
         if formato == "short" and tot / FPS > 180:
             avvisi.append("oltre 3 minuti: YouTube non lo tratta come Short")
 
@@ -387,10 +416,13 @@ def monta(nome, muto=False):
         else:
             mw, mh = (1080, 1920) if formato == "short" else (1280, 720)
             pg.set_viewport_size({"width": mw, "height": mh})
-            if not pg.evaluate("d=>prepara(d)", {"tipo": "miniatura", "formato": formato, "colore": d.get("colore"),
+            if not pg.evaluate("d=>prepara(d)", {"tipo": "miniatura", "formato": formato, "colore": tinte.di(d), "vivo": bool(vivo),
                                                  **(d.get("miniatura") or {"titolo": d["titolo"]})}):
                 avvisi.append("miniatura: testo troppo lungo")
-            pg.screenshot(path=f"{tmp}/miniatura.jpg", type="jpeg", quality=92)
+            if vivo:
+                vivo.miniatura(br, pg, mw, mh, f"{tmp}/miniatura.jpg")
+            else:
+                scatta(pg, path=f"{tmp}/miniatura.jpg", type="jpeg", quality=92)
         br.close()
 
         Path(f"{tmp}/l.txt").write_text("".join(f"file '{p}'\n" for p in pezzi))
@@ -402,9 +434,13 @@ def monta(nome, muto=False):
         suono = any(pcm)
         norm = "loudnorm=I=-14:TP=-1.5:LRA=11," if suono or d.get("musica") else ""
         if d.get("musica"):
-            ent += ["-stream_loop", "-1", "-i", interno(base, d["musica"])]
+            ent += ["-stream_loop", "-1", "-i", musica]
             g = float(d.get("volume_musica", 0.12 if suono else 0.6))
             au = f"[2:a]aresample={HZ},volume={g}[m];[1:a][m]amix=inputs=2:duration=first:normalize=0,{norm}aresample={HZ}[a]"
+            if LIBRERIA.fullmatch(d["musica"]):      # quella della libreria entra e esce piano, e si abbassa mentre la voce parla
+                piano = f"[2:a]aresample={HZ},volume={g},afade=t=in:d=0.8,afade=t=out:st={max(0, tot / FPS - 2.5):.2f}:d=2.5"
+                au = (f"{piano}[m0];[1:a]asplit[v0][k];[m0][k]sidechaincompress=threshold=0.02:ratio=4:attack=60:release=600[m];[v0][m]amix=inputs=2:duration=first:normalize=0,{norm}aresample={HZ}[a]"
+                      if suono else f"{piano}[m];[1:a][m]amix=inputs=2:duration=first:normalize=0,{norm}aresample={HZ}[a]")
         else:
             au = f"[1:a]{norm}aresample={HZ}[a]"
         marchio = logo(d)

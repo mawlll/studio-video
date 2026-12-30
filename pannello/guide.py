@@ -4,11 +4,12 @@ servizio: nome, a cosa serve, pagina dove si crea la chiave, passi, da sapere pr
 LETTE = "dicembre 2026"
 SERVIZI = {
     "gemini": {
-        "nome": "Google Gemini", "per": "Testi e voce. Ha un livello gratuito.", "url": "https://aistudio.google.com/api-keys", "sito": "Google AI Studio",
+        "nome": "Gemini, con chiave", "per": "Testi e voce. Ha un livello gratuito.", "url": "https://aistudio.google.com/api-keys", "sito": "Google AI Studio",
         "passi": ["Entra con il tuo account Google e accetta i termini: progetto e chiave di solito nascono da soli.",
                   "Se non c'è ancora una chiave, premi «Create API key» e scegli il progetto.", "Copia la chiave intera."],
         "prima": ["Il livello gratuito ha un numero di richieste al giorno che Google non pubblica: lo vedi nel tuo account.",
-                  "I termini di Google dicono che l'API è per uso professionale o d'impresa. Se la usi per offrire un servizio ad altri in Europa, serve una chiave a pagamento."],
+                  "I termini di Google dicono che l'API è per uso professionale o d'impresa. Se la usi per offrire un servizio ad altri in Europa, serve una chiave a pagamento.",
+                  "Per usare invece il tuo conto Google, anche con Google AI Pro o Ultra, c'è la voce «Gemini, abbonamento»: sono due cose separate."],
         "guai": "Chiave appena creata e rifiutata? Aspetta un minuto e riprova: a volte tarda.",
         "tetto": ("https://aistudio.google.com/spend", "Monthly spend cap, poi Edit spend cap"),
         "spegni": "Google Cloud, Credenziali: Delete API key. Prima crea e prova quella nuova."},
@@ -17,15 +18,17 @@ SERVIZI = {
         "passi": ["Entra o registrati: serve un cellulare per la verifica.",
                   "Carica un po' di credito nella pagina Billing, minimo 5 dollari. La ricarica automatica è già accesa: spegnila prima di confermare.",
                   "Torna alle chiavi e creane una nuova, con un nome che riconosci.", "Copiala subito: dopo non si rivede."],
-        "prima": ["L'abbonamento ChatGPT Plus non comprende queste chiavi: si paga a parte."],
+        "prima": ["L'abbonamento ChatGPT Plus non comprende queste chiavi: si paga a parte.",
+                  "Per usare invece il piano ChatGPT che hai già c'è la voce «ChatGPT, abbonamento»: sono due cose separate."],
         "guai": "Non usare una chiave di amministrazione (inizia con sk-admin): può troppo, e qui viene rifiutata.",
         "tetto": ("https://platform.openai.com/settings/organization/limits", "Edit spend limit, poi accendi «Enforce a hard limit»: senza, non blocca"),
         "spegni": "Pagina delle chiavi, icona del cestino. Fa effetto entro 15 minuti."},
     "claude": {
-        "nome": "Claude", "per": "Testi. A pagamento.", "url": "https://platform.claude.com/keys/api-keys", "sito": "Claude Console",
+        "nome": "Claude, a consumo", "per": "Testi. Serve una chiave API, si paga quello che si usa.", "url": "https://platform.claude.com/keys/api-keys", "sito": "Claude Console",
         "passi": ["Entra o registrati.", "Compra un po' di credito nella pagina Billing, minimo 5 dollari.", "Nella pagina delle chiavi premi «Create key». Se propone altri modi di collegarsi, scegli «Somewhere else».",
                   "Dai un nome, scegli la durata e un workspace.", "Copiala subito: si vede una volta sola."],
-        "prima": ["L'API si paga a parte dagli abbonamenti. Alcuni piani (Max, Ultra, Team) hanno crediti mensili da richiedere: serve comunque una chiave."],
+        "prima": ["L'API si paga a parte dagli abbonamenti. Alcuni piani (Max, Ultra, Team) hanno crediti mensili da richiedere: serve comunque una chiave.",
+                  "Per usare invece il piano che hai già c'è la voce «Claude, abbonamento»: sono due cose separate."],
         "guai": "Serve la chiave per sviluppatori, non quella di amministrazione.",
         "tetto": ("https://platform.claude.com/spending/spend-limits", "Monthly spend limit, poi Set limit"),
         "spegni": "Pagina delle chiavi: «Disable» la sospende, «Delete» la elimina."},
@@ -54,6 +57,25 @@ SERVIZI = {
                   "Finché il canale non è scelto non parte nessun post."],
         "guai": "La prova guarda il token, il canale e se il bot ci può pubblicare. Non manda nessun messaggio.",
         "tetto": None, "spegni": "A BotFather scrivi /token per averne uno nuovo, poi prova che il vecchio non funzioni più."},
+    "pixabay": {
+        "nome": "Pixabay", "per": "Foto e clip per i video. Gratis.", "url": "https://pixabay.com/api/docs/", "sito": "Pixabay", "lette": "dicembre 2026",
+        "passi": ["Registrati su Pixabay ed entra.", "Apri la pagina dell'API: la chiave è scritta lì, vicino a «key».", "Copiala intera: numeri, un trattino e una fila di lettere e numeri."],
+        "prima": ["Si possono usare e modificare anche nei video che guadagnano. Non si possono rivendere le immagini così come sono, né usare marchi riconoscibili per vendere qualcosa.",
+                  "Le foto arrivano al massimo a 1280 punti: nei video verticali spesso stanno in un riquadro, le clip invece sono grandi."],
+        "guai": "La prova fa una sola ricerca. Il limite è 100 richieste al minuto, e le risposte si tengono 24 ore come chiede Pixabay.",
+        "tetto": None, "spegni": "dal tuo profilo su Pixabay; se non trovi come, scrivi alla loro assistenza."},
+    "coverr": {
+        "nome": "Coverr", "per": "Clip per i video, anche verticali. Gratis.", "url": "https://coverr.co/developers", "sito": "Coverr", "lette": "dicembre 2026",
+        "passi": ["Registrati su Coverr ed entra.", "Nella pagina per sviluppatori crea la tua applicazione («add your app»).", "La chiave compare subito: copiala intera."],
+        "prima": ["Il livello gratuito (Demo) fa 50 richieste all'ora.", "Coverr vuole essere citato: la riga «Videos by Coverr» va in descrizione da sola. Non toglierla."],
+        "guai": "Cerca solo in inglese: per questo «Scrivi» propone le parole in inglese.",
+        "tetto": None, "spegni": "Coverr, impostazioni del profilo, la tua applicazione."},
+    "pexels": {
+        "nome": "Pexels", "per": "Foto e clip per i video. Chiavi nuove sospese.", "url": "https://www.pexels.com/api/", "sito": "Pexels", "lette": "dicembre 2026",
+        "passi": ["Entra con l'account che ha già la chiave.", "Apri la pagina dell'API, «Your API Key».", "Copiala intera."],
+        "prima": ["Chiavi nuove sospese da Pexels: solo se ne hai già una.", "Si possono usare e modificare anche nei video che guadagnano. Il nome di Pexels e degli autori va in descrizione da solo."],
+        "guai": "Limiti: 200 richieste all'ora e 20.000 al mese. Pexels non ha un filtro per adulti: guarda sempre le immagini prima di pubblicare.",
+        "tetto": None, "spegni": "dalla pagina dell'API di Pexels, o scrivendo alla loro assistenza."},
 }
 LOCALI = {
     "passi": ["Installa Ollama dal suo sito e tienilo acceso.", "Dal terminale scarica un modello adatto ai testi, per esempio: ollama pull qwen3.5:9b (serve una scheda video da circa 8 GB; più piccolo: qwen3.5:4b).",

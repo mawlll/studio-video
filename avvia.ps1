@@ -2,17 +2,25 @@
 #   .\avvia.ps1                                  prepara, costruisce, accende la dashboard e la apre
 #   .\avvia.ps1 prova | stato | ferma            solo controlli | cosa è acceso | spegne
 #   .\avvia.ps1 password | codice                rifà la password | mette o rifà il codice a 6 cifre, facoltativo
+#   .\avvia.ps1 claude [esci]                    collega il tuo abbonamento Claude (facoltativo) | lo scollega
+#   .\avvia.ps1 gemini [esci]                    lo stesso col tuo conto Google (facoltativo), per i testi
+#   .\avvia.ps1 codex [esci]                     lo stesso col tuo piano ChatGPT (facoltativo), per i testi
 #   .\avvia.ps1 cartelle [aggiungi [percorso] [nome] | togli nome]     cartelle del PC che il progetto può LEGGERE
 #   .\avvia.ps1 esegui studio monta mio_video    un comando di compose.yml, con le cartelle collegate
 # Se Windows blocca gli script:  powershell -ExecutionPolicy Bypass -File .\avvia.ps1
-# Per una seconda copia sullo stesso PC: COMPOSE_PROJECT_NAME, STUDIO_PORTA, STUDIO_RETE, STUDIO_IMMAGINE, STUDIO_IMMAGINE_PANNELLO.
+# Per una seconda copia sullo stesso PC: COMPOSE_PROJECT_NAME, STUDIO_PORTA, STUDIO_RETE, STUDIO_IMMAGINE, STUDIO_IMMAGINE_PANNELLO, STUDIO_IMMAGINE_CLAUDE, STUDIO_IMMAGINE_GEMINI, STUDIO_IMMAGINE_CODEX.
 # STUDIO_SENZA_BROWSER=1 non apre il browser. Vale per PowerShell 5.1 (quello di Windows) e 7. Niente param(): gli argomenti con «-» devono passare.
 $Argomenti = @($args | ForEach-Object { "$_" })
 $ErrorActionPreference = 'Stop'
 $Qui = $PSScriptRoot
 $Elenco = Join-Path $Qui 'cartelle.elenco'
 $ExtraStudio = Join-Path $Qui 'compose.cartelle.yml'
-$Cartelle = 'progetti', 'uscite', 'segreti', 'segreti_pannello', 'segreti_collegamenti', 'conti', 'coda', 'coda\richieste', 'coda\esiti', 'coda\sicurezza', 'coda\montaggio', 'coda\avvisi', 'coda\avvisi\pannello', 'coda\avvisi\operaio', 'coda\avvisi\montatore'
+$Piani = [ordered]@{      # gli abbonamenti: stessi passi, cambiano le parole e il comando per entrare
+  claude = @{ Nome = 'Claude'; Programma = 'Claude Code'; Scarica = '350 MB dal sito di Anthropic'; Conto = 'col conto del tuo abbonamento Claude'; Comando = 'claude'; Entra = @('auth', 'login'); Esci = @('auth', 'logout'); Casa = 'segreti_claude\claude' }
+  gemini = @{ Nome = 'Gemini'; Programma = 'Antigravity CLI'; Scarica = '130 MB dal sito di Google'; Conto = 'col tuo conto Google'; Comando = 'agy'; Entra = @('login', '--no-browser'); Esci = @('logout'); Casa = 'segreti_gemini\.gemini' }
+  codex  = @{ Nome = 'ChatGPT'; Programma = 'Codex CLI'; Scarica = '130 MB dalle versioni ufficiali di OpenAI su GitHub'; Conto = 'col tuo conto ChatGPT'; Comando = 'codex'; Entra = @('login', '--device-auth'); Esci = @('logout'); Casa = 'segreti_codex\.codex' }
+}
+$Cartelle = 'progetti', 'uscite', 'musica', 'segreti', 'segreti_pannello', 'segreti_collegamenti', 'segreti_claude', 'segreti_gemini', 'segreti_codex', 'conti', 'coda', 'coda\richieste', 'coda\esiti', 'coda\sicurezza', 'coda\montaggio', 'coda\musica', 'coda\claude', 'coda\gemini', 'coda\codex', 'coda\avvisi', 'coda\avvisi\pannello', 'coda\avvisi\operaio', 'coda\avvisi\montatore'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:Motivo = ''
 $env:BUILDX_NO_DEFAULT_ATTESTATIONS = '1'      # senza: ogni ricostruzione uguale fa comunque un'immagine nuova
@@ -32,7 +40,8 @@ function Conferma([string]$t) {
 function Docker_([string[]]$a) { $ErrorActionPreference = 'Continue'; & docker @a; $script:Esito = $LASTEXITCODE }
 function Docker_zitto([string[]]$a) { $ErrorActionPreference = 'Continue'; $r = & docker @a 2>&1 | ForEach-Object { "$_" }; $script:Esito = $LASTEXITCODE; return ($r -join "`n") }
 function File_studio { $a = @('compose', '-f', 'compose.yml'); if (Test-Path -LiteralPath $ExtraStudio) { $a += '-f', 'compose.cartelle.yml' }; return $a }
-function File_pannello { return @('compose', '-f', 'compose.pannello.yml') }
+function Acceso([string]$q) { return Join-Path $Qui "segreti_$q\acceso" }      # c'è = quell'abbonamento è collegato: il suo contenitore si accende con gli altri
+function File_pannello { $a = @('compose', '-f', 'compose.pannello.yml'); foreach ($q in $Piani.Keys) { if (Test-Path -LiteralPath (Acceso $q)) { $a += '--profile', $q } }; return $a }
 
 # --- Docker
 function Controlla-Docker {      # mette in $Motivo cosa non va
@@ -237,6 +246,37 @@ function Accesso {
     Dice "`nL'accesso è rimasto a metà: manca il codice a 6 cifre. Mettilo ora, oppure fermati (Ctrl+C) e lancia «.\avvia.ps1 password» per entrare con la sola password."; Fai-Codice
   }
 }
+function Piano-Entra([string]$q) {          # l'accesso lo chiede e lo tiene il programma originale, da questa finestra: né la dashboard né questo comando lo vedono
+  $p = $Piani[$q]
+  Serve-Docker
+  if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { Errore "per entrare nel tuo abbonamento serve una finestra di PowerShell: lancia lì .\avvia.ps1 $q" }
+  Prepara
+  if ($q -eq 'gemini') { Dice "Prima di entrare: con l'abbonamento Google può usare testi e risposte per migliorare i suoi prodotti, e delle persone possono leggerli. Se alla fine chiede quale piano, scrivi il suo numero." }
+  Dice "Preparo $($p.Programma) (la prima volta scarica circa $($p.Scarica))..."
+  $f = @('compose', '-f', 'compose.pannello.yml', '--profile', $q)
+  Docker_ ($f + @('build', $q)); if ($Esito) { Errore 'costruzione non riuscita: leggi le righe qui sopra. Spesso è la connessione: riprova.' }
+  if ($q -eq 'codex') {      # un solo posto usa l'accesso: mentre si entra, il contenitore di ChatGPT è spento
+    Docker_ ($f + @('rm', '-sf', $q)); if ($Esito) { Errore 'il contenitore di ChatGPT non si spegne: leggi le righe qui sopra.' }
+    Dice "Prima di entrare: in ChatGPT, impostazioni di sicurezza, accendi l'accesso con codice del dispositivo. OpenAI consiglia una chiave API per i lavori automatici: questo collegamento è solo per uso tuo, mai per offrire un servizio ad altri."
+  }
+  Dice "`nApri l'indirizzo che compare, entra $($p.Conto) e autorizza. Se ti dà un codice, incollalo qui."
+  Docker_ ($f + @('run', '--rm', '--entrypoint', $p.Comando, $q) + $p.Entra); if ($Esito) { Errore "accesso non riuscito. Rilancia quando vuoi: .\avvia.ps1 $q" }
+  [IO.File]::WriteAllText((Acceso $q), '')
+  Docker_ ($f + @('up', '-d', '--no-build', $q)); if ($Esito) { Errore "accesso fatto, ma il contenitore di $($p.Nome) non si accende: leggi le righe qui sopra." }
+  Dice "`nFatto. Entro un minuto la pagina Collegamenti dice se l'abbonamento è collegato."
+  Dice 'Se la dashboard era già accesa da prima di questa versione, rilancia anche: .\avvia.ps1'
+}
+function Piano-Esci([string]$q) {
+  $p = $Piani[$q]
+  Serve-Docker
+  if (-not (Test-Path -LiteralPath (Acceso $q)) -and -not (Test-Path -LiteralPath (Join-Path $Qui $p.Casa))) { Dice "L'abbonamento $($p.Nome) non è collegato: niente da fare."; return }
+  $f = @('compose', '-f', 'compose.pannello.yml', '--profile', $q)
+  if ($q -eq 'codex') { Docker_ ($f + @('rm', '-sf', $q)); if ($Esito) { Errore 'il contenitore di ChatGPT non si spegne: leggi le righe qui sopra.' } }
+  Docker_ ($f + @('run', '--rm', '--entrypoint', $p.Comando, $q) + $p.Esci); if ($Esito) { Errore "non riesco a uscire: leggi le righe qui sopra. L'accesso è ancora in segreti_$q." }
+  Docker_ ($f + @('rm', '-sf', $q)); if ($Esito) { Errore "accesso tolto, ma il contenitore di $($p.Nome) non si spegne: leggi le righe qui sopra." }
+  foreach ($x in (Acceso $q), (Join-Path $Qui "coda\$q\stato.json")) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x } }
+  Dice "Abbonamento $($p.Nome) scollegato da questo PC."
+}
 function Canale-Telegram {                 # post già mandati ma canale non indicato in .env: si chiede prima di accendere
   if (-not (Test-Path -LiteralPath (Join-Path $Qui 'uscite\telegram_fatti.json')) -or $env:TG_CANALE) { return }
   if ([IO.File]::ReadAllText((Join-Path $Qui '.env')) -match '(?m)^\s*(export\s+)?TG_CANALE\s*=[ \t"'']*[^\s"''#]') { return }
@@ -252,6 +292,7 @@ function Accendi {
   Dice 'Costruisco (la prima volta scarica circa 1,5 GB e ci mette diversi minuti)...'
   Docker_ ((File_studio) + @('build', 'studio')); if ($Esito) { Errore 'costruzione non riuscita: leggi le righe qui sopra. Spesso è la connessione: riprova.' }
   Docker_ ((File_pannello) + @('build', 'pannello')); if ($Esito) { Errore 'costruzione della dashboard non riuscita: leggi le righe qui sopra.' }
+  foreach ($q in $Piani.Keys) { if (Test-Path -LiteralPath (Acceso $q)) { Docker_ ((File_pannello) + @('build', $q)); if ($Esito) { Errore "costruzione di $($Piani[$q].Programma) non riuscita: leggi le righe qui sopra." } } }
   Accesso
   Docker_ ((File_pannello) + @('up', '-d', '--no-build'))
   if ($Esito) { Errore "non si accende: leggi le righe qui sopra.`n  «port is already allocated»: la porta è occupata da un altro programma." }
@@ -275,7 +316,7 @@ function Prova {
   $guai = 0
   Dice 'Solo controlli: non creo, non cambio e non accendo niente.'
   if (Controlla-Docker) { Dice "  ok   Docker acceso, Compose $Compose" } else { Dice "  NO   $Motivo"; $guai++ }
-  foreach ($x in 'compose.yml', 'compose.pannello.yml', 'compose.accesso.yml', 'Dockerfile', 'app', 'pannello', 'strumenti') {
+  foreach ($x in 'compose.yml', 'compose.pannello.yml', 'compose.accesso.yml', 'Dockerfile', 'app', 'pannello', 'claude', 'gemini', 'codex', 'strumenti') {
     if (-not (Test-Path -LiteralPath (Join-Path $Qui $x))) { Dice "  NO   manca ${x}: la copia del progetto è incompleta"; $guai++ } }
   foreach ($x in $Cartelle) {
     if (-not (Test-Path -LiteralPath (Join-Path $Qui $x) -PathType Container)) { Dice "  --   $x non c'è ancora: la crea l'accensione" } }
@@ -313,6 +354,13 @@ try {
       [void][IO.Directory]::CreateDirectory((Join-Path $Qui 'segreti_pannello'))
       if ($c -eq 'password') { Fai-Password } else { Fai-Codice }
     }
+    { $_ -in $Piani.Keys } {
+      switch ($a1) {
+        '' { Piano-Entra $c }
+        'esci' { Piano-Esci $c }
+        default { Errore "si usa: .\avvia.ps1 $c [esci]" }
+      }
+    }
     'cartelle' {
       switch ($a1) {
         '' { Elenca-Cartelle }
@@ -326,7 +374,7 @@ try {
       Serve-Docker; Prepara; Genera-Cartelle
       Docker_ ((File_studio) + @('run', '--rm') + $Argomenti[1..($Argomenti.Count - 1)]); $script:Uscita = $Esito
     }
-    default { Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 9 | ForEach-Object { Dice ($_ -replace '^# ?', '') }; $script:Uscita = 2 }
+    default { Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 12 | ForEach-Object { Dice ($_ -replace '^# ?', '') }; $script:Uscita = 2 }
   }
 } catch [Fermo] {
   Write-Host "`nERRORE: $($_.Exception.Message)" -ForegroundColor Red

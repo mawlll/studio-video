@@ -5,7 +5,7 @@ import contextlib, hashlib, json, os, re, time, unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from comune import ESITI, IDVIDEO, RICHIESTA, RICHIESTE, SCADE, USCITE, Rotto, file_vero, leggi_json, stati_veri
+from comune import ESITI, IDVIDEO, RICHIESTA, RICHIESTE, SCADE, USCITE, Rotto, file_vero, leggi_json, programmati, spariti, stati_veri
 
 CANALE = USCITE / "canale"
 CHIESTE, LETTE = RICHIESTE / "anteprime", ESITI / "anteprime"
@@ -59,10 +59,14 @@ def istante(t):
 def canale():
     """L'ultimo elenco letto, con sopra gli stati riletti dopo dall'operaio: un video appena messo privato non deve risultare ancora pubblico."""
     e = _elenco()
+    if e and (via := {i for i, x in spariti().items() if x > e["ora"] and i in e["video"]}):
+        e = e | {"video": {i: v for i, v in e["video"].items() if i not in via}}
     ora, veri = stati_veri()
     if not e or ora <= e["ora"]:
         return e
-    return e | {"video": {i: v | {"stato": veri[i]} if i in veri else v for i, v in e["video"].items()}}
+    # privato con una data di uscita: gli stati dicono solo «privato», ma quel giorno esce
+    date = {i: x for i, x in programmati().items() if veri.get(i) == "privato" and _data({"d": x}, "d") and istante(x) > time.time()}
+    return e | {"video": {i: v | ({"stato": "programmato", "programmato": date[i]} if i in date else {"stato": veri[i]}) if i in veri else v for i, v in e["video"].items()}}
 
 
 def _elenco():

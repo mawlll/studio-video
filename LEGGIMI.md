@@ -6,6 +6,7 @@ In breve, in inglese: [README.md](README.md). Scaricarlo, prima volta, dashboard
     docker compose run --rm studio nuovo mio_video short|lungo
     docker compose run --rm studio controlla mio_video
     docker compose run --rm voce mio_video | --credito
+    docker compose run --rm immagini mio_video [--cambia N | --rifai | --elenco]
     docker compose run --rm studio monta mio_video [--muto]
     docker compose run --rm -p 127.0.0.1:28765:28765 youtube collega
     docker compose run --rm --entrypoint python youtube /app/tg.py canali
@@ -36,6 +37,29 @@ In ogni scena: `voce` = testo parlato, `audio` = voce registrata al posto di que
 `copri`: rettangoli neri [x, y, larghezza, altezza] fra 0 e 1 sulla ripresa, per i dati personali. Valgono per tutta la clip.
 I tempi dei sottotitoli sono stimati dalla lunghezza delle frasi, non misurati sulla voce.
 
+`cerca` in una scena = cosa cercare come foto o clip di sfondo, in inglese (2-4 parole, cose che si vedono); `cerca_it` = lo stesso in italiano. Li propone **Scrivi**. `immagini`: vedi sotto.
+
+## Immagini e clip
+`immagini <nome>`, fra `voce` e `monta`: per ogni scena cerca, sceglie e scarica una foto o una clip in `progetti/<nome>/immagini/`, con `fonti.json` (fonte, autore, pagina, licenza, data). Si interrompe e si rilancia: riprende. Mai due volte la stessa nel video.
+`--cambia N` ne prende un'altra per la scena N; `--elenco` dice cosa e' stato scelto. **Guardarle sempre prima di pubblicare**: loghi e persone dentro una foto si evitano solo se il titolo, le etichette o le categorie lo dicono.
+Il montaggio la mette dietro la scritta e la muove piano (clip mute, tagliate sulla scena). Foto piccola: riquadro sul suo fondo sfocato. Niente trovato: grafica animata col colore del canale. Una fonte che non risponde si salta; il video non si ferma mai per questo.
+Quando vale: se una scena ha `cerca`, se `immagini` e' `true`, o se `fonti.json` c'e' gia'. `"immagini": false` = schede di sempre; di serie spento anche con `sopra` e con uno `stile` proprio. Senza `cerca` le parole si prendono dal testo della scena: viene peggio.
+Fonti senza chiave, gia' accese: Wikimedia Commons e Openverse (10 ricerche al giorno), solo CC0, pubblico dominio e CC BY. Con chiave, dalla pagina Collegamenti: Pixabay, Coverr, Pexels. I crediti dovuti finiscono da soli in fondo alla descrizione: non toglierli.
+In `.env`, facoltativo: `WIKIMEDIA_CONTATTO` (una pagina o un indirizzo tuo). Wikimedia lo chiede ai programmi e va solo a loro; senza, rifiuta spesso le clip («HTTP 429») e si ripiega su una foto. Regole di ogni fonte in `guide_servizi/`.
+Dalla pagina del video, sezione Immagini: miniatura, fonte, licenza, «Cerca le immagini» e «Cambia» per una scena sola. Dopo un cambio il video va rimontato: la pagina lo dice. La miniatura di una clip e' un fotogramma solo.
+Controllo con l'AI (`app/occhio.py`, acceso di serie, si spegne in Collegamenti): prima di scegliere, Gemini guarda le miniature, sei per richiesta, al massimo due richieste per ricerca e due ricerche a scena. Entra solo un'immagine con voto da 7 in su (mostra la scena, o l'oggetto del video); una che non si riesce a far guardare non entra. Le scelte fatte prima del 30/12/2026 si riguardano al giro dopo. Il titolo del video sta piccolo in alto mentre la voce spiega: `"titolo_video": false` lo toglie. Via marchi leggibili, volti riconoscibili, fuori tema; il taglio segue il soggetto. Solo chiavi Gemini gratuite, contate con le altre. Spento o senza chiave: si va avanti coi filtri sulle parole e la pagina dice «Non controllata dall'AI». Quota finita o risposta rotta: grafica animata, e il motivo.
+Tetti: 25 MB a foto, 60 a clip, 400 in tutto, 15 minuti, 40 scene.
+
+## Da solo
+In **Scrivi** «Salva e fai tutto» salva il copione e poi, senza altro da fare: voce, immagini, montaggio, caricamento **privato**. Li' si ferma: pubblico e Telegram restano una conferma a mano.
+Un progetto gia' scritto parte col bottone «Fai tutto» nella sua pagina, dal primo passo che manca. Mai da solo a un riavvio: quello che era a meta' risulta fermo e riparte con «Riprendi».
+Se un passo non riesce si ferma e dice perche'; un caricamento dall'esito incerto non si ripete mai da solo. Lo stato e' in `coda/esiti/catene.json`, il codice in `pannello/catena.py`. I comandi `voce`, `immagini`, `monta` e `carica` qui sopra restano, per chi vuole fare dal PC.
+Immagini: una scena senza niente di adatto resta grafica e si va avanti; ci si ferma solo se il disco o il copione non vanno. Con `"immagini": false`, immagini o stile propri, o nessuna scena adatta il passo e' saltato e la pagina dice perche'. Un video gia' montato ma senza immagini le cerca, si rimonta e si carica, senza rifare la voce.
+Copioni senza `cerca`: `immagini.py` chiede le parole con **una** richiesta al servizio scelto per i testi se non costa, se no a una Gemini gratuita, e le scrive in `video.json` (la copia di prima resta accanto, `video.json.prima_...`). Nessuna chiave gratuita, o risposta storta: si ricavano dal testo. Mai a pagamento.
+Cambiate le immagini o il copione dopo il montaggio, `carica` dalla pagina e' bloccato finche' non si rimonta. Immagini non guardate dall'AI: la pagina lo dice accanto a «Pubblica».
+La barra in cima alla pagina conta cose vere: letture fatte, percentuali di `immagini.py` e `youtube.py`, righe «scena x/y» di `studio.py`. Quattro tratti, tre se le immagini non servono. Dove il numero manca resta senza percentuale; mai una stima sul tempo.
+«Elimina» (solo per chi non e' mai stato pubblico) sposta `progetti/<nome>` e `uscite/<nome>` in un `.cestino/` dentro ciascuna delle due, come `<nome>.<ora>`: «Rimetti» li riporta, dopo 30 giorni si cancellano da soli. YouTube e i registri delle spese non si toccano. Codice in `pannello/cestino.py`.
+
 ## Voce
 Gemini TTS (`voce`). Chiavi in `.env`: `GEMINI_API_KEY` (piu' chiavi gratuite, separate da virgola; circa
 10 richieste al giorno l'una, contando ogni uso della stessa chiave). `GEMINI_API_KEY_PAGAMENTO` si usa solo quando nessuna gratuita ce la fa, dopo le loro attese,
@@ -59,7 +83,7 @@ di pubblicare. Il numero lo dice `tg.py canali` dopo un post qualsiasi nel canal
 Messaggio di benvenuto (`tg.py benvenuto --si`, facoltativo): testo in `progetti/canale/telegram_benvenuto.txt` (al massimo 1024 caratteri) e immagine accanto, `telegram_benvenuto.jpg`. Se ne manca uno non parte niente.
 
 ## Dashboard: accesso, contenitori, avvisi
-Password e codice stanno in `segreti_pannello/pannello.json`, lontano dai segreti del canale. Quattro contenitori: `pannello` (la pagina), `operaio` (YouTube, Telegram e servizi AI), `montatore` (monta, senza rete ne' segreti), `avvisi`; `sposta_accesso` lavora un attimo a ogni accensione e si spegne.
+Password e codice stanno in `segreti_pannello/pannello.json`, lontano dai segreti del canale. Quattro contenitori: `pannello` (la pagina), `operaio` (YouTube, Telegram e servizi AI), `montatore` (monta, senza rete ne' segreti), `avvisi`, piu' `claude`, `gemini` e `codex` se si collegano gli abbonamenti; `sposta_accesso` lavora un attimo a ogni accensione e si spegne.
 Menu: Canale, Progetti sul PC, Numeri, Scrivi, Collegamenti, Account, Aiuto.
 Avvisi degli errori gravi in privato su Telegram: in `.env` `AVVISI_ID` (il tuo numero, non un canale), `AVVISI_TOKEN` (un bot a cui hai scritto `/start`) e `AVVISI_CASA`
 (il percorso intero di questa cartella, es. `C:/video/studio`: una copia altrove, `.env` compreso, resta muta da sola; se non combacia, il registro di `avvisi` lo dice), poi
@@ -74,20 +98,44 @@ Le cartelle del PC scelte con `avvia cartelle` le legge solo `studio` (`avvia es
 Pagina **Canale** (`/`): tutti i video e le playlist, con ricerca e filtri. Di ogni video si cambiano titolo, descrizione, tag e lingua dell'audio: prima l'anteprima (1 punto), poi il si' (circa 52 punti). I testi di prima restano in `uscite/canale/storia/` e si rimettono con «Rimetti com'era».
 Se in Studio la lingua dell'audio è «senza parole», per cambiare il video va scelta un'altra lingua: YouTube rifiuta quel valore dai programmi. L'elenco si rilegge da solo una volta al giorno dopo le 9 (pochi punti, secondo quanti video e playlist ha il canale) o con «Aggiorna il canale».
 Pagina **Progetti sul PC** (`/progetti`): i video preparati qui, da montare, caricare, pubblicare e mandare su Telegram. «Metti privato», «Togli da Telegram» e «Togli da tutte e due» passano davanti a tutto e partono anche durante un montaggio,
-un caricamento o la lettura del canale; aspettano solo una pubblicazione, un post o un cambio di testi gia' partiti. Niente viene cancellato da YouTube. «Annulla» ferma una pubblicazione o un post ancora in fila, non un montaggio ne' quello che e' gia' partito.
+un caricamento o la lettura del canale; aspettano solo una pubblicazione, un post o un cambio di testi gia' partiti. Niente viene cancellato da YouTube, tranne con «Sostituisci» e solo se si sceglie «Cancellalo per sempre». «Annulla» ferma una pubblicazione o un post ancora in fila, non un montaggio ne' quello che e' gia' partito.
+**Programmare l'uscita**: nella pagina di un video privato e mai uscito si scelgono giorno e ora (italiana). YouTube lo pubblica da solo, anche a PC spento; la data si cambia o si annulla. Il post Telegram non parte da solo. Dal terminale: `youtube.py programma NOME --data=2027-01-31T08:00:00Z --si` (ora di Greenwich; `--data=` vuoto la toglie).
+
+**Colore della barretta** accanto al titolo: lo sceglie l'argomento (`app/tinte.py`: caffè marrone, prati verde, costruzioni grigio cemento, giallo se non riconosce niente). `colore` in `video.json` vince.
+
+**Sostituire un video**: YouTube non cambia il file di un video gia' caricato. «Rifare questo video» lo apre in «Scrivi», che salva una versione nuova (`nome_2`; con riprese, musica o immagini proprie si copia invece la cartella a mano); caricata quella, nella sua pagina «Sostituisci» la rende pubblica e toglie la vecchia
+(privata, o cancellata per sempre dopo una casella da spuntare). La vecchia si tocca solo dopo aver riletto da YouTube che la nuova e' pubblica ed elaborata. Circa 110 punti. Al massimo 3 video cancellati al giorno (`coda/esiti/cancellati.json`). Il collegamento cambia; visite, commenti, playlist e post Telegram della vecchia non passano. Dal PC:
+`docker compose run --rm youtube sostituisci NOME_2 --vecchio=ID --modo privato --si`
 I testi del canale aspettano invece la fine del lavoro in corso, al massimo mezz'ora: poi non partono. I testi con l'AI non aspettano nessuno. Le regole intere sono in testa a `pannello/operaio.py`.
 
 ## Numeri del canale
+Pagina **Musica**: si caricano i brani (mp3, wav, m4a, aac, flac, ogg, opus; 90 MB e un'ora l'uno), poi in «Scrivi» si sceglie quello del video e il volume. I file stanno in `musica/`. Li apre solo il montatore, che non ha rete né segreti: li rifà in AAC a volume pari, senza copertine né etichette. Nel montaggio la musica entra e esce piano, ricomincia se è corta e si abbassa sotto la voce. Un brano usato da un video non ancora su YouTube non si elimina.
+
 Pagina **Numeri**: visite, tempo guardato, iscritti, uscite dei video e i dieci più visti, per 28 giorni, 12 mesi (52 settimane) o tutto; sotto, l'uso dell'AI. L'operaio legge YouTube Analytics una volta al giorno,
 da solo e da fermo, e scrive `uscite/statistiche.json`: la pagina legge solo quel file. «Aggiorna i numeri» rilegge subito; a mano: `python /app/statistiche.py` nel contenitore `studio`. YouTube arriva due o tre giorni dopo.
 Una lettura costa circa 3 punti più 2 ogni 50 video del canale; le richieste ad Analytics non tolgono punti. Se manca il permesso, la pagina lo dice: rifare «Collegare il canale» lasciando spuntata la voce di YouTube Analytics.
+**Consigli**, nella stessa pagina: una volta alla settimana (o con «Aggiorna i consigli», al massimo ogni ora) l'operaio legge gli ultimi 12 video pubblici e cerca su YouTube, in Italia e negli ultimi 60 giorni, sugli argomenti dei tre più visti, brani musicali esclusi. Costa di solito 5 punti e al massimo 3 ricerche, che hanno un tetto a parte. Le idee le scrive l'AI solo con una chiave che non costa; senza, restano i numeri. «Scrivi il copione» porta l'idea in «Scrivi».
+Le regole dell'API di YouTube vietano medie, percentuali e punteggi ricavati dai suoi dati e di tenere più di 30 giorni i numeri dei video altrui: la pagina non lo fa. A mano: `python /app/consigli.py`; il file è `uscite/consigli.json`.
 Gli stati dei video si rileggono ogni 15 minuti (1 punto ogni 50 video) o con «Aggiorna stati» (`python /app/youtube.py stati`).
 Il nome in testata è `TITOLO` in `.env` (al massimo 40 caratteri); senza, «Il mio canale».
 Con `FOTO=<cartella>` `collaudo_numeri.py` salva le pagine a 360 e 1280.
 
 ## Collegamenti e testi con l'AI
-Pagina **Collegamenti**: Gemini, OpenAI, Claude, Grok, DeepSeek, un bot Telegram, e i modelli sul PC (Ollama e programmi compatibili con OpenAI). «Collega un servizio» guida passo per passo.
+Pagina **Collegamenti**: Gemini (con chiave, o col proprio conto Google), OpenAI (con chiave, o col proprio piano ChatGPT), Claude (a consumo, o col proprio abbonamento), Grok, DeepSeek, un bot Telegram, e i modelli sul PC (Ollama e programmi compatibili con OpenAI). «Collega un servizio» guida passo per passo.
 La chiave si chiude nella pagina in una busta che apre solo l'operaio e non si rivede piu'. Chiavi e bot di `.env` e `segreti/telegram.env` restano validi: la pagina li mostra ma non li cambia.
+Di ogni chiave si vedono nome, tipo e ultime 3 lettere; «Togli» la cancella davvero dal deposito, dopo una conferma.
+**Abbonamenti Claude, Gemini e ChatGPT: mai provati con un conto vero**, solo contro servizi finti.
+**Claude, abbonamento** (facoltativo): `avvia claude` dal PC prepara un contenitore a parte, `claude`, con Claude Code originale, e fa entrare col proprio conto; `avvia claude esci` scollega.
+L'accesso sta in `segreti_claude/`: la pagina e l'operaio non lo vedono. Usa gli stessi limiti di Claude Code, si contano richieste e token. Non passa mai da solo a «Claude, a consumo», ne' il contrario. Collaudo: `python tests/collaudo_claude.py`.
+
+**Gemini, abbonamento** (facoltativo): `avvia gemini` dal PC prepara il contenitore `gemini` con Antigravity CLI (`agy`) originale di Google, non modificato, e fa entrare col proprio conto personale: gratuito, Google AI Pro o Ultra. `avvia gemini esci` scollega.
+Fa solo i testi, uno per volta; la voce resta con le chiavi Gemini. L'accesso sta in `segreti_gemini/`: la pagina e l'operaio non lo vedono. Modelli e quota li dice il programma. I crediti a pagamento sono tenuti spenti. Non passa mai da solo alla chiave, ne' il contrario.
+**Con l'abbonamento Google puo' usare testi e risposte per migliorare i suoi prodotti, e delle persone possono leggerli.** Coda e servente sono quelli di `claude/servente.py`; quello che cambia sta in `gemini/servente_gemini.py`. Collaudo: `python tests/collaudo_gemini.py` (la parte «vero» usa l'agy originale contro una Google finta, senza rete; vuole `GEMINI=` con l'immagine gia' costruita).
+
+**ChatGPT, abbonamento** (facoltativo): `avvia codex` dal PC prepara il contenitore `codex` con Codex CLI originale di OpenAI (`@openai/codex`), non modificato, e fa entrare col proprio piano ChatGPT col codice del dispositivo (un indirizzo da aprire nel browser e un codice da scriverci; il codice va prima abilitato nelle impostazioni di sicurezza di ChatGPT). `avvia codex esci` scollega.
+Fa solo i testi, uno per volta. L'accesso sta in `segreti_codex/`: la pagina e l'operaio non lo vedono. Modelli e quanto resta li dice il programma. Un accesso con chiave API non viene usato. Non passa mai da solo a «OpenAI» con chiave, ne' il contrario.
+**Crediti:** finito il piano, OpenAI puo' usare i crediti che hai gia' sul conto e non c'e' un'impostazione che lo vieti. Per questo il limite si legge prima di ogni richiesta: se e' raggiunto, o non si riesce a leggerlo, la richiesta non parte; coi crediti sul conto ci si ferma gia' al 95% del piano. Una richiesta partita poco sotto la soglia puo' comunque superarla.
+OpenAI consiglia la chiave API per le automazioni, e l'accesso di `app-server` non e' permesso per servizi commerciali o ospitati per altri: solo uso tuo, sul tuo PC. Il servente e' `codex/servente_codex.py`. Collaudo: `python tests/collaudo_codex.py` (la parte «vero» usa il codex originale contro una OpenAI finta, senza rete; vuole `CODEX=` con l'immagine gia' costruita).
 Se c'e' un bot messo dalla pagina, Telegram usa quello (l'ultimo messo). Spesa, token e quanto resta sono contati da qui: stime, la fattura vera e' sul sito del servizio.
 Alzare un tetto, passare una chiave a «A pagamento» o usarla per la voce chiede il codice (o la password). Sopra tutto c'e' un massimo che si cambia solo sul PC: `TETTO_MASSIMO_GIORNO` (5) e `TETTO_MASSIMO_MESE` (20), dollari, per tutte
 le chiavi a pagamento messe dalla pagina insieme. Un modello senza prezzo noto non parte con una chiave a pagamento. I registri delle spese stanno in `conti/`: non cancellarli, da li' si contano i tetti.
@@ -104,13 +152,13 @@ In `.env` scrivi `ORIGINE=https://studio.example.com`: senza, da quell'indirizzo
 valgono per tutti insieme e il registro non ha l'indirizzo. Prima attiva il codice a 6 cifre e leggi [SICUREZZA.md](SICUREZZA.md).
 
 ## Collaudi
-Tutto finto: nessuna chiamata a YouTube, Telegram o servizi AI. `collaudo.py` gira nel contenitore (comando in alto), come `collaudo_ai.py`, `collaudo_tg.py`, `collaudo_punti.py`, `collaudo_canale.py` e `collaudo_cartelle.py`. Dal PC, con Docker: `python tests/collaudo_pannello.py`, `collaudo_pagina_canale.py`,
-`collaudo_collegamenti.py`, `collaudo_numeri.py` e `collaudo_insieme.py` (chi gira insieme a chi). `STUDIO` e `PANNELLO_IMG` provano immagini diverse da `:latest`. Uno per volta quelli che accendono la dashboard: usano la stessa rete di prova.
+Tutto finto: nessuna chiamata a YouTube, Telegram o servizi AI. `collaudo.py` gira nel contenitore (comando in alto), come `collaudo_ai.py`, `collaudo_tg.py`, `collaudo_punti.py`, `collaudo_canale.py`, `collaudo_cartelle.py` e `collaudo_immagini.py` (`svelto` salta i montaggi). Dal PC, con Docker: `python tests/collaudo_pannello.py`, `collaudo_pagina_canale.py`,
+`collaudo_collegamenti.py`, `collaudo_immagini_pagina.py`, `collaudo_numeri.py`, `collaudo_insieme.py` (chi gira insieme a chi) e `collaudo_da_solo.py` («Fai tutto»). `STUDIO` e `PANNELLO_IMG` provano immagini diverse da `:latest`. Uno per volta quelli che accendono la dashboard: usano la stessa rete di prova.
 
 ## Due copie sullo stesso computer
 La seconda copia spegnerebbe e rifarebbe i contenitori della prima: prima di lanciare `avvia` imposta nel terminale `COMPOSE_PROJECT_NAME`, `STUDIO_PORTA`, `STUDIO_RETE`, `STUDIO_IMMAGINE` e `STUDIO_IMMAGINE_PANNELLO` con valori diversi.
 
 ## Spostarlo
-Copiare la cartella intera (con `.env`, `segreti/` se gia' collegato: e' l'accesso al canale, `segreti_pannello/` e `segreti_collegamenti/`: li' ci sono le chiavi AI e quella che le apre, `conti/`: le spese gia' fatte), aggiornare `AVVISI_CASA` in `.env` e rifare `docker compose build`.
+Copiare la cartella intera (con `.env`, `segreti/` se gia' collegato: e' l'accesso al canale, `segreti_pannello/` e `segreti_collegamenti/`: li' ci sono le chiavi AI e quella che le apre, `segreti_claude/`, `segreti_gemini/` e `segreti_codex/`: gli accessi agli abbonamenti, `conti/`: le spese gia' fatte), aggiornare `AVVISI_CASA` in `.env` e rifare `docker compose build`.
 Su Linux le cartelle devono essere scrivibili dall'utente del container: `STUDIO_UID` e `STUDIO_GID` in `.env` (di serie 1000).
 `collega` si fa dal computer che ha il browser: su un server, farlo sul PC e copiare `segreti/`. Poi `chmod 700 segreti && chmod 600 .env segreti/*.json`.

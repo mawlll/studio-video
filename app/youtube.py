@@ -1,6 +1,8 @@
 """youtube collega | canale | elenco | carica <progetto> | completa <progetto> | pubblica <video> --si | privato <video> --si | stato <progetto>
+sostituisci <progetto> --vecchio=<id> --modo privato|cancella --si
 Carica SEMPRE privato. Pubblico solo con `pubblica ... --si`. <video> = nome del progetto."""
 import argparse, contextlib, errno, fcntl, hashlib, http.client, io, json, os, stat, sys, time
+from datetime import datetime, timezone
 from pathlib import Path
 from progetto import USCITE, Errore, accoda, cartella
 
@@ -58,20 +60,27 @@ def solo_io():
 
 
 def aggiorna(f, **k):
+    if f is None:                             # video del canale senza un file sul PC
+        return k
     with solo_io():
         c = leggi(f) | k
         scrivi(f, json.dumps(c))
     return c
 
 
-def segna(f, v, stato):
+def segna(f, v, stato, **altro):
     """Lo stato appena visto su YouTube, nel file del video e nell'ultima lettura del canale: la pagina e' giusta subito."""
-    aggiorna(f, stato=stato, stato_ora=time.time())
+    if f and "public" in (stato, leggi(f).get("stato")):
+        altro["uscito"] = True                # e' stato pubblico: da qui in poi non si elimina dalla pagina
+    aggiorna(f, stato=stato, stato_ora=time.time(), **altro)
     g = USCITE / "stati_canale.json"
     with solo_io():
         try:
-            d = leggi(g)
+            # video senza un file sul PC: questo e' l'unico posto che lo ricorda, quindi si crea. Con ora 0 la pagina lo ignora fino alla prossima lettura
+            d = (_stati() or {"ora": 0, "video": {}}) if f is None else leggi(g)
             d["video"][v] = stato
+            if isinstance(d.get("programmati"), dict):
+                d["programmati"].pop(v, None)     # la data vera la ridice la prossima lettura
             scrivi(g, json.dumps(d))
         except (Errore, OSError, ValueError, KeyError, TypeError):
             pass                              # manca o e' rotto: basta stato_ora nel file del video
@@ -377,6 +386,58 @@ def pubblica(nome, si, yt=None):
     print(f"PUBBLICO: https://youtu.be/{v}")
 
 
+def istante(x):
+    """Una data di YouTube («…Z», anche coi millesimi) in secondi; None se non e' una data."""
+    try:
+        d = datetime.fromisoformat(x.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return d.timestamp() if d.tzinfo else None
+
+
+def programma(nome, data, si, yt=None):
+    """`data` (UTC, «2027-01-31T08:00:00Z»): quel momento YouTube rende pubblico il video da solo. Vuota: toglie la data, resta privato.
+    Vale solo per un video privato e mai uscito."""
+    f, c = posto(nome)
+    v = c["id"]
+    if not si:
+        raise Errore("cambia quando il video diventa visibile a tutti: serve --si")
+    if data:
+        quando = istante(data)
+        if quando is None:
+            raise Errore("data non valida")
+        if quando < time.time() + 300:
+            raise Errore("quella data è passata o troppo vicina")
+        if c.get("uscito") or c.get("stato") == "public":
+            raise Errore("è già stato pubblico: YouTube programma solo i video mai usciti")
+        if f.name == "caricato.json":
+            controlla_file(nome, c)
+    yt = yt or servizio()
+    stesso_canale(yt)
+    voci = yt.videos().list(part="status", id=v).execute()["items"]
+    if not voci:
+        raise Errore("video non trovato sul canale")
+    q = voci[0]["status"]
+    if q.get("uploadStatus") in ("failed", "rejected", "deleted"):
+        raise Errore(f"YouTube non lo accetta: {q['uploadStatus']} {q.get('rejectionReason') or q.get('failureReason') or ''}")
+    if q.get("privacyStatus") != "private":
+        raise Errore("il video non è privato: la data si mette solo a un video privato")
+    if data or q.get("publishAt"):
+        nuovo = da_tenere(q) | {"privacyStatus": "private"} | ({"publishAt": data} if data else {})
+        r = yt.videos().update(part="status", body={"id": v, "status": nuovo}).execute().get("status", {})
+        detta = istante(r.get("publishAt"))
+        if r.get("privacyStatus") != "private" or (detta != istante(data) if data else detta is not None):
+            raise RuntimeError("YouTube ha risposto, ma la data non risulta quella chiesta: guardare in YouTube Studio")
+    segna(f, v, "private")
+    g = USCITE / "stati_canale.json"
+    with solo_io():
+        d = _stati() or {"ora": 0, "video": {v: "private"}}
+        p = d.get("programmati") if isinstance(d.get("programmati"), dict) else {}
+        d["programmati"] = {i: x for i, x in p.items() if i != v} | ({v: data} if data else {})
+        scrivi(g, json.dumps(d))
+    print(f"PROGRAMMATO: https://youtu.be/{v} {data}" if data else "PROGRAMMAZIONE TOLTA: il video resta privato")
+
+
 def controlla_file(nome, c):
     if impronta(USCITE / nome) != c.get("impronta"):
         raise Errore("rimontato dopo il caricamento: su YouTube c'e' la versione vecchia. Toglierla li', cancellare caricato.json e ricaricare")
@@ -399,10 +460,11 @@ def status_mio(yt, v):
     return x[0]["status"]
 
 
-def privato(nome, si, yt=None):
-    """Ripetibile senza danni. Il file cambia solo quando YouTube ha detto «private», o che il video non c'e' piu'."""
+def privato(nome, si, yt=None, v=None):
+    """Ripetibile senza danni. Il file cambia solo quando YouTube ha detto «private», o che il video non c'e' piu'.
+    `v`: l'id, per un video del canale che sul PC non ha un file."""
     from googleapiclient.errors import HttpError
-    f, c = posto(nome)
+    f, c = (None, {"id": v}) if v else posto(nome)
     v = c["id"]
     if not si:
         raise Errore("chi ha il collegamento non lo apre piu': serve --si")
@@ -425,7 +487,7 @@ def privato(nome, si, yt=None):
     if q is None:
         aggiorna(f, sparito=time.time())
         print("non trovato sul canale: su YouTube questo video non c'e' piu'")
-        return
+        return True
     if q["privacyStatus"] == "private":
         segna(f, v, "private")
         if q.get("publishAt"):
@@ -456,6 +518,132 @@ def privato(nome, si, yt=None):
     if visto is None:
         print("ATTENZIONE: YouTube ha risposto «privato», ma la rilettura non e' riuscita")
     print(f"PRIVATO: https://youtu.be/{v}")
+
+
+def di_chi(v):
+    """Il nome, come lo vuole posto(), del video con questo id. None = sul PC non ha un file."""
+    for f in sorted(USCITE.glob("*/*.json")):
+        a, b = f.parent.name, f.name.removesuffix(".stato.json")
+        if f.name != "caricato.json" and b == f.name:
+            continue
+        n = a if f.name == "caricato.json" else f"{a}.{b}"
+        with contextlib.suppress(Errore, OSError, ValueError):
+            if posto(n)[1]["id"] == v:
+                return n
+    return None
+
+
+def _status(yt, v, giri=3):
+    """status_mio, ma una risposta vuota da sola non basta per dire che il video non c'e'. None = non c'e'."""
+    for giro in range(giri):
+        if giro:
+            dormi(2 * giro)
+        with contextlib.suppress(Sparito):
+            return status_mio(yt, v)
+    return None
+
+
+def sostituisci(nome, vecchio, modo, si, yt=None, giro_=""):
+    """Il video nuovo prende il posto del vecchio. YouTube non cambia il file di un video: sono due video, con due indirizzi.
+    Il vecchio si tocca per ultimo, e solo se il nuovo e' stato riletto pubblico ed elaborato. Rifarlo riprende da dove si era fermato.
+    Il segno in caricato.json dice di quale richiesta e' (`giro`) e com'e' finita davvero (`sparito`): quello di una volta prima non vale per questa."""
+    from googleapiclient.errors import HttpError
+    f, c = posto(nome)
+    v = c["id"]
+    if not si:
+        raise Errore("il vecchio video sparisce dal canale: serve --si")
+    if f.name != "caricato.json" or modo not in ("privato", "cancella") or vecchio == v:
+        raise Errore("sostituzione non valida: serve un progetto caricato, e un altro video da togliere")
+    segno = {"id": vecchio, "modo": modo, "giro": giro_}
+    try:
+        yt = yt or servizio()
+        stesso_canale(yt)
+        q = _status(yt, vecchio)              # di un altro canale: si ferma qui
+        nuovo = _status(yt, v)
+    except (HttpError, *rete()) as e:
+        if isinstance(e, HttpError) and e.resp.status < 500:
+            raise
+        raise Errore("YouTube non si raggiunge: non e' cambiato niente")
+    if nuovo is None:
+        raise Errore("il video nuovo non e' sul canale: non e' cambiato niente")
+    if q is None and (c.get("sostituisce") or {}).get("id") != vecchio:
+        raise Errore("il video vecchio non c'e' piu' sul canale: non e' cambiato niente")
+    if nuovo.get("uploadStatus") != "processed" and nuovo.get("uploadStatus") not in ("failed", "rejected", "deleted"):
+        raise Errore("YouTube sta ancora elaborando il video nuovo: non e' cambiato niente")
+    if nuovo["privacyStatus"] != "public":
+        pubblica(nome, True, yt)
+    aggiorna(f, sostituisce=segno | {"fatto": False})
+    for giro in range(4):                     # la rilettura puo' arrivare in ritardo
+        if giro:
+            dormi(2 * giro)
+        try:
+            nuovo = _status(yt, v, 1) or {}
+        except (HttpError, *rete()):
+            nuovo = {}
+        if nuovo.get("privacyStatus") == "public" and nuovo.get("uploadStatus") == "processed":
+            break
+    else:
+        raise Errore("il nuovo non risulta ancora pubblico: il vecchio non e' stato toccato")
+    segna(f, v, "public")
+    suo, sparito = di_chi(vecchio), True
+    if q is None:
+        print("il vecchio non c'era gia' piu'")
+    elif modo == "privato":
+        sparito = privato(suo, True, yt, None if suo else vecchio) is True
+    else:
+        cancella(yt, vecchio)
+    if sparito:
+        via_dal_canale(vecchio)
+        if suo:
+            aggiorna(posto(suo)[0], sparito=time.time())
+    aggiorna(f, sostituisce=segno | {"fatto": True, "sparito": sparito})
+    print(f"SOSTITUITO: https://youtu.be/{v} al posto di {vecchio}")
+
+
+def via_dal_canale(v):
+    """Non c'e' piu': la pagina non lo mostra, anche se l'elenco del canale e' di prima. Un guasto qui non cambia com'e' finita."""
+    g = USCITE / "stati_canale.json"
+    with solo_io():
+        try:
+            d = leggi(g) if g.is_file() else {"ora": 0, "video": {}}
+            d["video"].pop(v, None)
+            d["spariti"] = _spariti(d) | {v: time.time()}
+            scrivi(g, json.dumps(d))
+        except (Errore, OSError, ValueError, KeyError, TypeError, AttributeError):
+            print("ATTENZIONE: elenco del canale non aggiornato: premere «Aggiorna il canale»")
+
+
+def _spariti(d):
+    """{id: quando}. Dopo un mese l'elenco del canale e' stato riletto da un pezzo."""
+    s = d.get("spariti")
+    return {k: x for k, x in s.items() if type(x) in (int, float) and time.time() - x < 30 * 86400} if isinstance(s, dict) else {}
+
+
+def cancella(yt, v):
+    """Per sempre. Solo da `sostituisci`, che ha gia' controllato di chi e' il video. Fatto = YouTube non lo trova piu'."""
+    from googleapiclient.errors import HttpError
+    vuote = 1
+    try:
+        yt.videos().delete(id=v).execute()
+    except (HttpError, *rete()) as e:
+        if isinstance(e, HttpError) and e.resp.status < 500 and e.resp.status != 404:
+            raise
+        vuote = 2                             # non si sa se e' partito: una risposta vuota da sola non basta
+        print("risposta persa: si rilegge", flush=True)
+    for giro in range(5):
+        if giro:
+            dormi(2 * giro)
+        try:
+            status_mio(yt, v)
+        except Sparito:
+            vuote -= 1
+            if vuote:
+                continue
+            print(f"CANCELLATO: {v}")
+            return
+        except (HttpError, *rete()):
+            continue
+    raise Errore("non si sa se il vecchio e' cancellato: guardare in YouTube Studio")
 
 
 def canale():
@@ -500,6 +688,14 @@ def elenco(yt=None):
         print(f"playlist | {p['stato']} | {len(p['video'])} video | {p['titolo']}")
 
 
+def _stati():
+    try:
+        d = leggi(USCITE / "stati_canale.json")
+    except (Errore, OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) and isinstance(d.get("video"), dict) else {}
+
+
 def stati(yt=None):
     """Sola lettura, 1 punto ogni 50 video: stato vero dei video conosciuti dal PC, in uscite/stati_canale.json."""
     ids = []
@@ -510,13 +706,25 @@ def stati(yt=None):
             continue
         if isinstance(i, str) and i not in ids:
             ids.append(i)
+    prima = _stati()                          # messi privati da «Sostituisci» senza un file sul PC: si seguono lo stesso
+    seguiti = [i for i in prima.get("video", {}) if i not in ids]
+    ids += seguiti
     ora = time.time()                         # l'ora di prima della lettura: quello che cambia intanto e' piu' nuovo
-    yt, r = yt or servizio(), {}
+    yt, r, date = yt or servizio(), {}, {}
     for n in range(0, len(ids), 50):
         for x in yt.videos().list(part="status", id=",".join(ids[n:n + 50])).execute()["items"]:
             r[x["id"]] = x["status"]["privacyStatus"]
+            if x["status"].get("publishAt"):
+                date[x["id"]] = x["status"]["publishAt"]      # privato, ma quel giorno esce
     with solo_io():
-        scrivi(USCITE / "stati_canale.json", json.dumps({"ora": ora, "video": r}))
+        d = _stati()                          # quello che un altro comando ha scritto mentre si leggeva resta
+        # cambiati mentre si leggeva: piu' nuovi della lettura
+        nuovi, s = {i: x for i, x in d.get("video", {}).items() if prima.get("video", {}).get(i) != x}, _spariti(d)
+        s = {i: x for i, x in s.items() if i not in r or ora <= x + 120}      # riletto vivo un bel po' dopo: non era sparito
+        # senza un file sul PC e non tornato: una risposta vuota da sola non basta, resta com'era. Lo toglie `via_dal_canale`, o la pagina quando non e' piu' nell'elenco
+        nuovi = {i: x for i, x in prima.get("video", {}).items() if i in seguiti and i not in r} | nuovi
+        scrivi(USCITE / "stati_canale.json", json.dumps({"ora": ora, "video": {i: x for i, x in (r | nuovi).items() if i not in s}} | ({"spariti": s} if s else {})
+                                                        | ({"programmati": p} if (p := {i: x for i, x in date.items() if i not in nuovi and i not in s}) else {})))
     print(f"stati aggiornati: {len(r)} video su {len(ids)}")
 
 
@@ -538,10 +746,13 @@ if __name__ == "__main__":
         x = q.add_parser(c); x.add_argument("nome")
         if c in ("pubblica", "privato"):
             x.add_argument("--si", action="store_true")
+    x = q.add_parser("programma"); x.add_argument("nome"); x.add_argument("--data", default=""); x.add_argument("--si", action="store_true")
+    x = q.add_parser("sostituisci"); x.add_argument("nome"); x.add_argument("--vecchio", required=True); x.add_argument("--modo", choices=("privato", "cancella"), required=True); x.add_argument("--si", action="store_true"); x.add_argument("--giro", default="")
     a = p.parse_args()
     try:
         {"collega": collega, "canale": canale, "elenco": elenco, "stati": stati, "carica": lambda: carica(a.nome), "completa": lambda: completa(a.nome),
-         "pubblica": lambda: pubblica(a.nome, a.si), "privato": lambda: privato(a.nome, a.si), "stato": lambda: stato(a.nome)}[a.c]()
+         "pubblica": lambda: pubblica(a.nome, a.si), "privato": lambda: privato(a.nome, a.si), "programma": lambda: programma(a.nome, a.data, a.si), "stato": lambda: stato(a.nome),
+         "sostituisci": lambda: sostituisci(a.nome, a.vecchio, a.modo, a.si, None, a.giro)}[a.c]()
     except Errore as e:
         sys.exit(f"ERRORE: {e}")
     except Exception as e:  # mai il messaggio intero: puo' contenere dati della richiesta

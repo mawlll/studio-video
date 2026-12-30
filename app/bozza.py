@@ -1,7 +1,7 @@
 """Salva un testo scritto nella dashboard come progetti/<nome>/video.json. Lo lancia l'operaio, una riga JSON in uscita come ai.py.
 
   python bozza.py < {"nome", "video", "base"?, "sopra"?}
-      video   titolo, descrizione, tag, lingua, formato, scene: solo testi. Niente percorsi, niente stili: quelli restano del progetto di partenza
+      video   titolo, descrizione, tag, lingua, formato, scene: solo testi; titolo_video: si' o no; musica: solo della libreria, "" = nessuna. Niente percorsi, niente stili: quelli restano del progetto di partenza
       base    progetto da cui si parte: scene uguali per numero e tipo, cambiano solo i testi
       sopra   true = l'utente ha confermato di sostituire «nome»; il file di prima resta accanto, con data e ora nel nome
 
@@ -11,8 +11,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import ai, progetto
 
-TESTATA = {"titolo", "descrizione", "tag", "lingua", "formato", "scene"}
-SCENE = {"titolo": ("titolo", "sotto", "voce"), "elenco": ("titolo", "punti", "voce"), "codice": ("titolo", "codice", "voce"),
+TESTATA = {"titolo", "descrizione", "tag", "lingua", "formato", "scene", "titolo_video", "musica", "volume_musica"}
+SCENE = {"titolo": ("titolo", "sotto", "voce", "cerca", "cerca_it"), "elenco": ("titolo", "punti", "voce", "cerca", "cerca_it"), "codice": ("titolo", "codice", "voce"),
          "clip": ("scritta", "voce"), "immagine": ("scritta", "voce"), "battuta": ("voce",)}
 NUOVE = ("titolo", "elenco", "codice")
 
@@ -26,7 +26,8 @@ class Fermo(Exception):
 
 def _file(d):
     """Il progetto usa file suoi? Allora il testo da solo in un'altra cartella non si monterebbe."""
-    return any(d.get(k) for k in ("musica", "sopra", "stile")) or bool((d.get("miniatura") or {}).get("file")) or any(
+    m = d.get("musica")
+    return bool(m and not progetto.LIBRERIA.fullmatch(str(m))) or any(d.get(k) for k in ("sopra", "stile")) or bool((d.get("miniatura") or {}).get("file")) or any(
         s.get(k) for s in d["scene"] for k in ("file", "figura", "audio"))
 
 
@@ -44,10 +45,16 @@ def unisci(base, v):
         d = json.loads(json.dumps(base))
         if [s["tipo"] for s in v["scene"]] != [s.get("tipo") for s in d["scene"]] or v.get("formato") not in (None, d.get("formato")):
             raise Fermo("dati", "Il progetto di partenza è cambiato nel frattempo: riaprirlo da «Scrivi».")
+    if v.get("musica") and not (isinstance(v["musica"], str) and progetto.LIBRERIA.fullmatch(v["musica"])):
+        raise Fermo("dati", "Musica non valida: ricaricare la pagina.")
+    if "musica" in v and (d.get("sopra") or d.get("musica") and not progetto.LIBRERIA.fullmatch(str(d["musica"]))):
+        raise Fermo("dati", "Questo video ha già il suo audio: la musica da qui non si mette.")
     avvisi = []
     for k in TESTATA - {"scene"}:
         if v.get(k) is not None:
             d[k] = v[k]
+    if v.get("musica") == "":
+        d.pop("musica", None); d.pop("volume_musica", None)
     for i, (s, n) in enumerate(zip(d["scene"], v["scene"]), 1):
         prima = s.get("voce")
         s["tipo"] = n["tipo"]

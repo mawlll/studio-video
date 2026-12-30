@@ -27,7 +27,7 @@ def sigilla(pubblica, chiave, servizio):
 
 def riconosci(chiave):
     """Servizi possibili dal prefisso; vuoto = non si sa (DeepSeek non dichiara il suo)."""
-    for r, s in ((r"sk-ant-", ["claude"]), (r"xai-", ["grok"]), (r"AIza|AQ\.", ["gemini"]), (r"\d{6,}:[\w-]{30,}$", ["telegram"]),
+    for r, s in ((r"sk-ant-", ["claude"]), (r"xai-", ["grok"]), (r"AIza|AQ\.", ["gemini"]), (r"\d{6,}:[\w-]{30,}$", ["telegram"]), (r"\d{5,10}-[0-9a-f]{20,40}$", ["pixabay"]),
                  (r"sk-proj-", ["openai"]), (r"sk-", ["openai", "deepseek"])):
         if re.match(r, chiave):
             return s

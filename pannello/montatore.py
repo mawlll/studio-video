@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from avvisi import log, prepara
 from comando import lancia, occupa
+import musicista
 from comune import MONTAGGIO, NOME, RICHIESTA, Rotto, leggi_json, scrivi_json
 
 LAVORO, ESITO, TEMPO = MONTAGGIO / "lavoro.json", MONTAGGIO / "esito.json", 5400
@@ -60,15 +61,24 @@ def monta(i, nome):
     with uno:
         scrivi_json(ESITO, {"id": i, "finito": False, "codice": None, "righe": [], "avanzamento": None}, 5)
 
-        def giro(_):
+        detto = None
+
+        def giro(fatte):
+            nonlocal detto
             batti()
+            if fatte != detto:                           # quante scene, per la barra: se non si scrive, pazienza
+                try:
+                    scrivi_json(ESITO, {"id": i, "finito": False, "codice": None, "righe": [], "avanzamento": fatte})
+                    detto = fatte
+                except OSError:
+                    pass
             return ordine() in (False, (i, nome))        # None o un altro ordine: ci si ferma
         try:
             codice, righe, fermato = lancia(["studio.py", "monta", nome], TEMPO, giro, uno)
         except OSError:
             log.error("montaggio non partito", exc_info=True)
             codice, righe, fermato = None, [], True
-    consegna(i, codice=None if fermato else codice, righe=righe)
+    consegna(i, codice=None if fermato else codice, righe=righe, avanzamento=detto)
 
 
 def main():
@@ -83,6 +93,7 @@ def main():
     fatto = d.get("id")
     if d and d.get("finito") is not True and isinstance(fatto, str):
         consegna(fatto)                                  # era a meta' quando ci si e' spenti: non riparte da solo
+    musicista.avvia(fine)
     log.info("montatore pronto, processori %d" % len(os.sched_getaffinity(0)))
     while not fine.is_set():
         batti()

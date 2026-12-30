@@ -29,6 +29,15 @@ def numeri_finti(fine, giorni=700, seme=7):
             "canale": {"visite": sum(x[1] for x in g) + 12, "video": len(ids), "iscritti": 100}, "ora": time.time() - 3700, "provato": time.time() - 3700, "guasto": None}
 
 
+def consigli_finti():
+    v = lambda i, titolo, visite, **k: {"id": i, "titolo": titolo, "uscito": "2026-12-20", "secondi": 65, "visite": visite} | k
+    idea = lambda titolo, formato, simile: {"titolo": titolo, "formato": formato, "argomento": "Si mostrano tre viti diverse e quando si usa ognuna. Alla fine una prova di tenuta sullo stesso pezzo di legno.", "perche": "Il video sulla vite spanata ha 839 visite.", "simile": simile}
+    return {"ora": time.time() - 60, "provato": time.time() - 60, "guasto": None, "senza": None, "chi": "Gemini", "scritti": time.time() - 60,
+            "miei": [v("AAAAAAAAAA1", "La vite spanata: tre rimedi", 839, mi_piace=12, commenti=3), v("AAAAAAAAAA2", "Colla o viti?", 57, mi_piace=None, commenti=0)],
+            "argomenti": [{"da": "La vite spanata", "q": "viti legno", "video": [v("BBBBBBBBBB1", "Viti da legno: quale scegliere, spiegato una volta per tutte senza parole difficili", 1200, canale="Falegname"), v("BBBBBBBBBB2", "Colla forte", None, canale="Banco")]}, {"da": "x", "q": "vuota", "video": []}],
+            "consigli": {"andamento": ["Il video più visto spiega un guasto comune e dà rimedi pratici.", "I dati sono ancora pochi per dirlo con sicurezza."], "idee": [idea("Tre viti per il legno", "short", "BBBBBBBBBB1"), idea("Colla e viti insieme", "lungo", None), idea("Togliere una vite rotta", "short", "BBBBBBBBBB2")]}}
+
+
 # ------------------------------------------------------------------ parte «lettura»
 def lettura():
     t = Path(tempfile.mkdtemp()); os.environ["USCITE"] = str(t); sys.path.insert(0, "/app")
@@ -85,6 +94,66 @@ def lettura():
     r = subprocess.run([sys.executable, "/app/statistiche.py"], capture_output=True, text=True, env=os.environ | {"SEGRETI": str(t / "nulla"), "USCITE": str(t)})
     ok(f"non collegato: errore pulito {r.stderr.strip()[-90:]}", r.returncode == 1 and r.stderr.startswith("ERRORE: statistiche: canale non collegato"))
     ok("ambito chiesto a Google: basta quello che c'e'", "https://www.googleapis.com/auth/yt-analytics.readonly" in youtube.AMBITI)
+    # consigli
+    import ai, consigli, immagini
+    consigli.USCITE = t; (t / "punti.jsonl").unlink()
+    def uno(i, titolo, visite, tags=(), stato="public", cat="27", canale="UCmio", lingua=None, quando="2026-12-20T10:00:00Z", d=""):
+        return {"id": i, "status": {"privacyStatus": stato}, "contentDetails": {"duration": "PT1M5S"}, "statistics": {} if visite is None else {"viewCount": str(visite), "likeCount": "2"},
+                "snippet": {"title": titolo, "description": d, "publishedAt": quando, "tags": list(tags), "categoryId": cat, "channelId": canale, "channelTitle": "Canale " + canale} | ({"defaultAudioLanguage": lingua} if lingua else {})}
+    M = [uno("AAAAAAAAAA1", "Usare la moka", 839, ("moka", "caffè", "tuttoattaccato"), d="Un caffè buono"), uno("AAAAAAAAAA2", "Segreto", 9999, ("x",), "private"), uno("AAAAAAAAAA3", "Brano", 5000, ("rock",), cat="10"), uno("AAAAAAAAAA4", "La camomilla", 57, ("camomilla", "acquabollente"))]
+    A = [uno("BBBBBBBBBB1", "Moka pulita", 1200, canale="UCa", lingua="it-IT"), uno("BBBBBBBBBB2", "Moka pot", 10 ** 6, canale="UCb", lingua="en"), uno("BBBBBBBBBB3", "Tisana", None, canale="UCc")]
+    trovati = lambda *x: si({"items": [{"id": {"videoId": i}, "snippet": {"channelId": c}} for i, c in x]})
+    giro = lambda: [si(canale()), si(canale()), si({"items": [{"contentDetails": {"videoId": x["id"]}} for x in M]}), si({"items": M}), trovati(("BBBBBBBBBB1", "UCa"), ("BBBBBBBBBB2", "UCb"), ("AAAAAAAAAA1", "UCmio")), trovati(("BBBBBBBBBB1", "UCa"), ("BBBBBBBBBB3", "UCc")), si({"items": A})]
+
+    def consiglia(yt, chi=None, risposta=None):
+        h, viste = Sequenza(list(yt)), []
+        immagini.chi_scrive = lambda: chi
+        def scrivi(i, m, c, dd, giri=2):
+            viste.append((i, c, dd))
+            if isinstance(risposta, Exception):
+                raise risposta
+            return {"risultato": json.loads(json.dumps(risposta))}
+        ai.scrivi = scrivi
+        g = consigli.aggiorna(build("youtube", "v3", http=h, cache_discovery=False, requestBuilder=punti.richiesta()))
+        return g, json.loads((t / "consigli.json").read_text("utf-8")), h.viste, viste
+    g, c, viste, chieste = consiglia(giro())
+    ok(f"consigli: letti, senza chiave gratuita solo i numeri {g}", g is None and c["guasto"] is None and c["consigli"] is None and c["senza"] == "chiave" and not chieste)
+    ok("consigli: solo i miei pubblici, numeri uguali a quelli di YouTube", [(x["id"], x["visite"], x["mi_piace"], x["commenti"], x["secondi"]) for x in c["miei"]] == [("AAAAAAAAAA1", 839, 2, None, 65), ("AAAAAAAAAA3", 5000, 2, None, 65), ("AAAAAAAAAA4", 57, 2, None, 65)] and "Segreto" not in json.dumps(c))
+    ok(f"consigli: ricerche dai tag veri, brani musicali fuori {[a['q'] for a in c['argomenti']]}", [a["q"] for a in c["argomenti"]] == ["moka caffè", "camomilla"])
+    ok("consigli: niente video miei, stranieri o doppi; numero nascosto = non si sa", [[(x["id"], x["visite"]) for x in a["video"]] for a in c["argomenti"]] == [[("BBBBBBBBBB1", 1200)], [("BBBBBBBBBB3", None)]])
+    ok("consigli: ricerca in Italia, per attinenza, recente", all(x in viste[4] for x in ("regionCode=IT", "relevanceLanguage=it", "order=relevance", "publishedAfter=", "type=video")))
+    p = [json.loads(x) for x in (t / "punti.jsonl").read_text().splitlines()]; ok(f"consigli: 5 punti, 2 ricerche a parte {[x['m'] for x in p]}", sum(x["c"] for x in p) == 5 and sum(x["m"] == "search.list" for x in p) == 2)
+    R = {"andamento": ["Va bene la moka."], "idee": [{"titolo": "Pulire la moka", "formato": "short", "argomento": "Come si fa.", "perche": "Nasce dalla moka.", "simile": 1}, {"titolo": "Altro", "formato": "lungo", "argomento": "Boh.", "perche": "", "simile": 0}]}
+    g, c, _, chieste = consiglia(giro(), {"id": "k1", "nome": "Finta", "tipo": "gratuita"}, R)
+    ok("consigli: idee dell'AI, il numero diventa il video simile", g is None and c["chi"] == "Finta" and c["senza"] is None and [x["simile"] for x in c["consigli"]["idee"]] == ["BBBBBBBBBB1", None])
+    ok("consigli: i dati mandati passano il controllo del compito", chieste[0][:2] == ("k1", "consigli") and len(ai.COMPITI["consigli"](chieste[0][2])) == 5 and "AAAAAAAAAA1" not in json.dumps(chieste[0][2]))
+    prima = c; g, c, _, _ = consiglia([no(403, "quotaExceeded")])
+    ok("consigli: quota finita, restano quelli di prima", g == c["guasto"] == "quota" and c["consigli"] == prima["consigli"] and c["ora"] == prima["ora"] and "SEGRETO" not in json.dumps(c))
+    (t / "consigli.json").write_text(json.dumps(prima | {"ora": time.time() - 31 * 86400})); g, c, _, _ = consiglia([no(503, "backendError")])
+    ok("consigli: oltre 30 giorni i numeri altrui si buttano", g == "rete" and set(c) == {"provato", "guasto"})
+    K1 = {"id": "k1", "nome": "Finta", "tipo": "gratuita"}
+    g, c, _, _ = consiglia(giro(), K1, ai.Guasto("rete", "SEGRETO")); ok("consigli: AI rotta, i numeri restano", g is None and c["senza"] == "risposta" and c["consigli"] is None and len(c["miei"]) == 3)
+    (t / "consigli.json").write_text(json.dumps(prima)); g, c, _, _ = consiglia(giro(), K1, ai.Guasto("limite", "x"))
+    ok("consigli: AI rotta, le idee di prima restano con la loro data", g is None and c["senza"] == "risposta" and c["consigli"] == prima["consigli"] and c["scritti"] == prima["scritti"] and c["ora"] > prima["ora"])
+    (t / "consigli.json").write_text(json.dumps(prima | {"scritti": time.time() - 31 * 86400})); g, c, _, _ = consiglia(giro(), K1, ai.Guasto("limite", "x")); ok("consigli: idee oltre 30 giorni buttate", c["consigli"] is None and c["scritti"] is None)
+    meta = c | {"senza": "meta", "ora": time.time() - 600}; (t / "consigli.json").write_text(json.dumps(meta)); g, c, viste, chieste = consiglia([], K1, R)
+    ok("consigli: interrotti durante l'AI, si riparte senza rifare ricerche", g is None and viste == [] and len(chieste) == 1 and c["senza"] is None and len(c["consigli"]["idee"]) == 2)
+    (t / "consigli.json").write_text("[" * 200000); g, c, _, _ = consiglia(giro()); ok("consigli: file di prima rovinato, si rifa'", g is None and len(c["miei"]) == 3)
+    class Morto(BaseException): pass
+    try:
+        ai_, immagini.chi_scrive = immagini.chi_scrive, None; consigli.immagini = type("I", (), {"chi_scrive": staticmethod(lambda: (_ for _ in ()).throw(Morto()))}); (t / "consigli.json").unlink()
+        consigli.aggiorna(build("youtube", "v3", http=Sequenza(giro()), cache_discovery=False, requestBuilder=punti.richiesta()))
+    except Morto:
+        pass
+    consigli.immagini = immagini; c = json.loads((t / "consigli.json").read_text()); ok("consigli: ucciso durante l'AI, i numeri sono gia' salvati", c["senza"] == "meta" and len(c["miei"]) == 3 and c["provato"] > 1)
+    M2 = [uno("CCCCCCCCCC1", "Usare la | moka -guida \u202e", 5)]; A2 = [uno("BBBBBBBBBB4", "\u200b\u200e", 1, canale="UCa"), uno("BBBBBBBBBB5", "Best pot", 1, canale="UCa") | {}, uno("BBBBBBBBBB6", "In \u202ediretta", 1, canale="UC\u202eb")]
+    A2[1]["snippet"]["defaultLanguage"] = "en"; A2[2]["contentDetails"] = {"duration": "P0D"}; (t / "consigli.json").unlink()
+    g, c, viste, _ = consiglia([si(canale()), si(canale()), si({"items": [{"contentDetails": {"videoId": "CCCCCCCCCC1"}}]}), si({"items": M2}), si({"items": [{"id": {}}, *({"id": {"videoId": x["id"]}} for x in A2)]}), si({"items": A2})])
+    ok(f"consigli: ricerca senza segni speciali {[a['q'] for a in c['argomenti']]}", c["argomenti"][0]["q"] == "usare la moka guida")
+    ok("consigli: titoli vuoti e lingue dichiarate fuori, segni strani via, durata non nota", [(x["titolo"], x["canale"], x["secondi"]) for x in c["argomenti"][0]["video"]] == [("In diretta", "Canale UCb", None)] and "\\u202e" not in json.dumps(c))
+    P = [uno(f"P{k:010d}", "Privato", 0, stato="private") for k in range(50)]
+    g, c, _, _ = consiglia([si(canale()), si(canale()), si({"items": [{"contentDetails": {"videoId": x["id"]}} for x in P + M2]}), si({"items": P}), si({"items": M2}), si({"items": []})]); ok("consigli: 50 privati davanti non nascondono i pubblici", [x["id"] for x in c["miei"]] == ["CCCCCCCCCC1"])
+    g, c, _, _ = consiglia([si(canale(n=0)), si(canale(n=0))]); ok("consigli: canale vuoto", g is None and c["senza"] == "vuoto" and c["miei"] == c["argomenti"] == [])
     # storia dell'AI
     ora = int(time.time())
     credito._aggiungi({"ts": ora, "k": "a", "pag": 1, "in": 100, "out": 1000}); credito._aggiungi({"ts": ora, "k": "b", "esaurita": 1})
@@ -148,6 +217,45 @@ def pagina():
     gg = lambda a, b: numeri.gruppi(a, b, "tutto")
     ok("vent'anni: mai piu' di 60 colonne, nessun giorno perso", all(len(g := gg(a, fine)) <= 60 and g[0][0] == a and g[-1][1] == fine and all((q[0] - p[1]).days == 1 for p, q in zip(g, g[1:])) for a in (date(2005, 2, 14), date(2016, 5, 31), date(2021, 1, 1), date(2024, 11, 30), fine)))
     ok("tacche tonde e intere", all(s[0] == 0 and s[-1] >= m and len(s) <= 6 and all(type(k) is int for k in s) for m in [*range(1, 400), 999, 1001, 12345, 9 * 10 ** 8] for s in [numeri.scala(m)]))
+    # consigli
+    fc, parte = t / "uscite/consigli.json", lambda x: x[x.index('id="consigli"'):x.index('id="ai"')]
+    def cons(z):
+        fc.write_text(z if isinstance(z, str) else json.dumps(z)); return parte(vedi(d))
+    ok("consigli mai letti: lo dice", "Non sono ancora pronti" in parte(vedi(d)))
+    k = consigli_finti()
+    x = cons(k); ok("consigli: idee, miei video, video altrui", all(y in x for y in ("Idee per i prossimi video", "I tuoi ultimi video", "Ricerca: viti legno", "839", "1.200", "Scritte da Gemini")) and x.count("Scrivi il copione") == 3)
+    ok("consigli: numero nascosto = ?, nessuna percentuale", "<td>?</td>" in x and "%" not in re.sub(r'href="[^"]*"', "", x))
+    ok("consigli: il bottone porta l'idea in Scrivi", 'href="/scrivi?argomento=Tre+viti' in x and "formato=lungo" in x and "formato=short" in x)
+    import scrivi
+    sc = lambda **q: scrivi.inizio(S(query_params=q, scope={"gettone": "G", "path": "/scrivi"})).body.decode()
+    scrivi.usabili = lambda q: [1]; scrivi.scelta = lambda *a: ""
+    x = sc(argomento="Idea <b>&\n x", formato="lungo"); ok("Scrivi precompilato, innocuo", "Idea &lt;b&gt;&amp; x</textarea>" in x and '<option value="lungo" selected>' in x and 'value="180"' in x)
+    x = sc(argomento="y" * 9000, formato="<x>"); ok("Scrivi: argomento enorme tagliato, formato strano ignorato", "y" * 1000 in x and "y" * 1001 not in x and '<option value="short" selected>' in x)
+    ok("Scrivi senza idea: come prima", "required></textarea>" in sc())
+    x = cons(k | {"ora": time.time() - 31 * 86400}); ok("consigli oltre 30 giorni: non si vedono", "Non sono ancora pronti" in x and "youtu.be" not in x)
+    x = cons(k | {"guasto": "quota"}); ok("consigli: guasto con quelli di prima", "letture di oggi sono finite" in x and "quelli di prima" in x and "Idee per" in x)
+    x = cons(k | {"guasto": "rete"}); ok("consigli: rete, si riprova domani e non fra ore", "da solo domani" in x and "fra qualche ora" not in x)
+    x = cons(k | {"senza": "risposta"}); ok("consigli: idee di prima dette come tali", "restano quelle di prima" in x and "Idee per" in x)
+    x = cons(k | {"scritti": time.time() - 31 * 86400}); ok("consigli: idee scadute non si vedono, i numeri si'", "Idee per" not in x and "I tuoi ultimi video" in x)
+    x = cons(k | {"argomenti": []}); ok("consigli: solo musica, non da' colpa a YouTube", "brani musicali" in x and "non ha dato video" not in x)
+    x = cons(k | {"argomenti": [k["argomenti"][1]]}); ok("consigli: ricerca senza risultati", "non ha dato video recenti" in x)
+    x = cons(json.loads(json.dumps(k).replace("Falegname", "Fale\\u202egname"))); ok("consigli: segni che rovesciano la riga via", "<bdi>Falegname</bdi>" in x)
+    P0 = lambda voci=(), **z: (fc.write_text(json.dumps(k | z)), comune.presto("consigli", list(voci)))[1]
+    ok("consigli fatti da soli da poco: il bottone aspetta", P0() and not P0(ora=time.time() - 3700) and not P0(guasto="rete") and not P0(senza="meta") and not P0(senza="risposta"))
+    import operaio
+    L, fatte_ = operaio.Letture(None), []
+    L.fai = lambda cosa: fatte_.append(cosa) or True
+    def quando_(cosa, ogni, ore, **z):
+        fatte_.clear(); (t / f"uscite/{cosa}.json").write_text(json.dumps({"provato": time.time() - ore * 3600, "guasto": None} | z)); L.lettura(cosa, ogni); return bool(fatte_)
+    C7, S1 = ("consigli", 7 * 86400), ("statistiche", 86400)
+    ok("cadenza dei consigli: 7 giorni, un giorno dopo un guasto o senza idee", [quando_(*C7, h, **z) for h, z in ((6 * 24, {}), (7 * 24 + 1, {}), (23, {"guasto": "rete"}), (25, {"guasto": "rete"}), (23, {"senza": "meta"}), (25, {"senza": "risposta"}), (30, {"senza": "chiave"}))] == [False, True, False, True, False, True, False])
+    ok("cadenza dei numeri: un giorno, tre ore dopo un guasto", [quando_(*S1, h, **z) for h, z in ((23, {}), (25, {}), (2, {"guasto": "rete"}), (4, {"guasto": "rete"}))] == [False, True, False, True])
+    x = cons(k | {"consigli": None, "chi": None, "senza": "chiave"}); ok("consigli senza chiave gratuita: numeri e motivo", "non costa" in x and "I tuoi ultimi video" in x and "Idee per" not in x)
+    for nome, z in {"rotto": "{", "lista": "[]", "senza ora": k | {"ora": "x"}, "futuro": k | {"ora": time.time() + 9999}, "id strano": k | {"miei": [k["miei"][0] | {"id": "../x"}]}, "data strana": k | {"miei": [k["miei"][0] | {"uscito": 5}]},
+                    "argomenti strani": k | {"argomenti": [5]}, "consigli strani": k | {"consigli": {"idee": 5}}, "simile strano": k | {"consigli": {"andamento": [], "idee": [k["consigli"]["idee"][0] | {"simile": []}]}}}.items():
+        x = cons(z); ok(f"consigli {nome}: pagina in piedi, niente di inventato", "youtu.be" not in x and "Aggiorna i consigli" in x or "spento" in x and "youtu.be" not in x)
+    x = cons(json.loads(json.dumps(k).replace("Tre viti", "<img src=x>").replace("Colla", "<script>"))); ok("consigli: testi innocui", "<img" not in x and "<script" not in x)
+    fc.unlink()
     # AI
     e = t / "coda/esiti/collegamenti.json"
     ai = lambda: (x := vedi(d))[x.index('id="ai"'):]
@@ -169,6 +277,7 @@ def pagina():
 # ------------------------------------------------------------------ parti «servi» e «occhi»
 FINTE = {
     "youtube.py": 'import json, os, sys, time\nif sys.argv[1:] != ["stati"]: sys.exit("ERRORE: finto")\ntime.sleep(1)\nopen(os.environ["USCITE"] + "/stati_canale.json", "w").write(json.dumps({"ora": time.time(), "video": {}}))',
+    "consigli.py": "",
     "statistiche.py": 'import json, os, time\np = os.environ["USCITE"] + "/statistiche.json"\nd = json.load(open(p)); time.sleep(1); d |= {"ora": time.time(), "provato": time.time()}\nopen(p, "w").write(json.dumps(d))'}
 
 
@@ -218,6 +327,7 @@ def occhi():
         (t / "uscite/ai_uso.jsonl").write_text("".join(json.dumps({"ts": ora - 86400 * k - 60, "k": "ollama", "s": "ollama", "m": "x", "c": "copione", "in": 900, "out": 700, "usd": 0.0, "ms": 9000}) + "\n"
                                                        for k in range(28) for _ in range(r.choice((0, 0, 0, 1, 2, 4)) if k else 3)))
         f = t / "uscite/statistiche.json"; numeri_ = numeri_finti(date.today() - timedelta(days=3)); f.write_text(json.dumps(numeri_)); f.chmod(0o666)
+        fc = t / "uscite/consigli.json"; fc.write_text(json.dumps(consigli_finti())); fc.chmod(0o666)
         v = {"avanzamento": None, "righe": [], "punti": 52, "caricamenti": 0, "giorno": "2026-01-01"}
         (t / "coda/esiti/registro.json").write_text(json.dumps({"voci": [v | {"id": f"{'1' * 19}-{'a' * 16}", "azione": "pubblica", "oggetto": "colla", "titolo": "Colla o viti?", "stato": "fatto", "testo": "Pubblico.", "inizio": ora - 9000, "fine": ora - 8990},
                                                                   v | {"id": f"{'2' * 19}-{'a' * 16}", "azione": "carica", "oggetto": "mensola", "titolo": "Una mensola che non cade", "stato": "avvisi", "testo": "YouTube chiede di verificare il canale su youtube.com/verify, poi «Copertina e sottotitoli».", "righe": ["ATTENZIONE: miniatura: non a posto (403)"], "inizio": ora - 5000, "fine": ora - 4900}]}))
@@ -255,7 +365,7 @@ def occhi():
                     break
                 time.sleep(.5)
             vedi("video")
-            if not giro:                                 # il menu: sette voci intere, una riga in alto, quella attiva si vede
+            if not giro:                                 # il menu: otto voci intere, una riga in alto, quella attiva si vede
                 for w2 in (320, 360, 393, 719, 720, 1280):
                     w = w2; pg.set_viewport_size({"width": w, "height": h}); pg.goto(casa_ + "/progetti"); tel = w < 720
                     ok(f"{w} menu: {'il bottone dice dove si e' + chr(39) if tel else 'le voci in riga'}", pg.locator(".menu").is_visible() == tel and pg.locator(".barra").is_visible() != tel and (not tel or pg.inner_text(".menu summary b") == "Progetti sul PC"))
@@ -263,7 +373,7 @@ def occhi():
                         pg.click(".menu summary")
                     v = pg.evaluate("""[...document.querySelectorAll('header nav a')].filter(a=>a.offsetParent).map(a=>{const s=getComputedStyle(a),r=document.createRange();r.selectNodeContents(a);
                         return [a.textContent,a.offsetHeight,r.getClientRects().length,a.getAttribute('aria-current')==='page',s.backgroundColor+s.boxShadow,a.getBoundingClientRect().right<=innerWidth]})""")
-                    ok(f"{w} menu: sette voci da dito, su una riga, dentro lo schermo {[x[:3] for x in v]}", [x[0] for x in v] == ["Canale", "Progetti sul PC", "Numeri", "Scrivi", "Collegamenti", "Account", "Aiuto"] and all(x[1] >= 44 and x[2] == 1 and x[5] for x in v))
+                    ok(f"{w} menu: otto voci da dito, su una riga, dentro lo schermo {[x[:3] for x in v]}", [x[0] for x in v] == ["Canale", "Progetti sul PC", "Numeri", "Scrivi", "Musica", "Collegamenti", "Account", "Aiuto"] and all(x[1] >= 44 and x[2] == 1 and x[5] for x in v))
                     ok(f"{w} menu: una sola attiva, con un aspetto suo", [x[0] for x in v if x[3]] == ["Progetti sul PC"] and sum(x[4] == v[1][4] for x in v) == 1)
                     vedi("menu")
                     if tel:
@@ -294,6 +404,13 @@ def occhi():
             if foto and giro < 2:
                 pg.screenshot(path=foto / f"{w}_fumetto.png")
             s.focus(); pg.keyboard.press("Home"); primo = fu.inner_text(); pg.keyboard.press("ArrowRight"); ok(f"{w} anche con le frecce", primo != fu.inner_text() != testo); pg.keyboard.press("Escape"); ok(f"{w} Esc lo chiude", not fu.is_visible())
+            pg.locator("#consigli .idee .bottone").nth(1).click(); pg.wait_for_url("**/scrivi?argomento=*"); vedi("scrivi_da_idea"); campo = lambda: pg.input_value("[name=argomento]"); idea_ = pg.url
+            ok(f"{w} idea nel modulo, formato lungo", campo().startswith("Colla e viti insieme.") and pg.input_value("[name=formato]") == "lungo" and pg.input_value("[name=secondi]") == "180")
+            pg.fill("[name=argomento]", "Idea corretta da me"); pg.wait_for_timeout(600); pg.goto(casa_ + "/numeri"); pg.goto(idea_)
+            ok(f"{w} idea corretta e riaperta: la correzione resta", campo() == "Idea corretta da me" and "Ho rimesso" in pg.inner_text(".bozza"))
+            pg.goto(casa_ + "/numeri"); pg.locator("#consigli .idee .bottone").first.click(); pg.wait_for_url("**/scrivi?argomento=Tre*")
+            ok(f"{w} altra idea: il testo di prima non si perde", campo() == "Idea corretta da me"); pg.click(".bozza button:has-text('Butta e usa')"); ok(f"{w} poi si usa l'idea", campo().startswith("Tre viti") and pg.locator(".bozza").count() == 0)
+            pg.goto(casa_ + "/numeri")
             pg.click(".visite summary"); ok(f"{w} tabella: 52 righe", pg.locator(".visite .tabella tr").count() == 53 and pg.locator(".visite .tabella table").is_visible()); vedi("tabella")
             if giro == 1:                                # stati senza dati: il file si cambia sotto, come farebbe l'operaio
                 for nome, d in (("senza_permesso", {"provato": time.time(), "guasto": "permesso"}), ("mai_letti", {"provato": time.time()}), ("zero", numeri_ | {"provato": time.time(), "giorni": [[a, 0, 0, 0] for a, *_ in numeri_["giorni"]], "video": {}})):

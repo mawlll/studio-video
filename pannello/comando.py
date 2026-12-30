@@ -90,11 +90,26 @@ def domanda(argomenti, dentro, tempo, dice, extra=()):
     return codice, b"".join(fuori)
 
 
+def parti(x):
+    """[fatte, in tutto] se ha senso, senno' None. Quello del montatore arriva da un file che non e' fidato."""
+    return x if isinstance(x, list) and len(x) == 2 and all(type(n) is int for n in x) and 0 <= x[0] <= x[1] <= 9999 and x[1] else None
+
+
+CHIAVI = ("COLLEGAMENTI", "CONTI", "GEMINI_API_KEY", "GEMINI_API_KEY_PAGAMENTO", "GEMINI_TETTO_GIORNO", "TETTO_MASSIMO_GIORNO", "TETTO_MASSIMO_MESE")
+
+
 def lancia(argomenti, tempo, giro, uno):
-    """(codice, righe, fermato). `giro(avanzamento)` si chiama ogni secondo: se torna False il comando si ferma."""
+    """(codice, righe, fermato). `giro(avanzamento)` si chiama ogni secondo; l'avanzamento e' quello che il comando ha scritto: una percentuale, o [fatte, in tutto],
+    o None se non ha ancora detto niente. Se `giro` torna False il comando si ferma. Quello della voce prima si avvisa
+    e finisce la lettura gia' chiesta, che puo' essere a pagamento: ucciderlo la butterebbe via."""
     amb = {k: os.environ[k] for k in ("PATH", "HOME", "PLAYWRIGHT_BROWSERS_PATH", "LANG", "PROGETTI", "USCITE") if k in os.environ}
     if argomenti[0] == "tg.py":                          # il bot messo dalla pagina sta nell'archivio dei collegamenti
         amb |= {k: os.environ[k] for k in ("COLLEGAMENTI", "TG_CANALE") if os.environ.get(k)}
+    if argomenti[0] in ("immagini.py", "consigli.py"):                    # chiavi delle fonti, conto delle richieste, contatto per Wikimedia; Gemini per il controllo: quella a pagamento solo per riconoscerla e non usarla
+        # e quello che serve a riconoscere il servizio scelto per i testi, se non costa: scrive le parole da cercare (chi_scrive in app/immagini.py)
+        amb |= {k: os.environ[k] for k in ("WIKIMEDIA_CONTATTO", "OLLAMA_URL", "OLLAMA_MODELLO", "LOCALI", "FUSO", "CLAUDE_CODA", "GEMINI_CODA", "CODEX_CODA", *CHIAVI) if os.environ.get(k)}
+    if argomenti[0] == "voce.py":
+        amb |= {k: os.environ[k] for k in CHIAVI if os.environ.get(k)}
     amb["PUNTI_DA"] = "pagina"
     p = subprocess.Popen([sys.executable, f"{APP}/{argomenti[0]}", *argomenti[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          start_new_session=True, cwd=APP, env=amb | {"PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}, pass_fds=uno.fd)
@@ -105,7 +120,13 @@ def lancia(argomenti, tempo, giro, uno):
         for r in righe_di(p.stdout):
             if m := re.fullmatch(r"(\d{1,3})%", r):
                 avanzamento = min(100, int(m[1]))
+            elif m := re.match(r"voce (\d{1,4})/(\d{1,4}): ", r):       # app/voce.py: una lettura fatta
+                avanzamento = parti([int(m[1]), int(m[2])]) or avanzamento
             elif r:
+                if m := re.match(r"scena (\d{1,4})/(\d{1,4}): ", r):    # app/studio.py: una scena finita
+                    avanzamento = parti([int(m[1]), int(m[2])]) or avanzamento
+                elif r.startswith("caricato PRIVATO"):                  # app/youtube.py: il video c'e', restano copertina e sottotitoli
+                    avanzamento = 100
                 righe.append(r)
                 del righe[:-40]
     t = threading.Thread(target=ascolta, daemon=True)
@@ -114,8 +135,12 @@ def lancia(argomenti, tempo, giro, uno):
     try:
         while p.poll() is None:
             if not fermato and (giro(avanzamento) is False or time.monotonic() > limite):
-                fermato = True
-                os.killpg(p.pid, signal.SIGKILL)
+                fermato, basta = True, time.monotonic() + (330 if argomenti[0] == "voce.py" else 0)      # una richiesta di voce dura al massimo 300 secondi
+                p.terminate()
+            if fermato:
+                giro(avanzamento)
+                if time.monotonic() >= basta:
+                    os.killpg(p.pid, signal.SIGKILL)
             with contextlib.suppress(subprocess.TimeoutExpired):      # non un sonno: chi toglie un video lancia due comandi di fila
                 p.wait(1)
     finally:                                             # comunque si esca, niente comandi o figli rimasti in giro

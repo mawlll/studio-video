@@ -14,6 +14,8 @@ CH = {"gemini": "AIza" + "FintaGemini" * 3 + "g111", "openai": "sk-proj-" + "Fin
 FILE_G, FILE_T = "AIza" + "DaFileGratis" * 3, "987654321:" + "DaFileTelegram" * 3
 TRACCE = ("FintaGemini", "FintaOpenai", "FintaClaude", "FintaGrok", "FintaDeep", "FintoTelegram", "DaFileGratis", "DaFileTelegram")
 PORTA = 8099
+PIX = "12345678-" + "fa17c0de" * 3
+TRACCE += ("fa17c0de",)
 SCENE = [{"detto": "parola " * 24, "forma": x, "scritta": f"Il cielo {i}", "testi": ["Uno", "Due"]} for i, x in enumerate(("titolo", "elenco", "titolo", "elenco"))]
 COPIONE = {"titolo": "Perche' il cielo e' blu", "descrizione": "La luce e l'aria.", "tag": ["cielo", "luce", "aria"], "scene": SCENE}
 visti = []                                               # (servizio, metodo, strada, header, corpo) arrivati ai finti
@@ -28,14 +30,14 @@ class Finto(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         c = json.loads(self.rfile.read(n)) if n else None
         s, _, strada = self.path[1:].partition("/")
-        if s not in CH:
+        if s not in (*CH, "pixabay"):
             s, strada = "ollama", self.path[1:]
         visti.append((s, metodo, strada, dict(self.headers), c))
         tutto, codice_, m = json.dumps(c or {}, ensure_ascii=False), 200, "gemini-3.5-flash-lite"
         if "Rifiutata" in str(dict(self.headers)) + self.path:
             codice_, d = 401, {"error": {"message": "invalid key"}, "ok": False, "description": "Unauthorized"}
         elif metodo == "GET" or s == "telegram":
-            d = {"gemini": {"models": [{"name": f"models/{m}", "supportedGenerationMethods": ["generateContent"]}]}, "ollama": {"models": [{"name": "qwen3.5:4b", "size": 3, "capabilities": ["completion"]}]},
+            d = {"pixabay": {"total": 1, "hits": [{"id": 1}]}, "gemini": {"models": [{"name": f"models/{m}", "supportedGenerationMethods": ["generateContent"]}]}, "ollama": {"models": [{"name": "qwen3.5:4b", "size": 3, "capabilities": ["completion"]}]},
                  "telegram": {"ok": True, "result": {"id": 1, "username": "finto_bot", "message_id": 55} if "/getMe" in strada or metodo == "POST" else {"title": "Canale di prova"} if "/getChat?" in strada else {"status": "administrator", "can_post_messages": True}}}.get(s) or {"data": [{"id": "gpt-6-luna"}, {"id": "gpt-ignoto"}], "is_available": True}
         else:
             if "LENTO" in tutto:
@@ -46,7 +48,7 @@ class Finto(BaseHTTPRequestHandler):
                 x = {"titolo": "Titolo rifatto", "descrizione": "Descrizione rifatta.", "tag": ["uno", "due", "tre"]}
             else:
                 x = {"testi": [{"n": i, "testo": f"Text {i}"} for i in range(1, 1 + max(map(int, re.findall(r'\\"n\\": ?(\d+)', tutto)), default=0))]}
-            t = json.dumps(x)
+            t = "rotto" if "ROTTO" in tutto else json.dumps(x)
             d = {"gemini": {"candidates": [{"content": {"parts": [{"text": t}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 500}},
                  "ollama": {"message": {"content": t}, "done_reason": "stop", "prompt_eval_count": 1000, "eval_count": 500, "total_duration": 2_500_000_000}}.get(s) or {
                  "status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": t}]}], "usage": {"input_tokens": 1000, "output_tokens": 500}}
@@ -224,7 +226,7 @@ def corsia():
         # collega
         i = chiedi("aggiungi", {"servizio": "openai", "nome": "Mia openai", "tipo": "pagamento", "busta": busta.sigilla(pub, CH["openai"], "openai"), "tetto_giorno": .5, "tetto_mese": 5.0})
         v = voce(i); ID = v.get("nuovo")
-        ok(f"aggiungi {v['testo']}", v["stato"] == "fatto" and any(x["id"] == ID and x["ultime4"] == "o222" for x in quadro()["collegamenti"]))
+        ok(f"aggiungi {v['testo']}", v["stato"] == "fatto" and any(x["id"] == ID and x["ultime3"] == "222" for x in quadro()["collegamenti"]))
         ok("aggiungi: nessun file coi dati", not (esiti / f"ai/{i}.json").exists() and not (coda / f"{i}.json").exists())
         ok("busta non riportata in nessun esito", "busta" not in (esiti / "ai.json").read_text() + (esiti / "collegamenti.json").read_text())
         i = chiedi("aggiungi", {"servizio": "openai", "nome": "Guasta", "tipo": "pagamento", "busta": "AAAA"}); ok("busta rovinata: errore chiaro", voce(i)["stato"] == "errore" and voce(i)["testo"])
@@ -339,8 +341,8 @@ def pagine():
     pub, coda, esiti = chiavi.pubblica(), t / "coda/richieste/ai", t / "coda/esiti"
     conto = lambda i, **k: {"id": i, "nome": f"<b>{i}", "tipo": "gratuita", "guasta": None, "ultimo_uso": time.time(), "ultimo_errore": {"ts": time.time(), "tipo": "quota"}, "esaurita": False, "azzeramento": "2026-01-02T09:00:00+01:00", "oggi": {"richieste": 3, "token_entrata": 1200, "token_uscita": 3400, "spesa": .0123, "errori": 1, "stimate": 0, "senza_prezzo": 0, "secondi": 60, "tetto": .5, "resta": .4877},
                                "mese": {"richieste": 30, "token_entrata": 12000, "token_uscita": 34000, "spesa": 1.5, "errori": 1, "stimate": 2, "senza_prezzo": 1, "secondi": 600, "tetto": 5, "resta": 3.5}} | k
-    voce = lambda i, s_, tipo, **k: {"id": i, "servizio": s_, "nome": f"<b>{s_}", "tipo": tipo, "ultime4": "o222", "tetto_giorno": .5, "tetto_mese": 5, "origine": "pagina", "predefinita": False, "modificabile": True} | k
-    VV = [voce("a" * 8, "openai", "pagamento", predefinita=True), voce("b" * 8, "gemini", "gratuita"), voce("c" * 8, "telegram", "gratuita"), voce("ollama", "locale", "locale", ultime4="", origine="ambiente", modificabile=False)]
+    voce = lambda i, s_, tipo, **k: {"id": i, "servizio": s_, "nome": f"<b>{s_}", "tipo": tipo, "ultime3": "222", "tetto_giorno": .5, "tetto_mese": 5, "origine": "pagina", "predefinita": False, "modificabile": True} | k
+    VV = [voce("a" * 8, "openai", "pagamento", predefinita=True), voce("b" * 8, "gemini", "gratuita"), voce("c" * 8, "telegram", "gratuita"), voce("ollama", "locale", "locale", ultime3="", origine="ambiente", modificabile=False)]
     IDC = comune.IDCHIAVE
     ok("id di prova come quelli veri", all(IDC.fullmatch(v["id"]) for v in VV))
     q = {"ora": time.time(), "pubblica": pub, "collegamenti": VV, "guasto": None, "modelli": {"a" * 8: [{"id": "gpt-6-luna", "entrata": 1, "uscita": 2, "consigliato": True}, {"id": "x<y", "entrata": None, "uscita": None, "consigliato": False}]},
@@ -353,13 +355,39 @@ def pagine():
         r = s.chiedi(via, {"a": "b"}); ok(f"fuori POST {via}: stessa pagina", r[2] == fuori[2] and not coda.exists())
     b, g, _ = s.entra()
     A, G = "a" * 8, "b" * 8
+    def spunte():
+        s.libera(); x = s.chiedi("/collegamenti/nuovo", b=b)[2]
+        return {k: (m := re.search('<em class="(gia[^"]*)">([^<]*)', y)) and m.groups() for k, y in re.findall(r'href="/collegamenti/nuovo/(\w+)"(.*?)</a>', x, re.S)}
+    v = spunte(); ok("spunta solo sui servizi collegati", {k for k, y in v.items() if y} == {"openai", "gemini", "telegram", "locale"})
+    ok("spunta: quante chiavi", tuple(v["gemini"]) == ("gia", "Già collegato: 1 chiave gratuita") and tuple(v["openai"]) == ("gia", "Già collegato: 1 a pagamento") and tuple(v["telegram"]) == ("gia", "Già collegato"))
+    s.libera(); x = s.chiedi("/collegamenti", b=b)[2]; ok("immagini: senza quadro delle fonti non si dice se sono accese", 'id="immagini"' in x and "Spegni" not in x and "Accendi" not in x)
+    q["fonti"] = {"commons": True, "openverse": False}; comune.scrivi_json(esiti / "collegamenti.json", q); s.libera(); x = s.chiedi("/collegamenti", b=b)[2]
+    ok("immagini: accesa e spenta, ognuna col suo bottone", "Spegni Wikimedia Commons" in x and "Accendi Openverse" in x and "autore va citato" in x)
+    s.libera(); x = s.chiedi("/collegamenti/nuovo", b=b)[2]; ok("immagini: tre servizi con chiave, Pexels con la nota", all(f'/collegamenti/nuovo/{k}"' in x for k in ("pixabay", "coverr", "pexels")) and "Chiavi nuove sospese da Pexels: solo se ne hai già una" in x)
+    for k in ("pixabay", "coverr", "pexels"):
+        s.libera(); r = s.chiedi(f"/collegamenti/nuovo/{k}", b=b); s.libera(); r2 = s.chiedi(f"/collegamenti/nuovo/{k}/chiave", b=b)
+        ok(f"immagini: guida e casella di {k}", r[0] == r2[0] == 200 and testate(r[1]) and "tetto_giorno" not in r2[2] and "predefinita" not in r2[2])
+    for m in ({"fonte": "pixabay", "accesa": "no"}, {"fonte": "../x", "accesa": "no"}, {"fonte": "commons", "accesa": "forse"}):
+        s.libera(); ok(f"immagini: interruttore, richiesta storta {m}", s.chiedi("/collegamenti/fonte", {"gettone": g, **m}, b=b)[0] == 404 and not list(coda.glob("*")))
+    s.libera(); ok("immagini: interruttore senza gettone: no", s.chiedi("/collegamenti/fonte", {"fonte": "commons", "accesa": "no"}, b=b)[0] in (400, 403) and not list(coda.glob("*")))
+    del q["fonti"]
+    q["conti"]["chiavi"][0]["guasta"] = "chiave"; comune.scrivi_json(esiti / "collegamenti.json", q)
+    ok("chiave rotta: niente spunta, lo dice", tuple(spunte()["openai"]) == ("gia rotta", "Collegato, ma non funziona")); q["conti"]["chiavi"][0]["guasta"] = None; comune.scrivi_json(esiti / "collegamenti.json", q)
+    c0 = q["conti"]["chiavi"][0]
+    q["collegamenti"].append(voce("d" * 8, "openai", "pagamento")); q["conti"]["chiavi"].append(conto("d" * 8))
+    c1 = q["conti"]["chiavi"][-1]
+    for g0, g1, atteso in (("credito", "credito", ("gia rotta", "Collegato, credito esaurito")), ("credito", "chiave", ("gia rotta", "Collegato, ma non funziona")),
+                           ("credito", None, ("gia", "Già collegato: 2 a pagamento, 1 con credito esaurito")), ("chiave", None, ("gia", "Già collegato: 2 a pagamento, 1 non funziona"))):
+        c0["guasta"], c1["guasta"] = g0, g1; comune.scrivi_json(esiti / "collegamenti.json", q)
+        v = tuple(spunte()["openai"]); ok(f"credito esaurito, non rotta: {g0}, {g1}", v == atteso)
+    c0["guasta"] = None; q["collegamenti"].pop(); q["conti"]["chiavi"].pop(); comune.scrivi_json(esiti / "collegamenti.json", q)
     for via in ("/collegamenti", "/collegamenti/nuovo", *(f"/collegamenti/nuovo/{x}" for x in (*CH, "locale")), *(f"/collegamenti/nuovo/{x}/chiave" for x in CH), *(f"/collegamenti/{v['id']}" for v in VV), "/scrivi", "/scrivi/progetto/pronto", "/account", "/aiuto", "/numeri"):
         s.libera(); r = s.chiedi(via, b=b)
         atteso = 409 if "pronto" in via else 200         # nella copia finta «pronto» non ha scene: si dice, non si rompe
         ok(f"{via}: {r[0]}, header, niente markup altrui", r[0] == atteso and testate(r[1]) and "<b>openai" not in r[2] and "x<y" not in r[2] and " style=" not in r[2] and not (brutte := re.findall(r"\b(?:puo|piu|gia|perche|cosi|e)(?:'|&#x27;)(?=[\s.,<])|\b1 (?:modelli|letture|testi|richieste)\b", re.sub(r"(?s)<div class=.foglio.>.*?</div>", "", r[2]))) and not re.search(r"\son\w+=", r[2]) and r[2].count("<h1") == 1)
         ok(f"{via}: indirizzi esterni solo da cliccare", not re.search(r'(src|action)="https?:', r[2]) and all("noreferrer" in x for x in re.findall(r'<a [^>]*href="https?:[^>]*>', r[2])))
     x = s.chiedi("/collegamenti", b=b)[2]
-    ok("elenco: ultime quattro, stima", all(y in x for y in ("o222", "Sono stime", "0,0123 $", "restano 0,4877 $", "Predefinita per i testi")) and "altro programma" not in x)
+    ok("elenco: ultime tre, stima", all(y in x for y in ("<b>...222</b>", "Sono stime", "0,0123 $", "restano 0,4877 $", "Predefinita per i testi")))
     x = s.chiedi(f"/collegamenti/{A}", b=b)[2]
     ok("scheda: oggi, mese, resta, azzeramento, errori", all(y in x for y in ("Questo mese", "Quanto resta", "3,50 $", "ripartono", "Ultimo errore: richieste di oggi finite", "Token scritti", "3.400")))
     for via, c in (("/collegamenti/zzzzzzzz", 404), ("/collegamenti/nuovo/altro", 404), ("/collegamenti/nuovo/altro/chiave", 404), ("/scrivi/progetto/nulla", 404), ("/scrivi/progetto/..%2fsegreti", 404), ("/ai/1", 404), ("/ai/" + "1" * 19 + "-" + "a" * 16, 404), ("/collegamenti/azione", 404), ("/account/togli", 405)):
@@ -398,7 +426,7 @@ def pagine():
     # azioni
     fai = lambda cosa, chi=A, **k: s.chiedi("/collegamenti/azione", {"gettone": g, "chi": chi, "cosa": cosa} | k, b=b)
     ok("prova", fai("prova")[0] == 303 and json.loads(quante()[0].read_text())["azione"] == "prova"); [x.unlink() for x in quante()]
-    r = fai("togli"); ok("togli: prima la conferma", r[0] == 200 and "Togliere questa chiave?" in r[2] and "o222" in r[2] and not quante())
+    r = fai("togli"); ok("togli: prima la conferma", r[0] == 200 and "Togliere questa chiave?" in r[2] and "<b>...222</b>" in r[2] and not quante())
     s.libera(); r = fai("togli_davvero", codice="123456" if codice() != "123456" else "1"); ok("togli con codice sbagliato: no", r[0] == 403 and not quante())
     s.libera(); r = fai("togli_davvero", codice=codice()); ok("togli davvero", r[0] == 303 and json.loads(quante()[0].read_text())["azione"] == "scollega"); [x.unlink() for x in quante()]
     ok("togli quella del PC: no", fai("togli_davvero", "ollama", codice=codice())[0] == 404 and fai("nulla")[0] == 404 and fai("prova", "../x")[0] == 404)
@@ -418,19 +446,27 @@ def pagine():
     r = fai("modifica", G, nome="G", tipo="gratuita"); d = json.loads(quante()[0].read_text())["dati"]; ok("solo il nome: libero", d == {"nome": "G", "tipo": "gratuita", "voce": False}); [x.unlink() for x in quante()]
     comune.scrivi_json(esiti / "collegamenti.json", q | {"collegamenti": VV + [VV[0] | {"id": "d" * 8, "nome": "Mia"}]})
     ok("nome doppio, prima del codice: no", "scegli un altro nome" in fai("modifica", nome="mia", tetto_giorno=".1", tetto_mese="1")[2] and "scegli un altro nome" in metti(codice="")[2] and not quante())
-    comune.scrivi_json(esiti / "collegamenti.json", q | {"collegamenti": VV + [VV[1] | {"id": "e" * 8, "nome": "Google Gemini"}]})
-    ok("nome proposto: il primo libero", 'value="Google Gemini 2"' in s.chiedi("/collegamenti/nuovo/gemini/chiave", b=b)[2])
+    comune.scrivi_json(esiti / "collegamenti.json", q | {"collegamenti": VV + [VV[1] | {"id": "e" * 8, "nome": "Gemini, con chiave"}]})
+    ok("nome proposto: il primo libero", 'value="Gemini, con chiave 2"' in s.chiedi("/collegamenti/nuovo/gemini/chiave", b=b)[2])
     # chiave rotta in vista; chiave tolta nei totali; canale di Telegram
     male_ = q | {"collegamenti": [VV[1] | {"predefinita": False, "nome": "Rotta"}, *VV[2:]], "conti": q["conti"] | {"chiavi": [conto(G, guasta="chiave"), conto("ollama")]}}
     comune.scrivi_json(esiti / "collegamenti.json", male_); s.libera()
     for via in ("/collegamenti", f"/collegamenti/{G}"):
         x = s.chiedi(via, b=b)[2]; ok(f"{via}: chiave rotta in vista", "Non funziona" in x and "chiave non riconosciuta" in x)
     x = s.chiedi("/scrivi", b=b)[2]; ok("Scrivi: la rotta e' segnata e non si propone; il tipo accanto al nome", "Rotta (non funziona)" in x and re.search(r'<optgroup label="Rotta: [^"]*gratuita', x) and f'value="{G}" selected' not in x and 'value="ollama" selected' in x)
-    x = s.chiedi("/numeri", b=b)[2]; ok("Numeri: chiavi tolte, totale, rotta", all(y in x for y in ("Chiavi tolte", ">Totale<", "4,52 $", "non funziona", "o222")))
+    x = s.chiedi("/numeri", b=b)[2]; ok("Numeri: chiavi tolte, totale, rotta", all(y in x for y in ("Chiavi tolte", ">Totale<", "4,52 $", "non funziona", "...222")))
+    male_["conti"]["chiavi"][0]["guasta"] = "credito"; comune.scrivi_json(esiti / "collegamenti.json", male_); s.libera()
+    for via in ("/collegamenti", f"/collegamenti/{G}", "/scrivi", "/numeri"):
+        x = s.chiedi(via, b=b)[2]; ok(f"{via}: credito esaurito, mai non funziona", "credito esaurito" in x.lower() and "non funziona" not in x.lower().replace("se la scelta non funziona te lo dico", ""))
+    for tipo_, atteso in (("credito", "Credito esaurito"), ("chiave", "Non funziona")):
+        comune.scrivi_json(esiti / "ai.json", {"voci": [{"id": "1" * 19 + "-" + "e" * 16, "azione": "prova", "chi": G, "nome": "Rotta", "stato": "errore", "testo": "Prova finta.", "nota": "", "compito": "", "tipo": tipo_, "inizio": 1, "fine": 2}]}); s.libera()
+        r = s.chiedi("/ai/" + "1" * 19 + "-" + "e" * 16, b=b); ok(f"esito della prova, {tipo_}: {atteso}", r[0] == 200 and re.findall("<h1>(.*?)</h1>", r[2]) == [atteso])
+    (esiti / "ai.json").unlink()
+    male_["conti"]["chiavi"][0]["guasta"] = "chiave"; comune.scrivi_json(esiti / "collegamenti.json", male_); s.libera()
     x = s.chiedi("/collegamenti", b=b)[2]; ok("Collegamenti: totale del mese e chiavi tolte", all(y in x for y in ("Totale del mese: 4,52 $", "Chiavi tolte, questo mese: 1 testo, 1 lettura", "I post vanno su <b>@finto_canale</b>", "20,00 $")))
     x = s.chiedi("/", b=b)[2]; ok("fascia: tutte le chiavi, anche tolte; ora dell'AI a parte", "<b>10</b> richieste di testo, 1 lettura, circa 0,06 $" in x and "Punti e caricamenti ripartono" in x and "ogni chiave ha la sua ora" in x)
     fine4 = lambda **k: comune.scrivi_json(esiti / "collegamenti.json", q | k)
-    x = s.chiedi("/v/pubblico", b=b)[2]; ok("video: il canale si vede prima di mandare", "Canale: @finto_canale." in x and 'value="telegram"' in x)
+    x = s.chiedi("/v/pubblico", b=b)[2]; ok("video: il canale si vede prima di mandare", "nel canale @finto_canale." in x and 'value="telegram"' in x)
     r = s.chiedi("/azione", {"gettone": g, "azione": "telegram", "oggetto": "pubblico"}, b=b); ok("conferma: dice quale canale", "iscritti al canale @finto_canale" in r[2])
     z = re.search(r'name="conferma" value="([^"]+)"', r[2])[1]
     for cosa, k, atteso in (("canale non scelto", {"canale": None}, "/aiuto#telegram"), ("canale scritto male", {"canale": ""}, "/aiuto#telegram"), ("nessun bot", {"collegamenti": VV[:2]}, "/collegamenti/nuovo/telegram")):
@@ -446,14 +482,14 @@ def pagine():
     # la voce si fa prima
     (t / "progetti/parlato").mkdir(); (t / "progetti/parlato/video.json").write_text(json.dumps({"formato": "short", "titolo": "Parlato", "scene": [{"tipo": "titolo", "titolo": "A", "voce": " Ciao. "}, {"tipo": "titolo", "titolo": "B", "voce": "Due."}, {"tipo": "titolo", "titolo": "C", "voce": "x", "audio": "a.wav"}]}))
     s.web._vista["ora"] = -99; x = s.chiedi("/v/parlato", b=b)[2]
-    ok("manca la voce: passo suo, comando pronto, montaggio fermo", "Mancano 2 letture" in x and "docker compose run --rm voce parlato" in x and 'value="monta"' not in x and "Prima serve la voce" in x and s.chiedi("/azione", {"gettone": g, "azione": "monta", "oggetto": "parlato"}, b=b)[0] == 409)
+    ok("manca la voce: si dice quante letture, niente terminale, montaggio fermo", "Mancano 2 letture" in x and "docker" not in x and 'value="tutto"' in x and 'value="monta"' not in x and s.chiedi("/azione", {"gettone": g, "azione": "monta", "oggetto": "parlato"}, b=b)[0] == 409)
     import voce as voce_
     for testo in ("Ciao.", "Due."):
         f_ = voce_.file_di(t / "progetti/parlato", {}, testo); f_.parent.mkdir(exist_ok=True); f_.touch()
-    s.web._vista["ora"] = -99; s.libera(); x = s.chiedi("/v/parlato", b=b)[2]; ok("voce fatta: stesso nome di file di app/voce.py, si monta", "letture" not in x and 'value="monta"' in x)
+    s.web._vista["ora"] = -99; s.libera(); x = s.chiedi("/v/parlato", b=b)[2]; ok("voce fatta: stesso nome di file di app/voce.py, si monta", "Mancano" not in x and 'value="voce"' not in x and 'value="monta"' in x)
     import shutil as sh; sh.rmtree(t / "progetti/parlato"); s.web._vista["ora"] = -99
     s.web.collegamenti._appena.clear()                   # tolte qui a mano: per la pagina sarebbero ancora in viaggio, e dieci insieme sono troppe
-    x = s.chiedi("/aiuto", b=b)[2]; ok("Aiuto: togliere, testi, file, comando, canale, YouTube, voce", all(y in x for y in ('id="togliere"', 'id="testi"', "«Annulla»", "rilancia avvia", "TG_CANALE=@", "tg.py canali", "youtube collega", "voce NOME", 'id="env"', 'id="voce"', 'id="telegram"', 'id="youtube"')) and "up -d" not in x and s.chiedi("/aiuto")[2] == fuori[2])
+    x = s.chiedi("/aiuto", b=b)[2]; ok("Aiuto: togliere, testi, file, comando, canale, YouTube, voce", all(y in x for y in ('id="togliere"', 'id="testi"', "«Annulla»", "rilancia avvia", "TG_CANALE=@", "tg.py canali", "youtube collega", "Cosa fa da solo", 'id="env"', 'id="voce"', 'id="telegram"', 'id="youtube"')) and "up -d" not in x and s.chiedi("/aiuto")[2] == fuori[2])
     # scrivi
     s.libera()
     K = {"gettone": g, "argomento": "Il cielo", "formato": "short", "secondi": "40", "lingua": "it", "chi": f"{A} gpt-6-luna"}
@@ -490,9 +526,12 @@ def pagine():
     F = {"gettone": g, "base": "", "file": "", "formato": "short", "lingua": "it", "titolo": "Il cielo", "descrizione": "D", "tag": "a, b", "nome": "cielo", "chi": A, "s1_tipo": "titolo", "s1_titolo": "Cielo", "s1_sotto": "", "s1_voce": "Ciao.", "s2_tipo": "elenco", "s2_titolo": "E", "s2_punti": "Uno\r\nDue", "s2_voce": "Uno, due."}
     foglio = lambda **k: s.chiedi("/scrivi/foglio", F | k, b=b)
     r = foglio(cosa="salva"); d = json.loads(quante()[0].read_text())["dati"]
-    ok("salva: progetto nuovo", r[0] == 303 and d["nome"] == "cielo" and d["sopra"] is False and d["video"]["scene"][1]["punti"] == ["Uno", "Due"] and d["video"]["tag"] == ["a", "b"]); [x.unlink() for x in quante()]
+    ok("salva: progetto nuovo, e parte da solo", r[0] == 303 and d["parti"] is True and d["nome"] == "cielo" and d["sopra"] is False and d["video"]["scene"][1]["punti"] == ["Uno", "Due"] and d["video"]["tag"] == ["a", "b"]); [x.unlink() for x in quante()]
+    r = foglio(cosa="salva_solo", titolo_video="no"); ok("titolo a schermo: la scelta arriva al salvataggio", json.loads(quante()[0].read_text())["dati"]["video"].get("titolo_video") is False); [x.unlink() for x in quante()]
+    r = foglio(cosa="salva_solo", titolo_video="<b>"); ok("titolo a schermo: valore strano, come se non ci fosse", "titolo_video" not in json.loads(quante()[0].read_text())["dati"]["video"]); [x.unlink() for x in quante()]
+    r = foglio(cosa="salva_solo"); ok("salva soltanto: non parte", r[0] == 303 and json.loads(quante()[0].read_text())["dati"]["parti"] is False); [x.unlink() for x in quante()]
     r = foglio(cosa="salva", nome="nuovo"); ok("salva su uno esistente: chiede, in cima e col bottone li'", r[0] == 409 and 0 < r[2].find('name="sopra" value="nuovo"') < r[2].find('id="foglio"') and r[2].count('name="sopra"') == 1 and not quante())
-    (t / "progetti/mio").mkdir(); (t / "progetti/mio/video.json").write_text(json.dumps(V | {"titolo": "Mio"})); r = s.chiedi("/scrivi/progetto/mio", b=b); ok("si corregge un progetto non ancora su YouTube: resta il suo nome", r[0] == 200 and 'name="nome" value="mio"' in r[2])
+    (t / "progetti/mio").mkdir(); (t / "progetti/mio/video.json").write_text(json.dumps(V | {"titolo": "Mio"})); r = s.chiedi("/scrivi/progetto/mio", b=b); ok("si corregge un progetto non ancora su YouTube: resta il suo nome", r[0] == 200 and '<select name="titolo_video"><option value="si" selected>' in r[2] and 'name="nome" value="mio"' in r[2])
     import shutil as sh2; sh2.rmtree(t / "progetti/mio")
     r = foglio(cosa="salva", nome="nuovo", sopra="altro"); ok("la casella vale solo per quel nome", r[0] == 409 and not quante())
     r = foglio(cosa="salva", nome="nuovo", sopra="nuovo"); ok("con la casella: parte", r[0] == 303 and json.loads(quante()[0].read_text())["dati"]["sopra"] is True); [x.unlink() for x in quante()]
@@ -650,7 +689,7 @@ def occhi():
                     time.sleep(.25)
             guai.clear()
             pg.fill("[name=utente]", "admin"); pg.fill("[name=password]", PAROLA); pg.click("button"); pg.wait_for_selector("header")
-            ok(f"{w} menu", pg.locator("header nav:has(a)").first.locator("a").all_text_contents() == ["Canale", "Progetti sul PC", "Numeri", "Scrivi", "Collegamenti", "Account", "Aiuto"] and pg.locator(".barra [aria-current]").text_content() == pg.locator(".menu nav [aria-current]").text_content() == "Canale")
+            ok(f"{w} menu", pg.locator("header nav:has(a)").first.locator("a").all_text_contents() == ["Canale", "Progetti sul PC", "Numeri", "Scrivi", "Musica", "Collegamenti", "Account", "Aiuto"] and pg.locator(".barra [aria-current]").text_content() == pg.locator(".menu nav [aria-current]").text_content() == "Canale")
             for _ in range(60):                          # il primo quadro dell'operaio
                 pg.goto(casa_ + "/collegamenti")
                 if pg.locator(".chiavi li").count():
@@ -674,7 +713,24 @@ def occhi():
                 pg.fill("[name=tetto_giorno]", "0,80"); pg.click("button:text('Salva')"); pg.wait_for_selector("h1:text('Confermi il cambio?')"); vedi("alzare")
                 pg.fill("[name=password]", PAROLA); pg.click("button:text('Sì, salva')"); pg.wait_for_selector("h1:text('Salvato')")
                 pg.click("text=Torna a"); ok("tetto alzato con la password", pg.input_value("[name=tetto_giorno]") == "0,8")
-            pg.goto(casa_ + "/aiuto"); vedi("aiuto"); pg.goto(casa_ + "/v/faro"); vedi("senza_voce"); ok(f"{w} manca la voce: si legge il comando", "voce faro" in pg.inner_text(".passi"))
+            # immagini: spegni e riaccendi una fonte, poi una chiave di Pixabay fino alla prova
+            for fa, dopo in (("Spegni", "Accendi"), ("Accendi", "Spegni")):
+                pg.goto(casa_ + "/collegamenti"); pg.click(f"button:text('{fa} Openverse')"); pg.wait_for_selector("h1:text('Salvato')"); pg.click("text=Torna alle immagini")
+                for _ in range(40):
+                    if pg.locator(f"button:text('{dopo} Openverse')").count():
+                        break
+                    time.sleep(.5); pg.reload()
+                ok(f"{w} Openverse: {fa.lower()}", pg.locator(f"button:text('{dopo} Openverse')").count() == 1)
+                giro or vedi("immagini_" + fa.lower())
+            if not giro:
+                pg.goto(casa_ + "/collegamenti/nuovo/pixabay"); vedi("pixabay_guida"); pg.click("text=Ho la chiave"); pg.wait_for_selector("[name=chiave]"); pg.fill("[name=chiave]", PIX)
+                pg.fill("[name=nome]", "Le mie foto"); pg.fill("[name=password]", PAROLA); vedi("pixabay_incolla"); pg.click("button:text('Collega')"); pg.wait_for_selector("h1:text('Collegata')")
+                pg.click("button:text('Prova')"); pg.wait_for_selector("h1:text('Funziona')"); vedi("pixabay_prova"); pg.click("text=Vedi Le mie foto"); vedi("pixabay_scheda")
+                ok("Pixabay: niente tetti ne' modelli nella scheda", not pg.locator("[name=tetto_giorno]").count() and not pg.locator("button:text('modelli')").count())
+                pg.goto(casa_ + "/collegamenti"); vedi("collegamenti_pieni"); ok("Pixabay sta fra le immagini, senza chiave in vista", "Le mie foto" in pg.inner_text("#immagini") and PIX not in pg.content())
+                pg.goto(casa_ + "/collegamenti/nuovo"); vedi("servizi_pieni"); ok("Pixabay: spunta «Già collegato»", "Già collegato" in pg.inner_text("a[href='/collegamenti/nuovo/pixabay']"))
+                pg.goto(casa_ + "/scrivi"); ok("Pixabay non finisce fra chi scrive i testi", "Le mie foto" not in pg.inner_text("[name=chi]"))
+            pg.goto(casa_ + "/aiuto"); vedi("aiuto"); pg.goto(casa_ + "/v/faro"); vedi("senza_voce"); ok(f"{w} manca la voce: si legge quante letture", "letture della voce" in pg.inner_text(".ora") or "lettura della voce" in pg.inner_text(".ora"))
             pg.goto(casa_ + "/numeri"); vedi("numeri_ai")
             # la bozza: esco, torno, e il testo c'e'
             pg.goto(casa_ + "/scrivi"); pg.fill("[name=argomento]", "Una bozza lunga"); pg.wait_for_timeout(600); pg.goto(casa_ + "/")
@@ -684,12 +740,12 @@ def occhi():
             pg.fill("[name=argomento]", "Perche' il cielo e' blu"); pg.select_option("[name=chi]", index=pg.evaluate(f"[...document.querySelector('[name=chi]').options].findIndex(o=>o.text.startsWith('Mia chiave {w}'))")); vedi("scrivi")
             pg.click("button:text('Scrivi il copione')"); pg.wait_for_selector("[data-foglio]"); ok(f"{w} avviso di rileggere", "Rileggi tutto" in pg.inner_text("main")); vedi("foglio")
             nome = f"cielo_{w}"
-            pg.fill("[name=titolo]", f"Il cielo corretto {w}"); pg.fill("[name=nome]", "faro"); pg.click("button:text('Salva il progetto')")
+            pg.fill("[name=titolo]", f"Il cielo corretto {w}"); pg.fill("[name=nome]", "faro"); pg.click("button:text('Salva soltanto'):visible")
             pg.wait_for_selector("[name=sopra]"); ok(f"{w} sopra uno esistente: chiede, e tiene le correzioni", pg.input_value("[name=titolo]") == f"Il cielo corretto {w}" and json.loads((t / "progetti/faro/video.json").read_text())["titolo"] == "Il faro"); vedi("sostituire")
-            pg.fill("[name=nome]", nome); pg.click("button:text('Salva il progetto')"); pg.wait_for_selector("h1:text('Salvato')"); vedi("salvato")
+            pg.fill("[name=nome]", nome); pg.click("button:text('Salva soltanto'):visible"); pg.wait_for_selector("h1:text('Salvato')"); vedi("salvato")
             ok(f"{w} salvato: nessuna bozza resta", pg.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('foglio:')).length") == 0)
             ok(f"{w} progetto su disco, corretto a mano", json.loads((t / f"progetti/{nome}/video.json").read_text("utf-8"))["titolo"] == f"Il cielo corretto {w}")
-            pg.click("text=Apri il progetto"); ok(f"{w} compare fra i video", f"Il cielo corretto {w}" in pg.inner_text("main"))
+            pg.click("a:text('Apri il video')"); ok(f"{w} compare fra i video", f"Il cielo corretto {w}" in pg.inner_text("main"))
             pg.goto(casa_ + f"/scrivi/progetto/{nome}"); pg.click("button:text('Traduci tutto')"); pg.wait_for_url("**/ai/**"); pg.wait_for_selector("[data-foglio]"); ok(f"{w} tradotto, con un nome nuovo {pg.input_value('[name=nome]')} {pg.input_value('[name=titolo]')} {pg.inner_text('.prima,.allarme')[:200]}", pg.input_value("[name=nome]") == nome + "_en" and pg.input_value("[name=titolo]").startswith("Text"))
             if giro:                                     # togli: due passi e la password
                 pg.goto(casa_ + "/collegamenti"); pg.click("text=Mia chiave 1280"); pg.click("button:text('Togli questa chiave')"); vedi("togli")
@@ -713,7 +769,7 @@ def occhi():
 
 
 # ------------------------------------------------------------------ dal PC
-def fuori():
+def fuori(io=__file__):
     pannello, app = Path(os.environ.get("PANNELLO", QUI.parent / "pannello")).resolve(), QUI.parent / "app"
     tmp, sigla = Path(tempfile.mkdtemp(prefix="collegamenti_prova")), f"collegamenti_prova_{os.getpid()}"
     chiuso = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp:size=1g,mode=1777", "--user", "1000:1000", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
@@ -721,7 +777,7 @@ def fuori():
     parti = os.environ.get("PARTI", "motori corsia pagine conto occhi").split()
 
     def parte(nome, immagine, *altro):
-        return subprocess.Popen(["docker", "run", "--rm", "--name", f"{sigla}_{nome}", *chiuso, *altro, "--entrypoint", "python", immagine, "/tests/collaudo_collegamenti.py", nome],
+        return subprocess.Popen(["docker", "run", "--rm", "--name", f"{sigla}_{nome}", *chiuso, *altro, "--entrypoint", "python", immagine, f"/tests/{Path(io).name}", nome],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=os.environ | {"MSYS_NO_PATHCONV": "1"})
     pezzi, tot = {}, [0, 0]
     try:
@@ -734,13 +790,13 @@ def fuori():
                     time.sleep(.2)
                 pezzi[x] = parte(x, STUDIO, "--network", f"container:{sigla}_servi", "-v", f"{tmp}:/dati", *(["-v", f"{Path(os.environ['FOTO']).resolve()}:/foto"] if os.environ.get("FOTO") else []))
             else:
-                pezzi[x] = parte(x, PAGINA if x in ("pagine", "conto") else STUDIO, "--network", "none")
+                pezzi[x] = parte(x, PAGINA if x in ("pagine", "pagina", "conto") else STUDIO, "--network", "none")
         for nome, p in pezzi.items():
             o = p.communicate(timeout=240)[0]
             u = re.fullmatch(r"(\d+)/(\d+) verdi", o.strip().splitlines()[-1] if o.strip() else "")
             print(f"{nome}: {u[0] if u else 'NON FINITO'}")
             if p.returncode or not u:
-                print("\n".join(r for r in o.splitlines() if "SICUREZZA {" not in r)[-4000:])
+                print("\n".join(r for r in o.splitlines() if "SICUREZZA {" not in r)[-6000:])
             tot = [tot[0] + (int(u[1]) if u else 0), tot[1] + (int(u[2]) if u else 1)]
     finally:
         for x in (*parti, "servi"):

@@ -10,9 +10,9 @@ from comando import domanda
 from comune import AZIONI_AI, ESITI, ESITI_AI, IDCHIAVE, PESO_AI, RICHIESTA, RICHIESTE_AI, SCADE, USCITE, Rotto, leggi_json, pulisci, scrivi_json
 
 AMBIENTE = ("SEGRETI", "COLLEGAMENTI", "TG_FILE", "OLLAMA_URL", "OLLAMA_MODELLO", "LOCALI", "FUSO", "TG_CANALE", "TETTO_MASSIMO_GIORNO", "TETTO_MASSIMO_MESE",
-            "GEMINI_API_KEY", "GEMINI_API_KEY_PAGAMENTO", "GEMINI_TETTO_GIORNO")
+            "GEMINI_API_KEY", "GEMINI_API_KEY_PAGAMENTO", "GEMINI_TETTO_GIORNO", "CLAUDE_CODA", "GEMINI_CODA", "CODEX_CODA")
 CAMPI = {"aggiungi": {"servizio", "nome", "tipo", "busta", "tetto_giorno", "tetto_mese", "predefinita", "voce"}, "modifica": {"nome", "tipo", "tetto_giorno", "tetto_mese", "predefinita", "voce"},
-         "scollega": set(), "prova": set(), "modelli": set(), "scrivi": {"id", "modello", "compito", "dati"}, "salva": {"nome", "video", "base", "sopra"}}
+         "scollega": set(), "prova": set(), "modelli": set(), "scrivi": {"id", "modello", "compito", "dati"}, "salva": {"nome", "video", "base", "sopra", "parti"}, "fonte": {"fonte", "accesa"}}
 TEMPO, TEMPO_TESTI = 120, 3000                           # testi: due richieste lente, fino a 15 minuti l'una
 TIENI, TIENI_TESTI, OGNI = 300, 40, 300
 QUADRO = ESITI / "collegamenti.json"
@@ -39,9 +39,22 @@ def comando(argomenti, dati=None, tempo=TEMPO):
             "errore": "Ci ha messo troppo ed è stato fermato. Se era già partita, la richiesta resta contata." if codice is None else "Il programma si è fermato senza rispondere. Riprova."}
 
 
+def piano(quale):
+    """A che punto e' un abbonamento, solo per accorgersi che e' cambiato: a leggerlo davvero e' app/piano.py."""
+    if not os.environ.get(quale):
+        return None
+    try:
+        d = leggi_json(Path(os.environ[quale]) / "stato.json", 16384) or {}
+        return d.get("accesso"), d.get("riprende"), d.get("extra"), d.get("modelli"), d.get("quota"), time.time() - d["ora"] < 40
+    except (Rotto, KeyError, TypeError):
+        return None
+
+
 class Corsia:
-    def __init__(self, fine, occupato):
-        """`occupato(nome)` dice se l'altra corsia sta lavorando su quel progetto."""
+    def __init__(self, fine, occupato, tutto=lambda nome: False, scrive=None):
+        """`occupato(nome)` dice se l'altra corsia sta lavorando su quel progetto; `tutto(nome)` le chiede «Fai tutto», dopo un salvataggio che lo vuole (`parti`);
+        `scrive`: il lucchetto di chi cambia progetti/, comune col cestino."""
+        self.tutto, self.scrive = tutto, scrive or threading.Lock()
         self.fine, self.occupato, self.uno, self.voci = fine, occupato, threading.RLock(), []
         self.quadro, self.letto, self.segni, self.indietro = {"ora": 0, "pubblica": None, "collegamenti": [], "conti": None, "modelli": {}, "guasto": None}, -9e9, None, True
         self.muta = 0
@@ -177,12 +190,14 @@ class Corsia:
 
     def lavora(self, a, chi, dati, v):
         if a == "salva":
-            if isinstance(dati.get("nome"), str) and self.occupato(dati["nome"]):
-                return {"ok": False, "tipo": "occupato", "errore": "Su questo progetto sta lavorando un'altra azione: aspetta che finisca."}
-            return comando(["bozza.py"], dati)
+            with self.scrive:
+                if isinstance(dati.get("nome"), str) and self.occupato(dati["nome"]):
+                    return {"ok": False, "tipo": "occupato", "errore": "Su questo progetto sto già lavorando: aspetta che finisca, o fermalo dalla sua pagina."}
+                r = comando(["bozza.py"], {k: x for k, x in dati.items() if k != "parti"})
+            return r | {"partito": self.tutto(r["nome"])} if r["ok"] and dati.get("parti") is True else r
         if a == "scrivi":
             return comando(["ai.py", "scrivi"], dati, TEMPO_TESTI)
-        return comando(["ai.py", a, *([chi] if chi else [])], dati if a in ("aggiungi", "modifica") else None)
+        return comando(["ai.py", a, *([chi] if chi else [])], dati if a in ("aggiungi", "modifica", "fonte") else None)
 
     # ---- quello che la pagina mostra ----
     def guarda(self):
@@ -193,6 +208,7 @@ class Corsia:
                 s.append(f.stat().st_mtime_ns)
             except OSError:
                 s.append(0)
+        s += [piano("CLAUDE_CODA"), piano("GEMINI_CODA"), piano("CODEX_CODA")]
         passati = time.monotonic() - self.letto
         if passati > OGNI or s != self.segni and passati > 15:
             self.segni = s
@@ -208,16 +224,20 @@ class Corsia:
         e = comando(["ai.py", "elenco"])
         c = comando(["ai.py", "conti"]) if e["ok"] else e
         q["guasto"] = q["guasto"] or (None if e["ok"] and c["ok"] else pulisci((c if e["ok"] else e)["errore"], 300))
-        q["collegamenti"] = e["collegamenti"] if e["ok"] else []
+        q["collegamenti"], q["piano"], q["piani"] = (e["collegamenti"], e.get("piano"), e.get("piani")) if e["ok"] else ([], None, None)
+        q["fonti"] = e.get("fonti") or self.quadro.get("fonti")
         q["conti"] = {k: x for k, x in c.items() if k != "ok"} if c["ok"] else None
         voci = {x["id"]: x for x in q["collegamenti"]}
-        if chi in voci and voci[chi]["servizio"] != "telegram" and modelli is None:
-            r = comando(["ai.py", "modelli", chi])
-            modelli = r["modelli"] if r["ok"] else None
+        presi = {chi: modelli}
+        for x in {chi, "gemini-piano", "codex-piano"} & set(voci):      # quelli dei piani Gemini e ChatGPT li dice il loro servente: si rileggono sempre, non partono richieste
+            if voci[x]["servizio"] not in ("telegram", "pixabay", "coverr", "pexels") and presi.get(x) is None:
+                r = comando(["ai.py", "modelli", x])
+                presi[x] = r["modelli"] if r["ok"] else None
         with self.uno:
             m = {k: x for k, x in self.quadro["modelli"].items() if k in voci or not e["ok"]}
-            if chi in voci and modelli is not None:
-                m[chi] = modelli[:30]                    # il consigliato e quelli col prezzo sono i primi
+            for x, y in presi.items():
+                if x in voci and y is not None:
+                    m[x] = y[:40]                        # il consigliato e quelli col prezzo sono i primi
             self.quadro = q | {"modelli": m}
             try:
                 scrivi_json(QUADRO, self.quadro, 5)

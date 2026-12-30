@@ -12,15 +12,18 @@ P = pagina (`pannello`, 8790), O = `operaio`, M = `montatore`, A = `avvisi`.
 | | Rete | Segreti | Scrive in |
 |---|---|---|---|
 | P | sua, solo IPv6, porta su 127.0.0.1 | solo `segreti_pannello/` | `segreti_pannello` (pagina Account), `coda/richieste`, `coda/sicurezza`, `coda/avvisi/pannello` |
-| O | rete di base, nessuna porta; raggiunge il PC (`host.docker.internal`) per Ollama | `segreti/` (YouTube, Telegram), `segreti_collegamenti/` (chiavi AI e chiave che le apre), chiavi Gemini di `.env` | `uscite`, `progetti` (solo `app/bozza.py`), `segreti`, `segreti_collegamenti`, `coda/*` tranne `sicurezza` e, di `avvisi`, solo `avvisi/operaio`; `conti` (spese) |
+| O | rete di base, nessuna porta; raggiunge il PC (`host.docker.internal`) per Ollama | `segreti/` (YouTube, Telegram), `segreti_collegamenti/` (chiavi AI e chiave che le apre), chiavi Gemini di `.env` | `uscite`, `progetti` (solo `app/bozza.py` e `app/voce.py`), `segreti`, `segreti_collegamenti`, `coda/*` tranne `sicurezza` e, di `avvisi`, solo `avvisi/operaio`; `conti` (spese) |
 | M | nessuna | nessuno | `uscite`, `coda/montaggio`, `coda/avvisi/montatore` |
 | A | rete di base, nessuna porta | `AVVISI_ID` e `AVVISI_TOKEN`, da `.env` | `coda/avvisi` |
+| C = `claude`, facoltativo | rete di base, nessuna porta | solo `segreti_claude/` (l'accesso all'abbonamento Claude). Nessun altro lo monta | `segreti_claude`, `coda/claude` |
+| G = `gemini`, facoltativo | rete di base, nessuna porta | solo `segreti_gemini/` (l'accesso al conto Google). Nessun altro lo monta | `segreti_gemini`, `coda/gemini` |
+| X = `codex`, facoltativo | rete di base, nessuna porta | solo `segreti_codex/` (l'accesso al piano ChatGPT). Nessun altro lo monta | `segreti_codex`, `coda/codex` |
 | `sposta_accesso` | nessuna | `segreti/` e `segreti_pannello/`, un attimo a ogni accensione | le stesse due |
 
 Tutto [T]: la parte «vicini» accende il compose vero su una copia finta e guarda montaggi, reti, porte e tetti.
 `compose.accesso.yml` (solo `avvia password` e `avvia codice`): nessuna rete, `segreti/` e `segreti_pannello/`, più `pannello/` in sola lettura per il disegno del codice.
 Cartelle del PC (`avvia cartelle`): in sola lettura e solo in `studio`, senza rete né segreti; nessun servizio della dashboard le monta [P].
-A mano (`compose.yml`): `voce` e `youtube` vedono `segreti_collegamenti/` in sola lettura. `conti/` lo vedono solo O e `voce`: M no [T].
+A mano (`compose.yml`): `voce`, `youtube` e `immagini` vedono `segreti_collegamenti/` in sola lettura. `conti/` lo vedono solo O, `voce` e `immagini`: M no [T].
 Chi gira insieme a chi: O ha una fila sola e due lucchetti, `una_sola` in `coda/montaggio/` (comune con M) e `fuori` in `coda/esiti/` (solo O: M non può tenere fermo chi toglie un video [T]), tenuti anche dal comando partito: se O o M cadono, il lavoro dopo aspetta [T]. Le azioni lunghe (montaggio, caricamento, lettura del canale) tengono `una_sola`;
 metti privato, togli e annulla tengono `fuori` e passano accanto alle lunghe; pubblica, post e cambio dei testi li prendono tutti e due, quindi mai insieme a chi toglie [T] `collaudo_insieme.py`, `collaudo_pannello.py`.
 Se la fila aspetta un lucchetto da più di 6 minuti, O lo scrive nel registro, manda un avviso e la pagina lo dice [T].
@@ -37,7 +40,7 @@ O non si fida di M: esito controllato e ripulito, video con un collegamento fra 
 | IP solo da `cf-connecting-ip` | c'è | [T] mai `X-Forwarded-For`; gli altri container non raggiungono P |
 | Tetti prima dei calcoli, controlli chiusi in caso di guasto | c'è | [T] |
 | Codice a 6 cifre una volta sola, anche dopo riavvio | c'è | [T] |
-| Cookie `__Host-`, Secure, HttpOnly, Strict; Origin e gettone | c'è | [T] |
+| Cookie `__Host-`, Secure, HttpOnly, Strict; Origin e gettone | c'è | [T] solo in `http` da questo computer, senza segni di tunnel: nomi `casa-`, senza Secure (Safari li rifiuta). Fuori non valgono, nemmeno rinominati (firma diversa). Resta: i cookie non distinguono le porte, quindi un altro servizio su `127.0.0.1` aperto nello stesso browser li riceve (chi li ha è dentro) o ne pianta di falsi (e chiude fuori) |
 | Conferma, doppio clic, mai due caricamenti | c'è | [T] conferma usa e getta, `presi/` con O_EXCL, O ricontrolla tutto |
 | Accesso separato dai segreti del canale | c'è | [T] `segreti/pannello.json` si sposta da solo in `segreti_pannello/`, stessi password e codice. Se ce n'è già uno nuovo vale quello: O non può decidere chi entra |
 | Codice facoltativo | c'è | [T] il file deve dirlo (`senza_codice`): se il codice manca e basta, non entra nessuno. Porta, rifiuti e tempi uguali con e senza |
@@ -49,17 +52,54 @@ O non si fida di M: esito controllato e ripulito, video con un collegamento fra 
 ## Collegamenti e testi con l'AI
 | Regola | Stato | Prova o motivo |
 |---|---|---|
-| Chiave solo in entrata | c'è | [T] P la chiude (X25519, ChaCha20-Poly1305), O l'apre. Mai in chiaro in coda, esiti, registri, errori, pagine: cercata su tutto il disco della copia. Si vedono le ultime 4 cifre |
+| Chiave solo in entrata | c'è | [T] P la chiude (X25519, ChaCha20-Poly1305), O l'apre. Mai in chiaro in coda, esiti, registri, errori, pagine: cercata su tutto il disco della copia. Si vedono le ultime 3 lettere |
 | Aggiungere e togliere | c'è | [T] vuole il codice nuovo, o la password se il codice non è attivo; togliere ha una pagina di conferma |
-| Corsia sua in O | c'è | [T] `coda/richieste/ai`, sette azioni e campi chiusi; richiesta tolta dalla fila prima di partire: se O cade non si ripaga |
+| Corsia sua in O | c'è | [T] `coda/richieste/ai`, otto azioni e campi chiusi; richiesta tolta dalla fila prima di partire: se O cade non si ripaga |
 | Spesa | c'è | [T] tetto al giorno e al mese per chiave, prenotato prima; voce e testi insieme; registro illeggibile, o con più di tre righe rovinate, = niente a pagamento; nessun passaggio da solo a un'altra chiave |
 | Alzare la spesa | c'è | [T] tetto più alto, tipo «a pagamento» e uso per la voce vogliono codice o password; abbassare è libero. Tetto vuoto rifiutato. Massimo di tutte le chiavi messe dalla pagina in `.env` (5 al giorno, 20 al mese): dalla pagina non si tocca. Modello senza prezzo: rifiutato |
+| «Fai tutto» e voce dalla pagina | c'è | [T] P chiede solo `tutto`, `voce`, `ferma`, senza parametri: O sceglie il passo e lancia `app/voce.py` con gli stessi tetti di sempre. Chi entra nella pagina ora può far leggere un copione a pagamento, ma non oltre i tetti, che dalla pagina si alzano solo con codice o password. Mai la pubblicazione. Dopo un riavvio non riparte niente da solo; esito incerto del caricamento = fermo. `collaudo_da_solo.py` |
+| «Programma» | c'è | [T] conferma obbligatoria; P manda solo una data in formato fisso (O rifiuta il resto). Solo video privati e mai usciti; dopo la modifica si ricontrolla la data detta da YouTube. Finché c'è una data, «Elimina» è bloccato |
+| «Elimina» e cestino | c'è | [T] P chiede `elimina`, `rimetti`, `svuota` e mostra la conferma; solo O sposta i file. Nomi con regole chiuse, niente percorsi, collegamenti simbolici mai seguiti. Rifiutata per un video pubblicato (anche se poi rimesso privato, quando da qui si è visto), per un caricamento dall'esito incerto e mentre si lavora. Chi entra nella pagina può mettere nel cestino i video mai pubblicati e cancellarli per sempre con una seconda conferma. Registri delle spese mai toccati. `collaudo_da_solo.py` |
 | Chiave tolta o cambiata di tipo | c'è | [T] quello che ha speso resta nei conti |
+| Chiave tolta | c'è | [T] sparisce da `collegamenti.json`, busta compresa. Quelle di `.env` e `telegram.env` si tolgono solo sul PC |
+| Claude a consumo e abbonamento separati | c'è | [T] nessun passaggio da solo, in nessuna direzione. A Claude Code non arriva nessuna variabile `ANTHROPIC_*`; se dice che sta per usare una chiave, o se il conto non è un abbonamento, il lavoro si ferma |
+| Accesso all'abbonamento | solo dal PC | [T] lo chiede e lo tiene Claude Code originale (`avvia claude`); la pagina non ha un campo per incollarlo e rifiuta `sk-ant-oat` e `sk-ant-ort`. Mai in coda, registri, esiti, pagine. O vede solo `coda/claude` |
+| Claude Code | chiuso | [T] senza strumenti, MCP, impostazioni, memoria e sessioni; testo da stdin; uno per volta, con tempo massimo. Versione e impronta fissate in `claude/Dockerfile` |
+| Gemini con chiave e abbonamento separati | c'è | [T] nessun passaggio da solo, in nessuna direzione, nemmeno fra i due abbonamenti. Ad Antigravity non arriva nessuna variabile `GEMINI_*` o `GOOGLE_*`. La pagina non ha un campo per l'accesso e rifiuta `ya29.`, `1//0`, `4/0`, `refresh_token` |
+| Antigravity CLI | chiuso | [T] programma di Google non modificato, versione e impronta fissate in `gemini/Dockerfile`, aggiornamenti spenti. Contenitore senza root, sola lettura, zero capacità. Un agente senza strumenti e tutti i permessi negati: ognuno dei due ferma da solo scrittura, comandi e letture; se uno strumento parte lo stesso il lavoro si ferma. Mai `--dangerously-skip-permissions`. Testi e registri di agy cancellati dopo ogni lavoro |
+| Hook che nega tutto | c'è, ma da solo non basta | [T] con un conto Google finto l'agy 1.6.5 lo carica e non lo chiama; il perché non è accertato e col conto vero non è provato. Anche `--sandbox` qui non ha effetto: il contenitore vieta gli spazi utente che gli servono |
+| Crediti a pagamento di Google | spenti | [T] `useG1Credits: false` riscritto e riletto prima di ogni avvio e ripetuto sulla riga di comando; nelle richieste non compare nessun credito |
+| ChatGPT con chiave e abbonamento separati | c'è | [T] nessun passaggio da solo, in nessuna direzione. A Codex arrivano solo `PATH`, `LANG`, `HOME` e `CODEX_HOME`: nessuna chiave API. Se l'accesso è a chiave e non a un piano ChatGPT, il lavoro non parte. La pagina non ha un campo per l'accesso e rifiuta i gettoni e il contenuto di `auth.json` |
+| Accesso al piano ChatGPT | solo dal PC | [T] lo chiede e lo tiene Codex originale (`avvia codex`, codice del dispositivo); qui di `auth.json` si guarda solo la data. Mai in coda, registri, esiti. Provato con una OpenAI finta, non con un conto vero |
+| Codex CLI | chiuso | [T] programma di OpenAI non modificato, versione e impronta fissate in `codex/Dockerfile`. Contenitore senza root, sola lettura, zero capacità. In modo `app-server` con la conversazione isolata al modello non arriva nessuno strumento; se l'isolamento non è confermato non parte nessuna richiesta, e se arriva qualcosa che non è testo il programma viene fermato. Della sua cartella restano solo l'accesso e il numero d'installazione |
+| Crediti a consumo di OpenAI | non si possono spegnere | [T] quota letta prima di ogni richiesta: finita o illeggibile, non parte; coi crediti sul conto ci si ferma al 95%. Una richiesta partita poco sotto la soglia può consumarne. Sicuro è solo non avere crediti sul conto |
 | Testi dell'AI | non fidati | [T] ripuliti da `ai.py`, mostrati come testo, salvati solo nei campi di testo di `video.json`: mai percorsi o stili |
 | Indirizzi locali | c'è | solo da `.env`, mai dalla pagina, solo IP privati [T] |
 
 Limiti: chi prende P mentre una chiave viene incollata la vede passare. La chiave che apre l'archivio sta nella stessa cartella dell'archivio: la busta protegge coda e copie del solo elenco, non da chi legge tutta `segreti_collegamenti/`.
+Abbonamenti Claude, Gemini e ChatGPT: mai provati con un conto vero, solo contro servizi finti.
+
+Abbonamento Claude: vale per uso personale, ognuno col suo; Anthropic non permette di prestarlo o di offrirlo ad altri attraverso un programma. L'accesso in `segreti_claude/` è in chiaro, protetto solo dai permessi della cartella. Coi crediti d'uso extra accesi nel conto, oltre il limite si paga: al primo segno (`isUsingOverage`) il lavoro si ferma e fino alla ripresa non ne partono altri, ma quella richiesta può essere già pagata. Sicuro è solo spegnerli in claude.ai.
+
+Abbonamento Gemini: i termini di Antigravity (letti il 29/12/2026) permettono il programma non modificato in modo «headless», anche chiamato da un'altra interfaccia; vietano di usarne i gettoni altrove, di farne un motore per agenti altrui e di condividere o unire conti. Vietato anche usarlo come «raw model proxy» per un agente o un motore altrui: qui c'è un testo per volta chiesto da una persona, un conto solo, ma un agente senza strumenti che risponde a un altro programma ci somiglia, e Google può vederla diversamente (rischio: accesso ad Antigravity sospeso, non il conto Google). Solo maggiorenni e solo conti personali. È la nostra lettura, non un parere di Google. Google può usare testi e risposte per migliorare i suoi prodotti e delle persone possono leggerli: si spegne solo dal conto («Enable Telemetry»). L'accesso in `segreti_gemini/` è in chiaro, protetto solo dai permessi della cartella.
+
+Abbonamento ChatGPT: la documentazione di Codex dice che chi ha costruito un'applicazione locale o aperta sull'accesso di `app-server` può continuare a usarlo, consiglia di passare a «Sign in with ChatGPT» e dice che quell'accesso non è mai stato permesso per servizi commerciali o ospitati; per le automazioni consiglia la chiave API. Qui: uso personale, un conto, sul proprio PC, ognuno col suo. «Sign in with ChatGPT» non è fatto. Non è documentato se questo uso preciso (una dashboard che chiede testi) sia compreso: è la nostra lettura, non un parere di OpenAI. L'interfaccia usata è segnata come sperimentale: cambiando versione va rifatto il collaudo. L'accesso in `segreti_codex/` è in chiaro, protetto solo dai permessi della cartella. Vale quello che hai scelto in ChatGPT sull'uso dei tuoi dati.
 O può scrivere in `progetti/`. I testi mandati ai servizi li legge il servizio.
+
+## Immagini e clip prese da internet
+| Regola | Stato | Prova o motivo |
+|---|---|---|
+| Chi scarica non apre, chi apre non ha rete | c'è | `immagini.py` guarda solo i primi byte (tipo vero, misure); foto e clip le decodifica `studio`/M, senza rete né segreti |
+| Host in elenco chiuso, solo https, ricontrollati a ogni rimando | c'è | [T] rimando verso altro host, http, porta diversa, IP privato: rifiutati |
+| Solo IP pubblici, collegamento all'IP controllato | c'è | [T] nome che risolve in casa: rifiutato |
+| Tetti: byte, pezzi, tempo, numero di scene | c'è | [T] file enorme fermato mentre arriva |
+| Chiave mai dietro a un rimando, mai in errori o registri | c'è | [T] |
+| Testi delle fonti (titolo, autore, licenza) | non fidati | [T] ripuliti; indirizzo della licenza scelto da noi, non preso da fuori |
+| Miniature nella pagina | c'è | [T] file nostro da `progetti/`, nome di forma chiusa, mai un collegamento, 1 MB, tipo letto dai byte (jpg, png, webp); CSP invariata, la pagina non va in rete |
+| Controllo delle miniature con Gemini | c'è | [T] solo chiavi gratuite; quella a pagamento passa al processo solo per riconoscerla. A Google vanno miniatura, titolo, voce della scena, parole cercate. Il testo nelle foto non è un'istruzione; risposta a forma chiusa, se è rotta non vale |
+| Licenze | c'è | [T] solo CC0, pubblico dominio e CC BY da Commons e Openverse; BY-SA, NC, ND e licenza sconosciuta scartate |
+
+Limiti: le parole cercate arrivano alla fonte. La licenza la dichiara chi pubblica: può sbagliare. Loghi e volti: li cercano i testi e, se acceso, Gemini su una miniatura (di una clip, un fotogramma solo): può sbagliare, guardare prima di pubblicare. Con Gemini vero il controllo è stato misurato solo su un campione piccolo. Se il programma va ad altre persone nell'UE, Google chiede una chiave a pagamento: lì il controllo va spento. Una foto malevola che bucasse ffmpeg o Chromium resta in M, vedi Limiti noti 1.
 
 ## Risposte
 | Regola | Stato | Prova o motivo |

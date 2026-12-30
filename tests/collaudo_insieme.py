@@ -15,7 +15,7 @@ def insieme():
     t = Path(tempfile.mkdtemp()); C.mondo(t); A, u, D = t / "app", t / "uscite", t / "finti"
     # youtube.py: veri «privato», «pubblica», «stati»; caricamento e «completa» finti e lenti. tg.py vero. canale.py e ai.py veri coi servizi finti
     D.mkdir(); [(D / f"{x}.py").write_text(P.FINTI, "utf-8") for x in ("studio", "youtube")]
-    (A / "studio.py").write_text(P.FINTI, "utf-8"); (A / "statistiche.py").write_text(""); (A / "tg.py").write_text(P.VERI, "utf-8")
+    (A / "studio.py").write_text(P.FINTI, "utf-8"); (A / "statistiche.py").write_text(""); (A / "consigli.py").write_text(""); (A / "tg.py").write_text(P.VERI, "utf-8")
     segna = f"open({str(t / 'chi.log')!r}, 'a').write(json.dumps([time.time(), CHE, sys.argv[1:]]) + '\\n')\n"
     (A / "youtube.py").write_text("import atexit, json, sys, time, runpy\nCHE = 'parte'\n" + segna + "@atexit.register\ndef _():\n    CHE = 'fine'\n    " + segna
                                   + f"if sys.argv[1] in ('carica', 'completa'): runpy.run_path({str(D / 'youtube.py')!r}, run_name='__main__'); sys.exit()\n__file__ = {str(A / 'youtube.py')!r}\n" + P.VERI, "utf-8")
@@ -120,6 +120,41 @@ def insieme():
         ok(f"annulla durante {nome}: {c['testo']} | {a['testo']} | l'altra {b['stato']}", c["stato"] == "fatto" and meta == "in_corso" and a["stato"] == "rifiutata" and "Annullata" in a["testo"] and w["stato"] == bene and b["stato"] == "fatto" and not chieste)
     s_ = scrivo(); voce(s_, False, f="ai.json"); v = voce(chiedi("annulla", "pubblico")); ok(f"annulla durante un testo AI: niente in fila, e il testo va avanti | {v['testo']}", v["stato"] == "rifiutata" and voce(s_, f="ai.json")["stato"] == "fatto")
     m = monto(); voce(m, False); v = voce(chiedi("annulla", "nuovo")); ok(f"annulla su un montaggio gia' partito: lo dice, e quello finisce | {v['testo']}", v["stato"] == "rifiutata" and "già partita" in v["testo"] and voce(m)["stato"] == "fatto"); modo()
+
+    # programma l'uscita, dalla richiesta a YouTube
+    def uscita(data, ogg="privato", **k):
+        return metti(coda, {"azione": "programma", "oggetto": ogg, "quando": time.time(), "guardato": False, "data": data} | k)
+    st_ = lambda: json.loads((A / "canale_vero.json").read_text())[SUO]
+    prima_p = (u / "privato/caricato.json").read_text(); fuori(); modo()
+    import hashlib as h_
+    (u / "privato/caricato.json").write_text(json.dumps({"id": SUO, "stato": "private", "fatti": ["miniatura", "sottotitoli"], "impronta": h_.sha256((u / "privato/video.mp4").read_bytes() + (u / "privato/scheda.json").read_bytes()).hexdigest()}))
+    v = voce(uscita("2099-01-01T10:00:00Z")); ok(f"programma: {v['stato']} {v['testo']}", v["stato"] == "fatto" and st_()["publishAt"] == "2099-01-01T10:00:00Z" and vero(SUO) == "private" and comune.programmati().get(SUO) == "2099-01-01T10:00:00Z")
+    ok("programmato: non si elimina", "data di uscita" in (comune.blocco("elimina", comune.elementi()["privato"]) or ""))
+    v = voce(uscita("")); ok(f"annulla la programmazione: {v['stato']} {v['testo']}", v["stato"] == "fatto" and "publishAt" not in st_() and vero(SUO) == "private" and SUO not in comune.programmati())
+    r_ = [voce(uscita(x)) for x in ("domani", "2099-01-01", 5)]; r_.append(voce(uscita("", azione="pubblica"))); ok(f"richieste storte: {[x['testo'] for x in r_]}", all(x["stato"] == "rifiutata" for x in r_) and "publishAt" not in st_() and vero(SUO) == "private")
+    v = voce(uscita("2099-01-01T10:00:00Z", "pubblico")); ok(f"su un video pubblico: no | {v['testo']}", v["stato"] == "rifiutata" and vero() == "public")
+    (A / "modo").write_text("quota"); v = voce(uscita("2099-01-01T10:00:00Z")); (A / "modo").write_text(""); ok(f"punti finiti: detto {v['stato']} {v['testo']}", v["stato"] == "errore" and "publishAt" not in st_())
+    (u / "privato/caricato.json").write_text(prima_p)
+
+    # sostituisci, dalla richiesta a YouTube: progetto «privato» al posto di «pubblico»
+    def cambio(modo_="cancella", vecchio=TUO, **k):
+        (u / "privato/caricato.json").write_text(json.dumps({"id": SUO, "stato": "private", "fatti": ["miniatura", "sottotitoli"], "impronta": IMP}))
+        return metti(coda, {"azione": "sostituisci", "oggetto": "privato", "quando": time.time(), "guardato": False, "vecchio": vecchio, "modo": modo_} | k)
+    import hashlib
+    IMP = hashlib.sha256((u / "privato/video.mp4").read_bytes() + (u / "privato/scheda.json").read_bytes()).hexdigest(); prima_ = (u / "privato/caricato.json").read_text(); canale_ = lambda: json.loads((A / "canale_vero.json").read_text())
+    fuori(); modo(); v = voce(cambio()); ok(f"sostituisci e cancella: {v['stato']} {v['testo']} {v['righe'][-1:]}", v["stato"] == "fatto" and TUO not in canale_() and vero(SUO) == "public" and comune.elementi()["pubblico"]["stato"] == "sparito")
+    fuori(); v = voce(cambio("privato")); ok(f"sostituisci e metti privato: {v['stato']} {v['testo']}", v["stato"] == "fatto" and vero() == "private" and vero(SUO) == "public")
+    fuori(); (A / "modo").write_text("non_cancella"); v = voce(cambio()); (A / "modo").write_text(""); ok(f"YouTube non lo cancella: a meta', detto {v['testo']}", v["stato"] == "meta" and "c'è ancora" in v["testo"] and vero() == "public" and vero(SUO) == "public")
+    fuori(); voce(cambio("privato")); (A / "modo").write_text("quota"); d_ = json.loads((u / "privato/caricato.json").read_text())["sostituisce"]
+    (u / "privato/caricato.json").write_text(json.dumps({"id": SUO, "stato": "private", "fatti": ["miniatura", "sottotitoli"], "impronta": IMP, "sostituisce": d_})); c_ = canale_(); c_[SUO]["privacyStatus"] = "private"; c_[TUO]["privacyStatus"] = "public"; (A / "canale_vero.json").write_text(json.dumps(c_))
+    v = voce(metti(coda, {"azione": "sostituisci", "oggetto": "privato", "quando": time.time(), "guardato": False, "vecchio": TUO, "modo": "cancella"})); (A / "modo").write_text("")
+    ok(f"il segno di una volta prima non vale per questa: {v['stato']} {v['testo']}", v["stato"] == "errore" and "Sostituito" not in v["testo"] and vero() == "public")
+    fuori(); (A / "modo").write_text("quota"); v = voce(cambio()); (A / "modo").write_text(""); ok(f"punti finiti: il vecchio resta | {v['stato']} {v['testo']}", v["stato"] == "errore" and "non è stato toccato" in v["testo"] and vero() == "public" and vero(SUO) == "private")
+    fuori(); r_ = [voce(cambio(**k)) for k in ({"vecchio": SUO}, {"vecchio": "corto"}, {"modo_": "tutto"}, {"azione": "pubblica"}, {"vecchio": "ZZZZZZZZZZ9"})]; ok(f"richieste storte: rifiutate {[x['testo'] for x in r_]}", all(x["stato"] == "rifiutata" for x in r_) and vero() == "public" and vero(SUO) == "private")
+    fuori(); f_ = esiti / "cancellati.json"; f_.write_text(json.dumps({"video": {f"AAAAAAAAA{n_}Z": time.time() for n_ in range(3)}})); v = voce(cambio()); w = voce(cambio("privato")); ok(f"tre cancellati oggi: il quarto no, privato si' | {v['testo']}", v["stato"] == "rifiutata" and "al massimo 3" in v["testo"] and w["stato"] == "fatto" and vero() == "private")
+    fuori(); f_.unlink(missing_ok=True); (A / "modo").write_text("quota"); v = voce(cambio()); (A / "modo").write_text(""); ok(f"no sicuro: non conta fra le tre {v['stato']}", v["stato"] == "errore" and json.loads(f_.read_text())["video"] == {})
+    fuori(); f_.write_text("{rotto"); v = voce(cambio()); f_.unlink(); ok("tetto illeggibile: non si cancella", v["stato"] == "rifiutata" and vero() == "public")
+    (u / "privato/caricato.json").write_text(prima_)
 
     # il montatore muore a meta' mentre si toglie: il video si toglie, il montaggio si puo' rifare
     fuori(); m = monto(); voce(m, False); time.sleep(1); mo.kill(); mo.wait(); v = voce(chiedi("via", "pubblico")); ok(f"montatore morto a meta': via passa {v['testo']}", v["stato"] == "fatto" and vero() == "private")

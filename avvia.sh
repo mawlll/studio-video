@@ -3,9 +3,12 @@
 #   bash avvia.sh                                  prepara, costruisce, accende la dashboard e la apre
 #   bash avvia.sh prova | stato | ferma            solo controlli | cosa e' acceso | spegne
 #   bash avvia.sh password | codice                rifa' la password | mette o rifa' il codice a 6 cifre, facoltativo
+#   bash avvia.sh claude [esci]                    collega il tuo abbonamento Claude (facoltativo) | lo scollega
+#   bash avvia.sh gemini [esci]                    lo stesso col tuo conto Google (facoltativo), per i testi
+#   bash avvia.sh codex [esci]                     lo stesso col tuo piano ChatGPT (facoltativo), per i testi
 #   bash avvia.sh cartelle [aggiungi [percorso] [nome] | togli nome]     cartelle del PC che il progetto puo' LEGGERE
 #   bash avvia.sh esegui studio monta mio_video    un comando di compose.yml, con le cartelle collegate
-# Per una seconda copia sullo stesso PC: COMPOSE_PROJECT_NAME, STUDIO_PORTA, STUDIO_RETE, STUDIO_IMMAGINE, STUDIO_IMMAGINE_PANNELLO.
+# Per una seconda copia sullo stesso PC: COMPOSE_PROJECT_NAME, STUDIO_PORTA, STUDIO_RETE, STUDIO_IMMAGINE, STUDIO_IMMAGINE_PANNELLO, STUDIO_IMMAGINE_CLAUDE, STUDIO_IMMAGINE_GEMINI, STUDIO_IMMAGINE_CODEX.
 # STUDIO_SENZA_BROWSER=1 non apre il browser. Vale per bash 3.2 (quello del Mac) e successivi.
 set -u
 export LC_ALL=C
@@ -17,11 +20,12 @@ cd "$QUI" || exit 1
 SISTEMA=$(uname -s)
 ELENCO=cartelle.elenco
 EXTRA_STUDIO=compose.cartelle.yml
-CARTELLE="progetti uscite coda coda/richieste coda/esiti coda/sicurezza coda/montaggio coda/avvisi coda/avvisi/pannello coda/avvisi/operaio coda/avvisi/montatore"
-CHIUSE="segreti segreti_pannello segreti_collegamenti conti"      # accesso al canale, alla pagina, chiavi AI, spese: solo per il tuo utente
+CARTELLE="progetti uscite musica coda coda/richieste coda/esiti coda/sicurezza coda/montaggio coda/musica coda/claude coda/gemini coda/codex coda/avvisi coda/avvisi/pannello coda/avvisi/operaio coda/avvisi/montatore"
+CHIUSE="segreti segreti_pannello segreti_collegamenti segreti_claude segreti_gemini segreti_codex conti"      # accesso al canale, alla pagina, chiavi AI, abbonamenti Claude, Gemini e ChatGPT, spese: solo per il tuo utente
 TAB=$(printf '\t')
 MOTIVO=""
-MOTORE=no                 # si = Docker Engine su Linux, senza Docker Desktop
+PIANI="claude gemini codex"      # segreti_<nome>/acceso c'e' = quell'abbonamento e' collegato: il suo contenitore si accende con gli altri
+MOTORE=no                 # si = Docker Engine senza Docker Desktop: Linux, oppure colima e simili su Mac
 
 dice() { printf '%s\n' "$*"; }
 avviso() { printf 'ATTENZIONE: %s\n' "$*" >&2; }
@@ -38,6 +42,8 @@ conferma() {
 c_studio() { if [ -f "$EXTRA_STUDIO" ]; then docker compose -f compose.yml -f "$EXTRA_STUDIO" "$@"; else docker compose -f compose.yml "$@"; fi; }
 c_pannello() {
   if [ "$MOTORE" = si ]; then set -- -f compose.linux.yml "$@"; fi
+  local p
+  for p in $PIANI; do if [ -e "segreti_$p/acceso" ]; then set -- --profile "$p" "$@"; fi; done
   docker compose -f compose.pannello.yml "$@"
 }
 
@@ -64,7 +70,7 @@ controlla_docker() {      # mette in MOTIVO cosa non va
     esac
     return 1
   fi
-  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" in "Docker Desktop"*) MOTORE=no ;; *) if [ "$SISTEMA" = Linux ]; then MOTORE=si; fi ;; esac
+  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" in "Docker Desktop"*) MOTORE=no ;; *) MOTORE=si ;; esac
   v=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || v=""
   m=${v%%.*}
   case "$m" in ''|*[!0-9]*) return 0 ;; esac
@@ -314,6 +320,46 @@ accesso() {
     dice ""; dice "L'accesso e' rimasto a meta': manca il codice a 6 cifre. Mettilo ora, oppure fermati (Ctrl+C) e lancia «bash avvia.sh password» per entrare con la sola password."; fai_codice
   fi
 }
+piano() {                 # gli abbonamenti: stessi passi, cambiano le parole e il comando per entrare
+  PIANO=$1; ACCESO=segreti_$1/acceso
+  case "$1" in
+    claude) P_NOME=Claude; P_PROGRAMMA="Claude Code"; P_SCARICA="350 MB dal sito di Anthropic"; P_CONTO="col conto del tuo abbonamento Claude"; P_COMANDO=claude; P_ENTRA="auth login"; P_ESCI="auth logout"; P_CASA=segreti_claude/claude ;;
+    gemini) P_NOME=Gemini; P_PROGRAMMA="Antigravity CLI"; P_SCARICA="130 MB dal sito di Google"; P_CONTO="col tuo conto Google"; P_COMANDO=agy; P_ENTRA="login --no-browser"; P_ESCI="logout"; P_CASA=segreti_gemini/.gemini ;;
+    codex)  P_NOME=ChatGPT; P_PROGRAMMA="Codex CLI"; P_SCARICA="130 MB dalle versioni ufficiali di OpenAI su GitHub"; P_CONTO="col tuo conto ChatGPT"; P_COMANDO=codex; P_ENTRA="login --device-auth"; P_ESCI="logout"; P_CASA=segreti_codex/.codex ;;
+  esac
+}
+piano_entra() {           # l'accesso lo chiede e lo tiene il programma originale, da questo terminale: ne' la dashboard ne' questo comando lo vedono
+  piano "$1"
+  controlla_docker || errore "$MOTIVO"
+  if [ ! -t 0 ] || [ ! -t 1 ]; then errore "per entrare nel tuo abbonamento serve un terminale: lancia li' «bash avvia.sh $PIANO»."; fi
+  prepara
+  if [ "$PIANO" = gemini ]; then dice "Prima di entrare: con l'abbonamento Google puo' usare testi e risposte per migliorare i suoi prodotti, e delle persone possono leggerli. Se alla fine chiede quale piano, scrivi il suo numero."; fi
+  dice "Preparo $P_PROGRAMMA (la prima volta scarica circa $P_SCARICA)..."
+  c_pannello --profile "$PIANO" build "$PIANO" || errore "costruzione non riuscita: leggi le righe qui sopra. Spesso e' la connessione: riprova."
+  if [ "$PIANO" = codex ]; then      # un solo posto usa l'accesso: mentre si entra, il contenitore di ChatGPT e' spento
+    c_pannello --profile codex rm -sf codex || errore "il contenitore di ChatGPT non si spegne: leggi le righe qui sopra."
+    dice "Prima di entrare: in ChatGPT, impostazioni di sicurezza, accendi l'accesso con codice del dispositivo. OpenAI consiglia una chiave API per i lavori automatici: questo collegamento e' solo per uso tuo, mai per offrire un servizio ad altri."
+  fi
+  dice ""; dice "Apri l'indirizzo che compare, entra $P_CONTO e autorizza. Se ti da' un codice, incollalo qui."
+  # shellcheck disable=SC2086
+  c_pannello --profile "$PIANO" run --rm --entrypoint "$P_COMANDO" "$PIANO" $P_ENTRA || errore "accesso non riuscito. Rilancia quando vuoi: bash avvia.sh $PIANO"
+  : >"$ACCESO" || errore "non riesco a scrivere in segreti_$PIANO."
+  mio "$ACCESO"
+  c_pannello up -d --no-build "$PIANO" || errore "accesso fatto, ma il contenitore di $P_NOME non si accende: leggi le righe qui sopra."
+  dice ""; dice "Fatto. Entro un minuto la pagina Collegamenti dice se l'abbonamento e' collegato."
+  dice "Se la dashboard era gia' accesa da prima di questa versione, rilancia anche: bash avvia.sh"
+}
+piano_esci() {
+  piano "$1"
+  controlla_docker || errore "$MOTIVO"
+  if [ ! -e "$ACCESO" ] && [ ! -d "$P_CASA" ]; then dice "L'abbonamento $P_NOME non e' collegato: niente da fare."; return 0; fi
+  if [ "$PIANO" = codex ]; then c_pannello --profile codex rm -sf codex || errore "il contenitore di ChatGPT non si spegne: leggi le righe qui sopra."; fi
+  # shellcheck disable=SC2086
+  c_pannello --profile "$PIANO" run --rm --entrypoint "$P_COMANDO" "$PIANO" $P_ESCI || errore "non riesco a uscire: leggi le righe qui sopra. L'accesso e' ancora in segreti_$PIANO."
+  c_pannello --profile "$PIANO" rm -sf "$PIANO" || errore "accesso tolto, ma il contenitore di $P_NOME non si spegne: leggi le righe qui sopra."
+  rm -f "$ACCESO" "coda/$PIANO/stato.json" || errore "accesso tolto, ma non riesco a cancellare $ACCESO."
+  dice "Abbonamento $P_NOME scollegato da questo PC."
+}
 canale_telegram() {       # post gia' mandati ma canale non indicato in .env: si chiede prima di accendere
   [ -f uscite/telegram_fatti.json ] || return 0
   if [ -n "${TG_CANALE:-}" ] || [ -n "$(valore_env TG_CANALE)" ]; then return 0; fi
@@ -324,10 +370,21 @@ canale_telegram() {       # post gia' mandati ma canale non indicato in .env: si
 lavora() { grep -q '"stato": "in_corso"' coda/esiti/registro.json 2>/dev/null && [ -n "$(c_pannello ps -q --status running operaio 2>/dev/null)" ]; }
 non_interrompere() { if lavora; then conferma "La dashboard sta montando o caricando un video: andando avanti puo' interrompersi a meta'." || errore "lascio finire. Riprova dopo."; fi; }
 indirizzo() {             # quello davvero pubblicato; prima 127.0.0.1
-  local i p
+  local i p u
   i=$(c_pannello ps -q pannello 2>/dev/null); [ -n "$i" ] || return 1
   p=$(docker port "$i" 8000 2>/dev/null | sort | grep -E '^(127\.|\[::1\])' | head -n 1)
-  [ -n "$p" ] && printf 'http://%s' "$p"
+  [ -n "$p" ] || return 1
+  # su Mac senza Docker Desktop il motore sta in una macchina virtuale, che riporta la porta qui dopo qualche secondo e di solito su 127.0.0.1
+  if [ "$SISTEMA" = Darwin ] && [ "$MOTORE" = si ]; then
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      for u in "127.0.0.1:${p##*:}" "[::1]:${p##*:}"; do
+        if curl -gfs -m 3 -o /dev/null "http://$u/robots.txt"; then printf 'http://%s' "$u"; return 0; fi
+      done
+      sleep 2
+    done
+    return 1
+  fi
+  printf 'http://%s' "$p"
 }
 apri() {
   [ -n "${STUDIO_SENZA_BROWSER:-}" ] && return 0
@@ -336,7 +393,7 @@ apri() {
   fi
 }
 accendi() {
-  local i u
+  local i u x
   controlla_docker || errore "$MOTIVO"
   prepara
   canale_telegram
@@ -345,6 +402,7 @@ accendi() {
   dice "Costruisco (la prima volta scarica circa 1,5 GB e ci mette diversi minuti)..."
   c_studio build studio || errore "costruzione non riuscita: leggi le righe qui sopra. Spesso e' la connessione: riprova."
   c_pannello build pannello || errore "costruzione della dashboard non riuscita: leggi le righe qui sopra."
+  for x in $PIANI; do if [ -e "segreti_$x/acceso" ]; then piano "$x"; c_pannello build "$x" || errore "costruzione di $P_PROGRAMMA non riuscita: leggi le righe qui sopra."; fi; done
   accesso
   c_pannello up -d --no-build || errore "non si accende: leggi le righe qui sopra.
   «port is already allocated»: la porta e' occupata da un altro programma.
@@ -376,7 +434,7 @@ prova() {
   local guai=0 x
   dice "Solo controlli: non creo, non cambio e non accendo niente."
   if controlla_docker; then dice "  ok   Docker acceso, Compose $(docker compose version --short 2>/dev/null)"; else dice "  NO   $MOTIVO"; guai=1; fi
-  for x in compose.yml compose.pannello.yml compose.accesso.yml compose.linux.yml Dockerfile app pannello strumenti; do [ -e "$x" ] || { dice "  NO   manca $x: la copia del progetto e' incompleta"; guai=1; }; done
+  for x in compose.yml compose.pannello.yml compose.accesso.yml compose.linux.yml Dockerfile app pannello claude gemini codex strumenti; do [ -e "$x" ] || { dice "  NO   manca $x: la copia del progetto e' incompleta"; guai=1; }; done
   for x in $CARTELLE $CHIUSE; do
     if [ ! -d "$x" ]; then dice "  --   $x non c'e' ancora: la crea l'accensione"
     elif [ ! -w "$x" ]; then dice "  NO   $x: non ci puoi scrivere"; guai=1; fi
@@ -412,6 +470,12 @@ case "${1:-avvia}" in
     [ -d segreti ] || errore "prima lancia: bash avvia.sh"
     crea_cartella segreti_pannello 700
     if [ "$1" = password ]; then fai_password; else fai_codice; fi ;;
+  claude|gemini|codex)
+    case "${2:-}" in
+      "") piano_entra "$1" ;;
+      esci) piano_esci "$1" ;;
+      *) errore "si usa: bash avvia.sh $1 [esci]" ;;
+    esac ;;
   cartelle)
     case "${2:-}" in
       "") cartelle_elenca ;;
@@ -426,5 +490,5 @@ case "${1:-avvia}" in
     prepara
     genera_cartelle
     c_studio run --rm "$@" ;;
-  *) sed -n '2,9s/^# \{0,1\}//p' "$QUI/${0##*/}"; exit 2 ;;
+  *) sed -n '2,12s/^# \{0,1\}//p' "$QUI/${0##*/}"; exit 2 ;;
 esac

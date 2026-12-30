@@ -24,11 +24,20 @@ if PARTE == "scritte":          # scritte e sottotitoli bruciati
     scrivi("m", scene=[{"tipo": "elenco", "titolo": "Titolo", "punti": ["punto abbastanza lungo da andare su due righe " + str(i) for i in range(4)], "audio": "v.wav", "voce": lungo}])
     studio.monta("m"); f = T / "u/m/video.mp4"
     ok("scritte visibili", chiari(f, 3, (80, 200, 870, 900)) > 3000)
-    ok("sottotitoli bruciati", chiari(f, 3, (80, 1330, 870, 180)) > 2000)
-    ok("niente sotto i pulsanti ne' in fondo", chiari(f, 3, (960, 300, 120, 1300)) + chiari(f, 3, (0, 1515, 1080, 405)) == 0)
+    ok("sottotitoli bruciati", chiari(f, 3, (80, 1150, 870, 190)) > 2000)
+    ok("niente sotto i pulsanti ne' in fondo", chiari(f, 3, (960, 300, 120, 1300)) + chiari(f, 3, (0, 1345, 1080, 575)) == 0)
     scrivi("m", scene=[{"tipo": "titolo", "titolo": "A", "audio": "v.wav", "voce": "Vai su https://www.indirizzomoltolungo.example/pagina/prova adesso"}]); studio.monta("m")
     ok("indirizzo lungo dentro lo schermo", max(chiari(f, t, (0, 1000, 60, 520)) + chiari(f, t, (970, 1000, 110, 520)) for t in (1, 2, 3)) == 0)
     scrivi("m", scene=[{"tipo": "elenco", "titolo": "T", "punti": ["x"] * 9, "secondi": 1}]); studio.monta("m"); ok("elenco: tutte le righe entrano", info(f)[1] > 1.8)
+
+    # titolo del video: piccolo in alto, solo finche' la voce spiega
+    su = lambda t=1, area=(80, 100, 870, 90): chiari(f, t, area, 150)
+    voce_ = {"tipo": "titolo", "titolo": "Altro", "audio": "v.wav", "voce": "Due parole."}
+    scrivi("m", titolo="Come usare la moka", scene=[voce_, {"tipo": "titolo", "titolo": "Muta", "secondi": 3}]); studio.monta("m"); ok(f"titolo del video mentre la voce spiega, non nella scena muta {su(), su(6)}", su() > 500 and su(6) == 0)
+    scrivi("m", titolo="Come usare la moka", titolo_video=False, scene=[voce_]); studio.monta("m"); ok("titolo_video: false, non c'e'", su() == 0)
+    scrivi("m", titolo="Come usare la moka", scene=[voce_ | {"titolo": "Come usare la moka!"}]); studio.monta("m"); ok("la scena dice gia' il titolo del video: non si ripete", su() == 0)
+    (b / "s.css").write_text("body{}"); scrivi("m", titolo="Come usare la moka", stile="s.css", scene=[voce_]); studio.monta("m"); ok("progetto con lo stile suo: resta com'era", su() == 0)
+    scrivi("m", titolo_video="si", scene=[voce_]); rifiuta("titolo_video strano", lambda: progetto.leggi("m"), "true oppure false")
 
 if PARTE == "riprese":          # clip e immagini
     b, f = scrivi("m"), T / "u/m/video.mp4"

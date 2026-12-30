@@ -1,11 +1,13 @@
 """Pagina «Numeri»: visite del canale, video piu' visti, uso dell'AI. Legge file scritti dall'operaio, senza fidarsi della forma. I grafici sono SVG
 disegnati qui: nessuna libreria, nessuno stile dentro la pagina (la CSP lo vieta), ognuno con la sua tabella. Dove un numero non si sa lo si dice."""
+import re, time
 from datetime import date, timedelta
 from html import escape as t
+from urllib.parse import urlencode
 from types import SimpleNamespace
 from starlette.routing import Route
 import collegamenti
-from comune import IDVIDEO, USCITE, Rotto, leggi_json
+from comune import IDVIDEO, STRANI, USCITE, Rotto, leggi_json, presto
 from pagine import SCOLLEGATO, fascia, in_cima, quando
 
 C = SimpleNamespace()
@@ -17,6 +19,7 @@ GUASTI = {"permesso": "Il collegamento con YouTube non ha il permesso delle stat
           "collegare": "Il canale non è collegato, o il permesso è scaduto. Si collega dal PC: <a href='/aiuto#youtube'>ecco i passi</a>.",
           "quota": "YouTube ha detto che le letture di oggi sono finite. Si riprova domani.", "rete": "YouTube non ha risposto. Si riprova da solo fra qualche ora."}
 mila = collegamenti.migliaia
+forse = lambda n: "?" if n is None else mila(n)              # nascosto da chi pubblica: non e' zero
 
 
 # ---- dati ----
@@ -233,11 +236,11 @@ def intelligenza(q):
     else:
         r += "<p>Nessuna richiesta all'AI negli ultimi 28 giorni.</p>"
     di = {x["id"]: x for x in q["collegamenti"]}
-    chi = lambda v: collegamenti.TIPI.get(v["tipo"], "").lower().replace(" pc", " PC") + (f", {t(di[v['id']]['ultime4'])}" if di.get(v["id"], {}).get("ultime4") else "") + (", <b>non funziona</b>" if v.get("guasta") else "")
+    chi = lambda v: collegamenti.TIPI.get(v["tipo"], "").lower().replace(" pc", " PC") + (f", {t('...' + di[v['id']]['ultime3'])}" if di.get(v["id"], {}).get("ultime3") else "") + (f", <b>{collegamenti.guasto(v['guasta'])}</b>" if v.get("guasta") else "")
     voce = lambda v, p: mila((v.get("voce") or {}).get(f"richieste_{p}", 0))
     chiavi = "".join(
-        f'<tr><th scope="row"><a href="/collegamenti/{t(v["id"])}">{t(v["nome"])}</a> <small>{chi(v)}</small></th><td>{mila(v["oggi"]["richieste"])}</td><td>{mila(v["mese"]["richieste"])}</td><td>{voce(v, "mese")}</td><td>{collegamenti.soldi(v["mese"]["spesa"])}</td>'
-        f'<td>{collegamenti.soldi(v["mese"]["resta"]) if v["mese"]["resta"] is not None else "senza tetto" if v["tipo"] == "pagamento" else "gratis"}</td></tr>' for v in c["chiavi"])
+        f'<tr><th scope="row"><a href="/collegamenti/{t(v["id"])}">{t(v["nome"])}</a> <small>{chi(v)}</small></th><td>{mila(v["oggi"]["richieste"])}</td><td>{mila(v["mese"]["richieste"])}</td><td>{voce(v, "mese")}</td><td>{"nel piano" if v["tipo"] == "abbonamento" else collegamenti.soldi(v["mese"]["spesa"])}</td>'
+        f'<td>{collegamenti.soldi(v["mese"]["resta"]) if v["mese"]["resta"] is not None else "senza tetto" if v["tipo"] == "pagamento" else "limiti del piano" if v["tipo"] == "abbonamento" else "gratis"}</td></tr>' for v in c["chiavi"])
     riga = lambda nome, o, m, forte="": f'<tr{forte}><th scope="row">{nome}</th><td>{mila(o["richieste"])}</td><td>{mila(m["richieste"])}</td><td>{mila(m["voce"])}</td><td>{collegamenti.soldi(m["spesa"])}</td><td></td></tr>'
     via, tot = c.get("scollegate"), c.get("totale")
     if via and any(via["mese"].values()):
@@ -249,12 +252,93 @@ def intelligenza(q):
     return r + f'<p class="nota">{collegamenti.STIMA}</p>'
 
 
+def leggi_consigli():
+    """Quello che ha scritto app/consigli.py, controllato. None se manca, non si legge o ha piu' di 30 giorni: oltre, i numeri altrui non si possono tenere."""
+    try:
+        d = leggi_json(USCITE / "consigli.json", 1 << 20)
+    except Rotto:
+        return None
+    if not d:
+        return None
+    r = SimpleNamespace(ora=None, guasto=d.get("guasto"), miei=[], argomenti=[], andamento=[], idee=[], chi="", scritti=None, senza=d.get("senza"))
+    numero = lambda x: x if type(x) is int and 0 <= x < 10 ** 12 else None
+    testo = lambda x, n: STRANI.sub("", x)[:n] if isinstance(x, str) else ""
+
+    def video(x):
+        if not IDVIDEO.fullmatch(x["id"]) or not testo(x["titolo"], 200):
+            raise ValueError
+        return SimpleNamespace(id=x["id"], titolo=testo(x["titolo"], 200), canale=testo(x.get("canale"), 100), uscito=date.fromisoformat(x["uscito"]), secondi=numero(x.get("secondi")),
+                               visite=numero(x.get("visite")), mi_piace=numero(x.get("mi_piace")), commenti=numero(x.get("commenti")))
+    ora = d.get("ora")
+    if type(ora) not in (int, float) or not 0 <= time.time() - ora < 30 * 86400:
+        return r
+    try:
+        r.miei = [video(x) for x in d["miei"][:12]]
+        r.argomenti = [(testo(a["q"], 100), [video(x) for x in a["video"][:6]]) for a in d["argomenti"][:3]]
+        s = d.get("scritti")
+        if (c := d.get("consigli")) and type(s) in (int, float) and 0 <= time.time() - s < 30 * 86400:
+            r.scritti = s
+            altri = {x.id: x for _, v in r.argomenti for x in v}
+            r.andamento, r.chi = [y for x in c["andamento"][:3] if (y := testo(x, 400))], testo(d.get("chi"), 80)
+            r.idee = [SimpleNamespace(titolo=testo(x["titolo"], 100), lungo=x["formato"] == "lungo", argomento=testo(x["argomento"], 600), perche=testo(x["perche"], 400), simile=altri.get(x["simile"]))
+                      for x in c["idee"][:5]]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return SimpleNamespace(ora=None, guasto=d.get("guasto"))
+    r.ora = ora
+    return r
+
+
+def lungo(s):
+    if not s:
+        return "?"
+    return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60}:{s % 60:02}"
+
+
+SENZA = {"meta": "Le idee non sono ancora pronte. Intanto ecco i numeri.",
+         "chiave": "Le idee le scrive l'AI solo con una chiave che non costa, e adesso non ce n'è una pronta: <a href='/collegamenti'>Collegamenti</a>. Intanto ecco i numeri.",
+         "risposta": "Questa volta l'AI non ha scritto le idee. Ecco i numeri: riprova più tardi.", "vuoto": "Sul canale non c'è ancora nessun video pubblico: i consigli partono da lì."}
+
+
+def consigli(d, gettone, ferma):
+    bottone = f'<p class="nota">{t(ferma)}</p>' if ferma else f'<form method="post" action="/lettura"><input type="hidden" name="gettone" value="{gettone}"><button class="piano" name="cosa" value="consigli">Aggiorna i consigli</button></form>'
+    guasto = ""
+    if d and d.guasto:
+        g = d.guasto if d.guasto in ("collegare", "quota", "rete") else ""
+        guasto = f"<p class='allarme'>{"YouTube non ha risposto. Si riprova da solo domani." if g == "rete" else GUASTI[g] if g else 'La lettura per i consigli non è riuscita. Si riprova da solo domani.'}" + (f" Qui sotto ci sono quelli di prima, {quando(d.ora)}." if d.ora else "") + "</p>"
+    if not d or not d.ora:
+        return f"""{guasto or "<p>Non sono ancora pronti. L'operaio li prepara da solo una volta alla settimana.</p>"}<div class="lancio">{bottone}</div>"""
+    link = lambda x: f'<a href="https://youtu.be/{x.id}" rel="noreferrer noopener" target="_blank">{t(x.titolo)}</a>'
+    r = guasto
+    if d.idee:
+        r += '<p class="nota">Questa volta l\'AI non ha scritto idee nuove: restano quelle di prima.</p>' if d.senza in ("risposta", "chiave") else ""
+        r += "".join(f"<p>{t(x)}</p>" for x in d.andamento) + '<h3>Idee per i prossimi video</h3><ul class="idee">' + "".join(
+            f'<li><h4>{t(x.titolo)}</h4><p>{t(x.argomento)}</p>' + (f'<p class="nota">{t(x.perche)}</p>' if x.perche else "") + (f'<p class="nota">Un video simile: {link(x.simile)}</p>' if x.simile else "")
+            + f'<a class="bottone piano" href="/scrivi?{t(urlencode({"argomento": f"{x.titolo}. {x.argomento}", "formato": "lungo" if x.lungo else "short"}))}">Scrivi il copione{" lungo" if x.lungo else " dello Short"}</a></li>' for x in d.idee) + "</ul>"
+        r += f'<p class="nota">Scritte da {t(d.chi)} {quando(d.scritti)}, guardando i numeri di quel momento. Sono idee, non promesse di visite: i fatti vanno controllati da te.</p>'
+    else:
+        r += f"<p>{SENZA.get(d.senza if isinstance(d.senza, str) else '', SENZA['risposta'])}</p>"
+    if d.miei:
+        r += '<h3>I tuoi ultimi video</h3><div class="scorri"><table class="conti larga"><tr><th scope="col">Video</th><th scope="col">Uscito</th><th scope="col">Durata</th><th scope="col">Visite</th><th scope="col">Mi piace</th><th scope="col">Commenti</th></tr>' + "".join(
+            f'<tr><th scope="row">{link(x)}</th><td>{gg(x.uscito, True)}</td><td>{lungo(x.secondi)}</td><td>{forse(x.visite)}</td><td>{forse(x.mi_piace)}</td><td>{forse(x.commenti)}</td></tr>' for x in d.miei) + "</table></div>"
+    pieni = [(q, v) for q, v in d.argomenti if v]
+    if pieni:
+        r += "<h3>Cosa esce su YouTube sui tuoi argomenti</h3>" + "".join(
+            f'<h4>Ricerca: {t(q)}</h4><ul class="usciti">' + "".join(f'<li>{link(x)}<span><bdi>{t(x.canale)}</bdi>, {gg(x.uscito, True)}, {lungo(x.secondi)}, {forse(x.visite)} visite</span></li>' for x in v) + "</ul>" for q, v in pieni)
+        r += '<p class="nota">Cercati in italiano fra gli usciti nei 60 giorni prima della lettura, nell\'ordine scelto da YouTube: se la lingua non è dichiarata può capitarne uno straniero. Le tendenze generali YouTube non le dà ai programmi, tranne musica, film e giochi.</p>'
+    elif d.miei and not d.argomenti:
+        r += '<p class="nota">I tuoi ultimi video sono brani musicali: per quelli non cerco video simili.</p>'
+    elif d.miei:
+        r += '<p class="nota">Sui tuoi argomenti YouTube non ha dato video recenti in italiano.</p>'
+    return r + f'<div class="piede"><p class="nota">Letti da YouTube {quando(d.ora)}. «?» vuol dire che YouTube non dà il numero.</p>{bottone}</div>'
+
+
 def pagina(req):
     periodo = req.query_params.get("periodo", "12")
     periodo = periodo if periodo in PERIODI else "12"
     q, ai = C.quadro(), collegamenti.quadro()
     ferma = C.ferma("statistiche", q)
     return C.mostra(req, f"""{in_cima(q, req.scope["gettone"])}<h1>Numeri</h1>{fascia(q, ai)}<section class="visite">{canale(leggi(), periodo, req.scope["gettone"], ferma, q["collegato"])}</section>
+<section id="consigli"><h2>Consigli</h2>{consigli(leggi_consigli(), req.scope["gettone"], C.ferma("consigli", q))}</section>
 <section id="ai"><h2>Uso dell'AI</h2>{intelligenza(ai)}</section>""")
 
 

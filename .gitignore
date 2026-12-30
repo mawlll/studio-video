@@ -8,7 +8,9 @@ client*.json
 *.key
 # Dati di chi lo usa
 uscite/*
+musica/*
 conti/*
+progetti/*/immagini/
 coda/*/*
 progetti/*
 !progetti/esempio_short/
