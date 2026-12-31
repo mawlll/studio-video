@@ -288,7 +288,7 @@ def pagina():
     x = canale(vedi(tipo | {"giorni": cent}, "28")); ok("aumento solo della coda: detto a parte, il confronto e' fra giorni contati", "5.600 fino al" in x and "5.600 nei 28 giorni prima<" in x and cifra(x) == 8735)
     x = canale(vedi(con(interi=True, vecchi=False) | {"giorni": cent}, "28")); ok("coda di tutti: 28 giorni fino a oggi contro i 28 prima", cifra(x) == 25 * 200 + 3135 and "5.600 nei 28 giorni prima, +45%" in x and "mancano" not in x)
     x = canale(vedi(con(coda=1), "28")); ok("una visita sola: al singolare, nel testo, nel fumetto e in tabella", "1 visita è arrivata" in x and "1 visita, non ancora divisa per giorno" in x and "non ancora divisa per giorno</small>" in x and "1 visite" not in x and "1 visita, non ancora divise" not in x)
-    x = canale(vedi(con(coda=0, interi=True, vecchi=False), "28")); ok("coda zero di tutti i video: e' uno zero tipo", tab_(x)[0] == 0 and "non sono saliti" in x)
+    x = canale(vedi(con(coda=0, interi=True, vecchi=False), "28")); ok("coda zero di tutti i video: e' uno zero vero", tab_(x)[0] == 0 and "non sono saliti" in x)
     x = canale(vedi(con(coda=0), "tutto")); ok("coda zero coi vecchi ignoti: detto cosa manca", "mancano quelle dopo il" in x and "Visite contate fino al" in x)
     for q in (9e11, -5, time.time() + 3 * 86400):
         for periodo in ("28", "12", "tutto"):
