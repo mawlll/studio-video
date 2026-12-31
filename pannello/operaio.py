@@ -688,7 +688,7 @@ def una(reg, i, d, uno):
 
 
 class Letture:
-    """Quelle che partono da sole, solo da fermo e col lucchetto (regola 3 in testa al file): gli stati ogni quarto d'ora, i numeri una volta al giorno, i consigli una alla settimana. Se una non riesce
+    """Quelle che partono da sole, solo da fermo e col lucchetto (regola 3 in testa al file): gli stati ogni quarto d'ora, i numeri ogni ora, i consigli una volta alla settimana. Se una non riesce
     resta la lettura di prima, e la pagina dice di quando e'."""
     def __init__(self, canale):
         self.canale = canale
@@ -715,7 +715,7 @@ class Letture:
             if self.fai("stati"):
                 self.stati = ora + OGNI
         elif ora >= self.numeri:
-            self.numeri = ora + self.lettura("statistiche", 86400)
+            self.numeri = ora + self.lettura("statistiche", 3600)
         elif ora >= self.consigli:
             self.consigli = ora + self.lettura("consigli", 7 * 86400)
 
@@ -725,9 +725,15 @@ class Letture:
             d = leggi_json(USCITE / f"{cosa}.json", 8 << 20) or {}
         except Rotto:
             d = {}
+        dopo_guasto = 3 * 3600 if cosa == "statistiche" else min(ogni, 86400)
+        if cosa == "statistiche":                        # 2 punti piu' 2 ogni 50 video: 96 al giorno fino a 50 video. Un canale grande si legge piu' di rado, mai oltre 500
+            a = d["adesso"] if isinstance(d.get("adesso"), dict) else {}
+            n = max(x if type(x := a.get("letti")) is int else 0, len(x) if isinstance(x := a.get("video"), dict) else 0)       # letti: anche i privati, che in «video» non ci sono ma si pagano
+            passo = (2 + 2 * -(-n // 50)) * 86400 / 500
+            ogni, dopo_guasto = max(ogni, passo), max(dopo_guasto, passo)
         p = d.get("provato")
-        aspetta = p + (min(ogni, 3 * 3600 if cosa == "statistiche" else 86400) if d.get("guasto") or d.get("senza") in ("risposta", "meta") else ogni) - time.time() if type(p) in (int, float) and p <= time.time() else 0
-        return min(aspetta, 3600) if aspetta > 0 else 3 * 3600 if self.fai(cosa) else 0
+        aspetta = p + (dopo_guasto if d.get("guasto") or d.get("senza") in ("risposta", "meta") else ogni) - time.time() if type(p) in (int, float) and p <= time.time() else 0
+        return min(aspetta, 3600) if aspetta > 0 else min(ogni, 3 * 3600) if self.fai(cosa) else 0
 
     def fai(self, cosa):
         """False se il lucchetto e' preso o se qualcuno aspetta: si riprova al giro dopo."""

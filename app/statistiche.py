@@ -1,6 +1,10 @@
 """Numeri del canale per la dashboard, sola lettura: visite, minuti guardati e iscritti di ogni giorno (YouTube Analytics), i 10 video piu' visti
-in tre periodi, i giorni di uscita. Scrive uscite/statistiche.json. Se qualcosa non riesce resta la lettura di prima, col motivo accanto:
-mai uno zero al posto di un numero che non si sa. Costa 3 punti piu' 2 ogni 50 video; le statistiche hanno un conto loro."""
+in tre periodi, i giorni di uscita. Analytics arriva due o tre giorni dopo: le visite di quei giorni («coda») si prendono dai contatori, video per video.
+Usciti da meno di 28 giorni: contatore meno quello che Analytics ha gia' contato. Piu' vecchi: li' quella differenza e' sporca (visite tolte, conti rifatti in anni),
+quindi si guarda quanto e' cresciuto il contatore, dalle letture tenute in «storia» (una al giorno). Finche' una lettura cosi' vecchia non c'e', di quel video la coda
+non si sa («vecchi») e la finestra dei periodi finisce all'ultimo giorno contato; quando si sa di tutti («interi») finisce oggi. Mai a seconda di quanto vale la coda: una visita
+in piu' non deve spostare la finestra. La coda e' la stessa in ogni periodo e nei piu' visti. Scrive uscite/statistiche.json. Se qualcosa non riesce resta la lettura di prima, col motivo accanto:
+mai uno zero al posto di un numero che non si sa. Costa 2 punti piu' 2 ogni 50 video; le statistiche hanno un conto loro."""
 import json, sys, time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -8,7 +12,9 @@ from progetto import USCITE, Errore
 import youtube
 
 FILE = "statistiche.json"
-PERIODI = {"28": 28, "12": 364, "tutto": None}           # 364 = 52 settimane intere
+RECENTI = 28                                             # giorni, oggi compreso: la finestra piu' corta della pagina, cosi' un recente ci sta dentro con tutte le sue visite
+PERIODI = {"28": RECENTI, "12": 364, "tutto": None}           # 364 = 52 settimane intere
+LETTURE = 12                                             # tenute in «storia»: bastano per una decina di giorni di ritardo, e il file resta piccolo
 LA = ZoneInfo("America/Los_Angeles")                     # i giorni di YouTube girano a mezzanotte del Pacifico
 MOTIVI = [      # sigla di Google -> tipo di guasto; la prima che torna
     (("insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientScopes"), "permesso"),
@@ -24,38 +30,108 @@ def giorno(iso):
     return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(LA).date()
 
 
-def finestra(quanti, fino, inizio):
-    return (max(inizio, fino - timedelta(days=quanti - 1)) if quanti else inizio), fino
-
-
 def righe(an, **k):
     r = an.reports().query(ids="channel==MINE", **k).execute()
     nomi = [h["name"] for h in r.get("columnHeaders", [])]
     return [dict(zip(nomi, x)) for x in r.get("rows") or []]
 
 
-def leggi(yt, an, oggi=None):
+def mezzanotte(g):
+    return datetime(g.year, g.month, g.day, tzinfo=LA).timestamp()
+
+
+def ricordi(prima, inizio, ora):
+    """(storia, ultimi) dal file di prima. storia = [[quando, {video: contatore}]] in ordine; ultimi = {video: (quando, contatore)} dell'ultima volta visto. Vuoti se rovinati o di un altro canale."""
+    numero = lambda x: type(x) in (int, float) and 0 <= x < 1e12
+    try:
+        if prima.get("inizio") != inizio.isoformat():
+            return [], {}
+        s = sorted([q, dict(v)] for q, v in prima.get("storia") or [] if numero(q) and q < ora)
+        a = prima["adesso"]
+        u = {i: (q, n) for i, (q, n) in (a.get("tolti") or {}).items()} | {i: (a["ora"], n) for i, n in a["video"].items() if n is not None}
+        if not all(numero(n) for _, v in s for n in v.values()) or not all(numero(q) and q < ora and numero(n) for q, n in u.values()):
+            return [], {}
+        return s, u
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return [], {}
+
+
+def cresciuto(storia, i, da, quando, n):
+    """Di quanto e' salito il contatore dal momento `da` a `quando`, dove vale n. Fra due letture si va in proporzione al tempo. None se nessuna lettura e' cosi' vecchia."""
+    p = [(q, v[i]) for q, v in storia if i in v and q < quando]
+    prima = [x for x in p if x[0] <= da]
+    if not prima:
+        return None
+    if da >= quando:
+        return 0
+    (q0, n0), (q1, n1) = prima[-1], next((x for x in p if x[0] > da), (quando, n))
+    return max(0, round(n - n0 - (n1 - n0) * (da - q0) / (q1 - q0)))
+
+
+def leggi(yt, an, oggi=None, prima=None):
     youtube.stesso_canale(yt)
     c = yt.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()["items"][0]
-    s, inizio, oggi = c["statistics"], giorno(c["snippet"]["publishedAt"]), oggi or datetime.now(LA).date()
-    ids, titoli, uscite = [], {}, []
-    if int(s.get("videoCount") or 0):
-        ids = [x["contentDetails"]["videoId"] for x in youtube.pagine(yt.playlistItems(), part="contentDetails", playlistId=c["contentDetails"]["relatedPlaylists"]["uploads"])]
-    for n in range(0, len(ids), 50):
-        for x in yt.videos().list(part="snippet,status", id=",".join(ids[n:n + 50])).execute()["items"]:
-            titoli[x["id"]] = x["snippet"]["title"][:200]
-            if x["status"]["privacyStatus"] == "public":      # di un privato la data e' quella del caricamento: non e' un'uscita
-                uscite.append([giorno(x["snippet"]["publishedAt"]).isoformat(), x["id"]])
+    ora = time.time()
+    s, inizio, oggi = c["statistics"], giorno(c["snippet"]["publishedAt"]), oggi or datetime.fromtimestamp(ora, LA).date()
+    ids, titoli, uscite, nati, contatori = [], {}, [], {}, {}
+    # per primi: se manca il permesso si smette qui, dopo 2 punti e senza elencare i video
     giorni = [[r["day"], int(r["views"]), round(float(r["estimatedMinutesWatched"]), 1), int(r["subscribersGained"]) - int(r["subscribersLost"])]
               for r in righe(an, startDate=inizio.isoformat(), endDate=oggi.isoformat(), dimensions="day", sort="day",
                              metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost")]
     fino = max((g[0] for g in giorni), default=None)      # gli ultimi due o tre giorni YouTube non li ha ancora contati
-    video = {}
-    for k, quanti in PERIODI.items() if fino else ():
-        da, a = finestra(quanti, date.fromisoformat(fino), inizio)
-        video[k] = [{"id": r["video"], "titolo": titoli.get(r["video"]), "visite": int(r["views"])} for r in righe(
-            an, startDate=da.isoformat(), endDate=a.isoformat(), dimensions="video", metrics="views", sort="-views", maxResults=10) if int(r["views"])]
+    if int(s.get("videoCount") or 0):
+        ids = [x["contentDetails"]["videoId"] for x in youtube.pagine(yt.playlistItems(), part="contentDetails", playlistId=c["contentDetails"]["relatedPlaylists"]["uploads"])]
+    for n in range(0, len(ids), 50):
+        for x in yt.videos().list(part="snippet,status,statistics", id=",".join(ids[n:n + 50])).execute()["items"]:
+            titoli[x["id"]] = x["snippet"]["title"][:200]
+            v, pubblico = (x.get("statistics") or {}).get("viewCount"), x["status"]["privacyStatus"] == "public"
+            if pubblico or int(v or 0):                       # None: YouTube non lo dice. Le visite di un video poi messo privato restano del canale
+                nati[x["id"]], contatori[x["id"]] = giorno(x["snippet"]["publishedAt"]), None if v is None else int(v)
+            if pubblico:                                      # di un privato la data e' quella del caricamento: non e' un'uscita
+                uscite.append([nati[x["id"]].isoformat(), x["id"]])
+    soglia = oggi - timedelta(days=RECENTI - 1)
+    recenti, gia = [i for i, n in contatori.items() if n and nati[i] >= soglia], {}
+    di = lambda q, da: {r["video"]: int(r["views"]) for r in righe(an, startDate=da, endDate=fino, dimensions="video", filters="video==" + ",".join(q), metrics="views", sort="-views", maxResults=200)}
+    for n in range(0, len(recenti), 200) if fino else ():       # quello che Analytics ha gia' contato di ognuno: non si conta due volte
+        gia |= di(recenti[n:n + 200], inizio.isoformat())
+    # la coda, video per video
+    dopo = date.fromisoformat(fino) + timedelta(days=1) if fino else inizio      # il primo giorno non contato
+    da = mezzanotte(max(dopo, soglia))                    # Analytics fermo da settimane: di un vecchio al massimo 28 giorni, il resto manca
+    storia, ultimi = ricordi(prima or {}, inizio, ora)
+    tolti = {i: x for i, x in ultimi.items() if x[1] and x[0] > da and i not in contatori}       # non piu' sul canale, ma Analytics non ci e' ancora arrivato
+    noto = {i: gia.get(i, 0) for i in recenti}              # quanto valevano a quell'ora: serve il giorno che passano i 28, e se spariscono
+    semi = {}
+    for i, n in noto.items():                               # anche alla mezzanotte in cui e' uscito: fino a li' valeva uguale
+        for q in {da, max(da, mezzanotte(nati[i]))}:
+            semi.setdefault(q, {})[i] = n
+    storia = {q: dict(v) for q, v in storia}
+    for q, v in semi.items():
+        if q < ora:
+            storia[q] = storia.get(q, {}) | v
+    storia = [[q, storia[q]] for q in sorted(storia)]
+    code = {i: contatori[i] - noto[i] for i in recenti} | {i: cresciuto(storia, i, da, ora, n) if n else 0 for i, n in contatori.items() if n is not None and i not in noto}
+    vecchi = None in code.values() or dopo < soglia and any(g < soglia for g in nati.values())
+    interi = not vecchi and None not in contatori.values()
+    code = {i: n for i, n in (code | {i: cresciuto(storia, i, da, *x) for i, x in tolti.items()}).items() if n and n > 0}
+    coda = sum(code.values())
+    if not any(q > mezzanotte(oggi) for q, _ in storia):    # la prima lettura di oggi si tiene
+        storia.append([ora, {i: n for i, n in contatori.items() if n is not None}])
+    vere = [q for q, _ in storia if q <= da and q != mezzanotte(datetime.fromtimestamp(q, LA).date())]
+    storia = [x for x in storia if not vere or x[0] >= vere[-1]]                # prima dell'ultima che serve non serve niente
+    storia = storia[:4] + storia[4:][4 - LETTURE:]
+    video, a = {}, oggi if interi or not fino or dopo <= soglia else date.fromisoformat(fino)       # come ultimo() in numeri.py
+    for k, quanti in PERIODI.items():
+        da, v = max(inizio, a - timedelta(days=quanti - 1)) if quanti else inizio, {}
+        if fino and da.isoformat() <= fino:
+            v = {r["video"]: int(r["views"]) for r in righe(an, startDate=da.isoformat(), endDate=fino, dimensions="video", metrics="views", sort="-views", maxResults=200)}
+            altri = [i for i in code if i not in v] if len(v) >= 200 else []        # fuori dai primi 200, ma con visite nella coda
+            for n in range(0, len(altri), 200):
+                v |= di(altri[n:n + 200], da.isoformat())
+        v |= {i: v.get(i, 0) + n for i, n in code.items()}      # gli stessi numeri del totale: nessuno puo' superarlo
+        video[k] = [{"id": i, "titolo": titoli.get(i), "visite": n} for i, n in sorted(v.items(), key=lambda x: -x[1])[:10] if n]
     return {"inizio": inizio.isoformat(), "fino": fino, "giorni": giorni, "video": video, "uscite": sorted(uscite), "titoli": {i: titoli[i] for _, i in uscite},
+            "adesso": {"ora": ora, "oggi": oggi.isoformat(), "soglia": soglia.isoformat(), "coda": coda, "vecchi": vecchi, "interi": interi, "letti": len(ids), "video": contatori, "tolti": tolti},
+            "storia": storia,
             "canale": {"visite": int(s.get("viewCount") or 0), "video": int(s.get("videoCount") or 0),
                        "iscritti": None if s.get("hiddenSubscriberCount") else int(s.get("subscriberCount") or 0)}}
 
@@ -80,7 +156,7 @@ def aggiorna(yt=None, an=None, oggi=None):
         d = {}
     guasto = None
     try:
-        d = leggi(yt or youtube.servizio(), an or youtube.servizio("youtubeAnalytics", "v2"), oggi) | {"ora": time.time()}
+        d = leggi(yt or youtube.servizio(), an or youtube.servizio("youtubeAnalytics", "v2"), oggi, d) | {"ora": time.time()}
     except Exception as e:                               # il messaggio non si mostra: puo' contenere dati della richiesta
         guasto = tipo(e)
     youtube.scrivi(f, json.dumps(d | {"provato": time.time(), "guasto": guasto}, ensure_ascii=False))

@@ -351,14 +351,18 @@ main>.totali+.video{margin-top:24px}
 .grafico .riga{stroke:#e9e7e0}
 .grafico .asse{stroke:#bdb9ad}
 .colonna{fill:var(--barra)}
+/* la coda: non e' un giorno */
+.colonna.conto{fill:var(--vuoto);stroke:var(--barra);stroke-width:1.5;stroke-dasharray:3 2}
 .uscita{fill:var(--blu)}
 .tocca{fill:transparent}
 .voce.scelta .tocca{fill:rgb(27 26 23/.06)}
 .voce.scelta .colonna{fill:var(--nero)}
+.voce.scelta .conto{fill:var(--giallo);stroke:var(--nero)}
 .fumetto{position:absolute;top:0;left:0;z-index:2;max-width:232px;padding:8px 12px;border-radius:8px;background:var(--nero);color:#fff;font-size:14px;line-height:1.4;white-space:pre-line;pointer-events:none}
 .fumetto b{display:block}
 .legenda{display:flex;align-items:center;gap:8px;color:var(--spento);font-size:14px;margin-top:8px}
-.punto{width:8px;height:8px;border-radius:50%;background:var(--blu)}
+.tratto{flex:none;width:12px;height:12px;background:var(--vuoto);border:1.5px dashed var(--barra)}
+.punto{flex:none;width:8px;height:8px;border-radius:50%;background:var(--blu)}
 .scorri{overflow-x:auto;max-width:100%}
 .tabella .scorri{max-height:360px;overflow:auto;max-width:560px}
 .primi{max-width:760px;counter-reset:p}

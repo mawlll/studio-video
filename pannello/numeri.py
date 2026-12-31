@@ -1,4 +1,5 @@
-"""Pagina «Numeri»: visite del canale, video piu' visti, uso dell'AI. Legge file scritti dall'operaio, senza fidarsi della forma. I grafici sono SVG
+"""Pagina «Numeri»: visite del canale, video piu' visti, uso dell'AI. Le visite arrivano a oggi: giorni di Analytics piu' la «coda» dei contatori (vedi
+app/statistiche.py), sempre mostrata a parte. Il confronto col periodo prima e' sempre fra giorni contati allo stesso modo. Minuti e iscritti si fermano all'ultimo giorno contato. Legge file scritti dall'operaio, senza fidarsi della forma. I grafici sono SVG
 disegnati qui: nessuna libreria, nessuno stile dentro la pagina (la CSP lo vieta), ognuno con la sua tabella. Dove un numero non si sa lo si dice."""
 import re, time
 from datetime import date, timedelta
@@ -32,7 +33,8 @@ def leggi():
     if not d:
         return None
     intero = lambda x: type(x) in (int, float) and abs(x) < 1e12
-    r = SimpleNamespace(ora=d.get("ora") if intero(d.get("ora")) else None, guasto=d.get("guasto"), giorni={}, uscite=[], video={}, canale={}, inizio=None, fino=None)
+    momento = lambda x: intero(x) and 0 <= x <= time.time() + 86400       # fuori di qui quando() cade, o mente
+    r = SimpleNamespace(ora=d.get("ora") if momento(d.get("ora")) else None, guasto=d.get("guasto"), giorni={}, uscite=[], video={}, canale={}, inizio=None, fino=None, adesso=None)
     try:
         r.inizio, r.fino = (date.fromisoformat(d[k]) if d.get(k) else None for k in ("inizio", "fino"))
         r.giorni = {date.fromisoformat(g): (v, m, s) for g, v, m, s in d.get("giorni", []) if intero(v) and intero(m) and intero(s)}
@@ -40,6 +42,12 @@ def leggi():
         r.uscite = [(date.fromisoformat(g), str(titoli.get(i) or i)) for g, i in d.get("uscite", [])]
         r.video = {k: [(x["id"], x.get("titolo"), x["visite"]) for x in v if IDVIDEO.fullmatch(x["id"]) and intero(x["visite"])][:10] for k, v in (d.get("video") or {}).items()}
         r.canale = {k: v for k, v in (d.get("canale") or {}).items() if intero(v)}
+        if x := d.get("adesso"):                             # manca nei file scritti prima: la pagina si ferma all'ultimo giorno contato
+            visti = [v for i, v in x["video"].items() if IDVIDEO.fullmatch(i)]
+            r.adesso = SimpleNamespace(ora=x["ora"], oggi=date.fromisoformat(x["oggi"]), soglia=date.fromisoformat(x["soglia"]), coda=x["coda"], vecchi=x["vecchi"] is True, interi=x.get("interi") is True,
+                                       somma=sum(v for v in visti if v is not None), senza=visti.count(None))
+            if not momento(r.adesso.ora) or not all(intero(v) and v >= 0 for v in (r.adesso.coda, *(v for v in visti if v is not None))) or not date(2005, 1, 2) <= max(r.fino or r.adesso.oggi, r.inizio or r.adesso.oggi) <= r.adesso.oggi <= date(2100, 1, 1):
+                return None
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
     if r.inizio and r.fino and not date(2005, 1, 1) <= r.inizio <= r.fino <= date(2100, 1, 1):
@@ -52,12 +60,32 @@ def somma(giorni, da, a):
     return [sum(c) for c in zip(*x)] if x else [0, 0, 0]
 
 
-def finestra(d, periodo):
-    """(da, a, precedente o None). Il periodo prima vale solo se il canale c'era gia' tutto."""
+def finestra(d, periodo, a):
+    """(da, precedente o None) del periodo che finisce il giorno `a`. Il periodo prima vale solo se il canale c'era gia' tutto e se e' gia' contato tutto."""
     n = PERIODI[periodo][1]
-    da = max(d.inizio, d.fino - timedelta(days=n - 1)) if n else d.inizio
-    prima = (d.fino - timedelta(days=2 * n - 1), d.fino - timedelta(days=n)) if n else None
-    return da, d.fino, prima if prima and prima[0] >= d.inizio else None
+    da = max(d.inizio, a - timedelta(days=n - 1)) if n else d.inizio
+    prima = (a - timedelta(days=2 * n - 1), a - timedelta(days=n)) if n and d.fino else None
+    return da, prima if prima and prima[0] >= d.inizio and prima[1] <= d.fino else None
+
+
+def coda(d):
+    """Visite dopo l'ultimo giorno contato. 0 = non si sa, mai scriverlo come zero; se pero' ci sono tutti i contatori (interi) e' uno zero vero."""
+    return d.adesso.coda if d.adesso else 0
+
+
+def ultimo(d):
+    """Dove finisce la finestra dei giorni: oggi se la coda c'e' di tutti i video, senno' l'ultimo giorno contato. Mai a seconda di quanto vale la coda. Come in statistiche.py."""
+    return d.adesso.oggi if d.adesso and (d.adesso.interi or not d.fino or d.fino < d.adesso.soglia) else d.fino
+
+
+def adesso(d):
+    """«a ora» se i numeri sono freschi, senno' il momento della lettura."""
+    q = quando(d.adesso.ora)
+    return "a ora" if 0 <= time.time() - d.adesso.ora < 2 * 3600 else f"al {q}" if q[0].isdigit() else f"a {q}"
+
+
+def dal(d):
+    return min(d.fino + timedelta(days=1), d.adesso.oggi) if d.fino else d.inizio
 
 
 def gg(g, anno=False):
@@ -111,7 +139,8 @@ def scala(massimo):
 
 
 def colonne(voci, w, h=220):
-    """Un SVG largo `w`. voci = [(nome, valore, scritta sotto, [uscite], altro)]. La colonna piu' alta porta il suo numero."""
+    """Un SVG largo `w`. voci = [(nome, valore, scritta sotto, [uscite], altro, eventuale True)]. La colonna piu' alta porta il suo numero.
+    True: non e' un giorno ma la coda, l'ultima colonna, col tratteggio; la sua scritta sotto vince su quelle vicine."""
     tacche = scala(max(v[1] for v in voci))
     cima, sx = tacche[-1], 12 + 8 * len(mila(tacche[-1]))
     con = any(v[3] for v in voci)
@@ -120,18 +149,19 @@ def colonne(voci, w, h=220):
     largo = max(2, min(24, passo - 2))
     y = lambda v: base - (base - alto) * v / cima
     x = "".join(f'<line x1="{sx}" x2="{w}" y1="{y(k):.1f}" y2="{y(k):.1f}" class="{"asse" if not k else "riga"}"/><text x="{sx - 8}" y="{y(k) + 4:.1f}" class="tacca">{mila(k)}</text>' for k in tacche)
-    primo, ultima = max(range(len(voci)), key=lambda i: voci[i][1]), -99
-    for i, (nome, v, sotto, uscite, altro) in enumerate(voci):
+    primo, ultima, fine = max(range(len(voci)), key=lambda i: voci[i][1]), -99, sx + passo * (len(voci) - .5) if len(voci[-1]) > 5 else 9e9
+    for i, (nome, v, sotto, uscite, altro, *conto) in enumerate(voci):
         c = sx + passo * (i + .5)
         pezzo = ""
         if v > 0:
-            r, su, a = min(4, largo / 2, base - y(v)), y(v), c - largo / 2
-            pezzo += f'<path class="colonna" d="M{a:.1f} {base}V{su + r:.1f}q0 -{r:.1f} {r:.1f} -{r:.1f}h{largo - 2 * r:.1f}q{r:.1f} 0 {r:.1f} {r:.1f}V{base}z"/>'
+            su, a = min(y(v), base - 2), c - largo / 2       # poche visite accanto a migliaia: due pixel, che non sembri zero
+            r = min(4, largo / 2, base - su)
+            pezzo += f'<path class="colonna{" conto" if conto else ""}" d="M{a:.1f} {base}V{su + r:.1f}q0 -{r:.1f} {r:.1f} -{r:.1f}h{largo - 2 * r:.1f}q{r:.1f} 0 {r:.1f} {r:.1f}V{base}z"/>'
             if i == primo:
-                pezzo += f'<text x="{min(max(c, sx + 14), w - 14):.1f}" y="{su - 7:.1f}" class="cima">{mila(v)}</text>'
+                pezzo += f'<text x="{min(max(c, sx + 14), w - 5 * len(mila(v))):.1f}" y="{su - 7:.1f}" class="cima">{mila(v)}</text>'
         if uscite:
             pezzo += f'<circle cx="{c:.1f}" cy="{base + 11}" r="4" class="uscita"/>'
-        if sotto and c - ultima >= 52 and c - 16 >= 0:
+        if sotto and c - ultima >= 52 and c - 16 >= 0 and (conto or fine - c >= 52):
             ultima = c
             x += f'<text x="{min(c, w - 18):.1f}" y="{h - 6}" class="sotto">{t(sotto)}</text>'
         detto = "\n".join([altro, *(f"Uscito: {u}" for u in uscite[:3]), *([f"e altri {len(uscite) - 3}"] if len(uscite) > 3 else [])])
@@ -139,11 +169,12 @@ def colonne(voci, w, h=220):
     return x
 
 
-def grafico(voci, titolo, testa, riga, uscite=False):
+def grafico(voci, titolo, testa, riga, uscite=False, conto=""):
     """Tre misure dello stesso disegno (telefono, tablet, computer): le scritte restano della stessa grandezza. Sotto, la tabella."""
     piu = max(voci, key=lambda v: v[1])
     detto = f"{titolo}. Il valore più alto è {mila(piu[1])}, {piu[0]}. I valori sono nella tabella sotto."
     legenda = '<p class="legenda"><span class="punto"></span>Uscita di un video</p>' if uscite and any(v[3] for v in voci) else ""
+    legenda += f'<p class="legenda"><span class="tratto"></span><span>{conto}</span></p>' if conto else ""
     svg = "".join(f'<svg class="{c}" viewBox="0 0 {w} 220" role="img" aria-label="{t(detto)}" tabindex="0">{colonne(voci, w)}</svg>' for c, w in (("stretto", 328), ("medio", 640), ("largo", 1088)))
     return (f'<div class="grafico">{svg}<div class="fumetto" hidden></div></div>{legenda}<details class="tabella"><summary>Vedi la tabella</summary><div class="scorri"><table class="conti"><tr>'
             + "".join(f'<th scope="col">{x}</th>' for x in testa) + "</tr>" + "".join(riga(v) for v in reversed(voci)) + "</table></div></details>")
@@ -160,20 +191,62 @@ def segno(n):
 
 
 def cifre(d, periodo):
-    da, a, prima = finestra(d, periodo)
-    ora, poi = somma(d.giorni, da, a), somma(d.giorni, *prima) if prima else None
+    """Le visite arrivano a oggi, minuti e iscritti all'ultimo giorno contato: ognuno si confronta coi suoi giorni prima, tanti quanti i suoi."""
+    da, prima = finestra(d, periodo, ultimo(d))
+    contate, poi = somma(d.giorni, da, ultimo(d))[0], somma(d.giorni, *prima)[0] if prima else None
+    visite, meta = contate + coda(d), coda(d) and not d.adesso.interi       # a meta': la coda di qualche video manca, e il periodo prima si confronta coi soli giorni contati
     nome = PERIODI[periodo][0].lower()
     if not PERIODI[periodo][1]:
-        accanto = [f"dal {gg(d.inizio, True)}"] * 3
-    elif not poi:
-        accanto = [f"il canale non ha ancora {'56 giorni' if periodo == '28' else 'due anni'}: niente confronto"] + [""] * 2
+        accanto = [f"dal {gg(d.inizio, True)}"]
+    elif poi is None:
+        accanto = [f"il canale non ha ancora {'56 giorni' if periodo == '28' else 'due anni'}: niente confronto"] if ultimo(d) - timedelta(days=2 * PERIODI[periodo][1] - 1) < d.inizio else [""]
     else:
-        accanto = [f"{f(x)} nei {nome} prima" for f, x in ((mila, poi[0]), (durata, poi[1]), (segno, poi[2]))]
-        if min(ora[0], poi[0]) >= POCHI:
-            accanto[0] += f", {segno(round((ora[0] / poi[0] - 1) * 100))}%"
+        accanto, pari = [(f"{mila(contate)} fino al {gg(d.fino)}, " if meta else "") + f"{mila(poi)} nei {nome} prima"], contate if meta else visite
+        if min(pari, poi) >= POCHI and (piu := round((pari / poi - 1) * 100)):
+            accanto[0] += f", {segno(piu)}%"
+    ora = ["?"] * 2
+    if d.fino:
+        da, prima = finestra(d, periodo, d.fino)
+        x, y = somma(d.giorni, da, d.fino)[1:], somma(d.giorni, *prima)[1:] if prima else None
+        ora = [durata(x[0]), segno(x[1])]
+        accanto += [f"fino al {gg(d.fino)}" + (f"; {f(v)} nei {nome} prima" if y else "") for f, v in zip((durata, segno), y or x)]
+    else:
+        accanto += ["YouTube non lo ha ancora contato", "YouTube non li ha ancora contati"]
     r = "".join(f'<div{" class=prima_cifra" if not i else ""}><dt>{n}</dt><dd><b>{v}</b>{f"<span>{x}</span>" if x else ""}</dd></div>'
-                for i, (n, v, x) in enumerate(zip(("Visite", "Tempo guardato", "Iscritti"), (mila(ora[0]), durata(ora[1]), segno(ora[2])), accanto)))
-    return f'<dl class="cifre">{r}</dl>', ora, poi
+                for i, (n, v, x) in enumerate(zip(("Visite", "Tempo guardato", "Iscritti"), (mila(visite), *ora), accanto)))
+    return f'<dl class="cifre">{r}</dl>', visite
+
+
+def spiega(d, periodo):
+    """Da dove viene la coda e cosa manca."""
+    n = coda(d)
+    if not d.fino:
+        r = "YouTube non ha ancora diviso le visite per giorno: lo fa due o tre giorni dopo. " if n else ""
+    elif n:
+        quando_ = f"dal {gg(dal(d))} {adesso(d)}: YouTube"
+        r = f"1 visita è arrivata {quando_} l'ha già contata, ma non ancora divisa per giorno. " if n == 1 else f"{mila(n)} visite sono arrivate {quando_} le ha già contate, ma non ancora divise per giorno. "
+    else:
+        r = f"Visite contate fino al {gg(d.fino, True)}. " + (f"Dal {gg(dal(d))} {adesso(d)} i contatori dei video non sono saliti. " if d.adesso and d.adesso.interi else "")
+    if not d.adesso:
+        return r.strip()
+    if d.adesso.vecchi:
+        r += f"Dei video usciti prima del {gg(d.adesso.soglia)} mancano quelle " + (f"dopo il {gg(d.fino)}: " if d.fino else "ancora da contare: ") + ("il totale vero può essere un po' più alto. " if periodo == "tutto" or ultimo(d) != d.fino else f"i {PERIODI[periodo][0]} finiscono lì. ")
+    if n := d.adesso.senza:
+        r += f"Di {'un video' if n == 1 else f'{n} video'} YouTube non dice il contatore."
+    return r.strip()
+
+
+def in_tutto(d, periodo, visite):
+    """I contatori dei video, uno per uno: quello del canale intero (viewCount di channels.list) resta indietro di giorni."""
+    if "visite" not in d.canale:
+        return ""
+    quanti = f'{mila(d.canale.get("video"))} video' + (f' e {mila(d.canale["iscritti"])} iscritti' if "iscritti" in d.canale else "")
+    if not d.adesso:
+        return f'<p class="nota">Sul canale ci sono {quanti}. Il suo contatore, che resta indietro di qualche giorno, dice {mila(d.canale["visite"])} visite.</p>'
+    r = f'Sul canale ci sono {quanti}. I contatori dei video, sommati, dicono {"almeno " if d.adesso.senza else ""}{mila(d.adesso.somma)} visite.'
+    if periodo == "tutto" and visite > d.adesso.somma:
+        r += " Il totale qui sopra è più alto perché conta anche i video cancellati e le visite che YouTube ha poi tolto."
+    return f'<p class="nota">{r}</p>'
 
 
 def canale(d, periodo, gettone, ferma, collegato=True):
@@ -184,37 +257,42 @@ def canale(d, periodo, gettone, ferma, collegato=True):
     if d and d.guasto and collegato:
         guasto = f"<p class='allarme'>{GUASTI.get(d.guasto if isinstance(d.guasto, str) else '', 'La lettura dei numeri non è riuscita. Si riprova da solo fra qualche ora.')}" + (f" Qui sotto ci sono i numeri letti {quando(d.ora)}." if d.ora else "") + "</p>"
     if not d or not d.ora or not d.inizio:
-        return f"""{guasto or "<p>I numeri del canale non sono ancora stati letti. L'operaio li chiede a YouTube una volta al giorno, da solo.</p>"}<div class="lancio">{bottone}</div>"""
+        return f"""{guasto or "<p>I numeri del canale non sono ancora stati letti. L'operaio li chiede a YouTube da solo, circa ogni ora.</p>"}<div class="lancio">{bottone}</div>"""
     scelta = '<nav class="periodi" aria-label="Periodo">' + "".join(f'<a href="/numeri?periodo={k}"{" aria-current=true" if k == periodo else ""}>{n}</a>' for k, (n, _) in PERIODI.items()) + "</nav>"
-    totale = f'<p class="nota">In tutto, contati da YouTube fino a ora: {mila(d.canale.get("visite"))} visite, {mila(d.canale.get("video"))} video' + (f', {mila(d.canale["iscritti"])} iscritti' if "iscritti" in d.canale else "") + ".</p>" if "visite" in d.canale else ""
-    piede = f'<div class="piede"><p class="nota">Letti da YouTube {quando(d.ora)}. ' + (f"L'ultimo giorno contato è il {gg(d.fino, True)}: YouTube arriva due o tre giorni dopo." if d.fino else "") + f"</p>{bottone}</div>"
-    if not d.fino:
-        return f"{guasto}<p>YouTube non ha ancora nessun numero per questo canale: arrivano due o tre giorni dopo le prime visite.</p>{totale}{piede}"
-    da, a, _ = finestra(d, periodo)
-    testa, ora, poi = cifre(d, periodo)
-    dentro = [(g, n) for g, n in d.uscite if da <= g <= a]
-    r = f"{guasto}{scelta}{testa}"
-    if ora[0] < POCHI and periodo != "tutto":
+    piede = f'<div class="piede"><p class="nota">Letti da YouTube {quando(d.ora)}. ' + (f"Giorno per giorno si arriva al {gg(d.fino, True)}: YouTube ci mette due o tre giorni." if d.fino else "") + f"</p>{bottone}</div>"
+    if not d.fino and not coda(d):
+        return f"{guasto}<p>YouTube non ha ancora nessun numero per questo canale: arrivano due o tre giorni dopo le prime visite.</p>{in_tutto(d, periodo, 0)}{piede}"
+    da, _ = finestra(d, periodo, ultimo(d))
+    testa, visite = cifre(d, periodo)
+    dentro = [(g, n) for g, n in d.uscite if g >= da]
+    r = f'{guasto}{scelta}{testa}<p class="nota">{spiega(d, periodo)}</p>'
+    if visite < POCHI and periodo != "tutto":
         r += '<p class="nota">Sono numeri piccoli: qualche visita in più o in meno è un caso, non una tendenza.</p>'
     come = {"28": "Visite per giorno", "12": "Visite per settimana"}.get(periodo, "Visite nel tempo")
-    r += f'<section><h2>{come}</h2>'
-    if ora[0]:
-        voci = []
-        for i, f, nome, sotto in gruppi(da, a, periodo):
+    if d.fino:
+        r += f'<section><h2>{come}</h2>'
+    if d.fino and visite:
+        voci, conto = [], ""
+        for i, f, nome, sotto in gruppi(da, d.fino, periodo):
             v = somma(d.giorni, i, f)
             voci.append((nome, v[0], sotto, [n for g, n in dentro if i <= g <= f], f"{mila(v[0])} {'visita' if v[0] == 1 else 'visite'}, {durata(v[1])}"))
-        r += grafico(voci, f"{come}, dal {gg(da, True)} al {gg(a, True)}", ("Quando", "Visite", "Video usciti"),
-                     lambda v: f'<tr><th scope="row">{t(v[0])}</th><td>{mila(v[1])}</td><td>{len(v[3]) or ""}</td></tr>', True)
-    else:
-        r += f"<p>Nessuna visita dal {gg(da)} al {gg(a, True)}.</p>"
-    r += "</section>"
+        nuovi = [n for g, n in dentro if g > d.fino]
+        n, sa = coda(d), d.adesso and (coda(d) or d.adesso.interi)
+        if sa or d.adesso and nuovi:
+            conto = f"Dal {gg(dal(d))} {adesso(d)}, tutto insieme: " + ("visite non ancora divise per giorno" if sa else "visite non ancora contate")
+            voci.append((f"dal {gg(dal(d), True)} {adesso(d)}", n, "a ora" if adesso(d) == "a ora" else "dopo", nuovi, ("1 visita, non ancora divisa per giorno" if n == 1 else f"{mila(n)} visite, non ancora divise per giorno" if sa else "Visite non ancora contate"), True))
+        r += grafico(voci, f"{come}, dal {gg(da, True)} " + (f"{adesso(d)}" if conto else f"al {gg(d.fino, True)}"), ("Quando", "Visite", "Video usciti"),
+                     lambda v: f'<tr><th scope="row">{t(v[0])}{f"<br><small>non ancora {'divisa' if v[1] == 1 else 'divise'} per giorno</small>" if v[5:] else ""}</th><td>{mila(v[1]) if sa or not v[5:] else "?"}</td><td>{len(v[3]) or ""}</td></tr>', True, conto)
+    elif d.fino:
+        r += f"<p>Nessuna visita dal {gg(da)} al {gg(d.fino, True)}.</p>"
+    r += "</section>" if d.fino else ""
     primi = d.video.get(periodo) or []
     if primi:
         massimo = max(v for _, _, v in primi)
         r += '<section><h2>I più visti</h2><ol class="primi">' + "".join(
             f'<li><a href="https://youtu.be/{i}" rel="noreferrer noopener" target="_blank">{t(str(n)) if n else "Video non più sul canale"}</a><b>{mila(v)}</b><progress max="{massimo}" value="{v}" aria-hidden="true"></progress></li>'
-            for i, n, v in primi) + "</ol></section>"
-    return r + totale + piede
+            for i, n, v in primi) + "</ol>" + (f'<p class="nota">Dei video usciti dal {gg(d.adesso.soglia)} si contano le visite fino {adesso(d)}, degli altri fino al {gg(d.fino)}.</p>' if d.adesso and d.adesso.vecchi and d.fino else "") + "</section>"
+    return r + in_tutto(d, periodo, visite) + piede
 
 
 def intelligenza(q):
