@@ -62,7 +62,7 @@ def pagina():
     comune.scrivi_json(t / "coda/esiti/battito.json", {"ora": time.time(), "montaggio": True})
     x = dammi(); ok("progetto nuovo: tre schede, un bottone per cercarle", x[0] == 200 and x[2].count('class="riquadro"') == 3 and x[2].count("Cerca le immagini</button>") == 1 and "Cambia</button>" not in x[2])
     ok("stile suo: niente immagini", 'id="immagini"' not in dammi("/v/stile")[2]); O = t / "progetti/online/immagini"; x = dammi("/v/online")[2]; ok("gia' su YouTube, mai cercate: niente sezione, e si dice", 'id="immagini"' not in x and "Caricato senza cercarle." in x and 'value="immagini"' not in x)
-    O.mkdir(); (O / "m1_aaaaaaaa.png").write_bytes(png(30, 40, (1, 2, 3))); (O / "fonti.json").write_text(json.dumps({"scene": {"1": {"tipo": "foto", "fonte": "commons", "titolo": "x", "licenza": "CC0", "mini": "m1_aaaaaaaa.png", "controllata": False}}})); x = dammi("/v/online")[2]
+    O.mkdir(); (O / "m1_aaaaaaaa.png").write_bytes(png(30, 40, (1, 2, 3))); (O / "fonti.json").write_text(json.dumps({"scene": {str(i): {"tipo": "foto", "fonte": "commons", "titolo": "x", "licenza": "CC0", "mini": "m1_aaaaaaaa.png", "controllata": False} for i in (1, 2, 3)}})); x = dammi("/v/online")[2]
     ok("gia' su YouTube: si vede, non si cambia", "già su YouTube" in x and 'src="/f/online/scena-1"' in x and dammi("/f/online/scena-1")[0] == 200 and 'value="immagini"' not in x and "marchi e volti" in x and chiedi(oggetto="online")[0] == 409 and not in_coda())
     for m in ({"scena": "4"}, {"scena": "0"}, {"scena": "01"}, {"scena": "9" * 30}, {"scena": "1;id"}, {"scena": ""}, {"scena": "1", "azione": "monta"}):
         ok(f"scena storta {m}: 404 e niente in fila", chiedi(**m)[0] == 404 and not in_coda())
@@ -91,7 +91,7 @@ def pagina():
     v = voce(metti()); ok(f"tutte: {v['stato']} «{v['testo']}»", v["stato"] == "fatto" and "2 su 3" in v["testo"] and "Non controllate dall'AI: 1." in v["testo"] and fatte()[-1][0] == ["faro"])
     e = fatte()[-1][1]; ok(f"al comando solo l'ambiente che serve {sorted(set(e) - {'PATH', 'HOME', 'LANG'})}", {"COLLEGAMENTI", "CONTI", "GEMINI_API_KEY", "GEMINI_API_KEY_PAGAMENTO", "PROGETTI"} <= set(e) and not {"OPENAI_API_KEY", "TG_FILE", "PANNELLO_FILE", "SEGRETI"} & set(e))
     x = dammi()[2]; ok("schede: fonte, licenza, autore senza HTML, controllo detto", "Licenza: CC BY 4.0" in x and "Wikimedia Commons</a>" in x and "Ada &lt;i&gt;Prova" in x and "Controllata dall'AI." in x and "Non controllata dall'AI: le richieste gratuite di oggi sono finite" in x and "Nessuna immagine: le immagini trovate" in x)
-    ok("due Cambia e un Cerca ancora", x.count("Cambia</button>") == 2 and x.count("Cerca ancora</button>") == 1 and "Cerca le immagini</button>" not in x and "vanno rimontat" not in x)
+    ok("due Cambia, e in cima la scena vuota", x.count("Cambia</button>") == 2 and x.count("Riempi automaticamente</button>") == 1 and "Attenzione, scena vuota" in x and x.index("Attenzione, scena vuota") < x.index('class="guarda') and x.count("Metti la tua<") == 2 and "Cerca le immagini</button>" not in x and "vanno rimontat" not in x)
     y = re.search(r'src="(/f/faro/scena-1[^"]*)"', x)[1]; r = dammi(y); ok(f"miniatura dal nostro indirizzo, tipo giusto {r[1].get('content-type')}", r[0] == 200 and r[1]["content-type"] == "image/png" and C.testate(r[1]) and r[1]["cache-control"] == "no-store")
     ok("CSP: nessun sito in piu'", "https:" not in dammi()[1]["content-security-policy"] and not re.search(r'<img[^>]+src="https?:', x))
     ok("scena senza immagine o che non c'e': 404", (z := {n: dammi(f"/f/faro/scena-{n}")[0] for n in (3, 4, 0, "01", "1000", "1/../2", "x")}) and set(z.values()) == {404} or print(z))
@@ -109,7 +109,7 @@ def pagina():
     u = t / "uscite/faro"; u.mkdir(); (u / "video.mp4").write_bytes(b"x" * 99); (u / "scheda.json").write_text('{"titolo": "Il faro", "descrizione": "D", "muto": false}'); os.utime(f, (time.time() - 60,) * 2)
     ok("montato dopo le immagini: nessun avviso", "sono cambiate dopo il montaggio" not in dammi()[2])
     os.utime(u / "video.mp4", (time.time() - 30,) * 2); (P / "fermo").touch(); i = metti(scena=1); v = voce(i, False); x = dammi()[2]
-    ok(f"mentre cerca: quella scena lo dice, le altre no; barra {v.get('avanzamento')}", v.get("scena") == 1 and "altra immagine per la scena 1" in x and x.count("Sto cercando, può") == 1 and v["avanzamento"] not in (None, 100))
+    ok(f"mentre cerca: quella scena lo dice, le altre no; barra {v.get('avanzamento')}", v.get("scena") == 1 and "immagine per la scena 1" in x and x.count("Sto cercando, può") == 1 and v["avanzamento"] not in (None, 100))
     (P / "fermo").unlink(); v = voce(i); ok(f"cambiata solo lei: {v['testo']}", v["stato"] == "fatto" and fatte()[-1][0] == ["faro", "--cambia", "1"]); x = dammi()[2]
     ok("il video va rimontato, detto nei due posti", "il video va rimontato" in x and "va rimontato." in x and x.count("sono cambiate dopo il montaggio") == 2 or print(re.findall(".{60}montaggio.{40}", x)))
     (P / "modo").write_text("giu"); v = voce(metti(scena=1)); ok(f"siti giu': {v['testo']}", v["stato"] == "avvisi" and "resta quella di prima" in v["testo"])
@@ -168,8 +168,8 @@ def occhi():
             pg.click("button:text-is('Cerca le immagini')"); pg.wait_for_selector("#immagini img", timeout=30000)
             pg.wait_for_selector("button:text-is('Cambia')", timeout=30000); ok(f"{w} si aggiorna da sola a lavoro finito", pg.locator("#immagini img").count() == 2); vedi("2_scelte")
             nate = pg.evaluate("[...document.querySelectorAll('#immagini img')].map(i=>i.naturalWidth)"); ok(f"{w} miniature che si vedono {nate}", len(nate) == 2 and all(nate))
-            (P / "fermo").touch(); pg.locator("button:text-is('Cambia')").first.click(); pg.wait_for_selector("text=Sto cercando"); pg.wait_for_selector("text=altra immagine per la scena 1"); vedi("3_cambia_in_corso")
-            (P / "fermo").unlink(); aspetta("document.querySelectorAll('#immagini form').length==3")
+            (P / "fermo").touch(); pg.locator("button:text-is('Cambia')").first.click(); pg.wait_for_selector("text=Sto cercando"); pg.wait_for_selector("text=immagine per la scena 1"); vedi("3_cambia_in_corso")
+            (P / "fermo").unlink(); aspetta("document.querySelectorAll('#immagini form').length==2")
             u = t / "uscite/faro"; u.mkdir(exist_ok=True); (u / "video.mp4").write_bytes(b"x" * 99); (u / "scheda.json").write_text('{"titolo": "Il faro", "descrizione": "D", "muto": false}'); os.utime(u / "video.mp4", (time.time() - 90,) * 2)
             guai_ = guai[:]; 
             for _ in range(20):                          # elenco tenuto per un attimo, e disco di Windows in ritardo

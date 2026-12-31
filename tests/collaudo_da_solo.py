@@ -48,7 +48,7 @@ if io == "studio":
     for s in range(4): time.sleep({"lento": 3.5}.get(modo, .05)); print(f"scena {s + 1}/4: 1.0s", flush=True)
     time.sleep({"lento": 5}.get(modo, 0))
     o = U / a[1]; o.mkdir(exist_ok=True); vero = U / "modello.mp4"
-    (o / "video.mp4").write_bytes(vero.read_bytes() if vero.exists() else b"video"); (o / "scheda.json").write_text(json.dumps({"titolo": json.loads((Path(os.environ.get("PROGETTI", "/progetti")) / a[1] / "video.json").read_text("utf-8"))["titolo"], "descrizione": "", "muto": False}))
+    (o / "video.mp4").write_bytes(vero.read_bytes() if vero.exists() else b"video"); (o / "scheda.json").write_text(json.dumps({"titolo": json.loads((Path(os.environ.get("PROGETTI", "/progetti")) / a[1] / "video.json").read_text("utf-8"))["titolo"], "descrizione": "", "muto": False} | ({"vuote": [2]} if modo == "vuota" else {})))
     if (U / "modello.jpg").exists(): (o / "miniatura.jpg").write_bytes((U / "modello.jpg").read_bytes())
 elif io == "youtube" and a[0] == "carica":
     if modo == "scollegato": sys.exit("ERRORE: non collegato: lancia prima «collega»")
@@ -86,7 +86,8 @@ if "vera" in modo:
     def prendi(c, casa, i):
         b = FOTO + str(i).encode(); h = hashlib.sha256(b).hexdigest(); nome = f"s{i}_commons_{h[:8]}.jpg"; (casa / nome).write_bytes(b)
         return {k: c[k] for k in ("tipo", "fonte", "id", "titolo", "autore", "pagina", "licenza", "licenza_url", "credito", "secondi")} | {"file": nome, "larghezza": 900, "altezza": 1200, "byte": len(b), "sha256": h, "data": "2026-12-29"}
-    ai._chiama, immagini.prendi, immagini.miniatura, immagini.accese = chiama, prendi, lambda c: (FOTO, "jpg"), lambda: [("commons", None)]
+    immagini.CALMA, immagini.SUBITO = (0, 0), 0
+    ai._chiama, immagini.prendi, immagini.miniatura, immagini.accese = chiama, prendi, lambda c: (FOTO, "jpg"), lambda: [("commons", None)]; immagini.montatore = lambda d, tempo: ({"ok": True, "apre": True}, None)       # qui il montatore e' finto e non apre niente
     def candidate(self, s, tt=None):
         p = immagini.sfondi.termini(self.d, s)[0][0]
         with open(U / "cercate.log", "a") as f: f.write(p + "\n")
@@ -96,6 +97,9 @@ if "vera" in modo:
 d.mkdir(exist_ok=True); f = d / "fonti.json"; x = json.loads(f.read_text()) if f.exists() else {"scene": {}}; (d / ".blocco").touch(); prima = json.dumps(x)
 scene = [i for i, s in enumerate(json.loads((casa / "video.json").read_text("utf-8"))["scene"], 1) if s["tipo"] in ("titolo", "elenco")]
 if "vuote" in modo: print("ATTENZIONE: Wikimedia saltata: non risponde")
+if "--metti" in a:
+    m = f"m{a[2]}_{int(time.time() * 1000) % 2 ** 32:08x}.jpg"; (d / m).write_bytes(FOTO); x["scene"][a[2]] = {"tipo": "foto", "fonte": "mio", "id": "sua", "mini": m, "controllata": True}; scene = []; f.write_text(json.dumps(x))
+if "--vuote" in a: x["scene"] = {k: v for k, v in x["scene"].items() if v["tipo"] != "grafica" and int(k) not in ((json.loads((U / a[0] / "scheda.json").read_text()).get("vuote") or []) if (U / a[0] / "scheda.json").exists() else [])}
 for n, i in enumerate(scene, 1):
     if str(i) not in x["scene"]:
         time.sleep(1.3 if "lento" in modo else .05); m = f"m{i}_{int(time.time() * 1000) % 2 ** 32:08x}.jpg"; (d / m).write_bytes(FOTO)
@@ -263,11 +267,27 @@ def catena():
     ok("il copione di prima resta accanto", [json.loads(x.read_text("utf-8")) for x in p.glob("video.json.prima_*")] == [copione()] and not list(p.glob("*.part")))
     x = c.json(f"progetti/{M}/immagini/fonti.json")["scene"]; ok("quattro foto, tutte guardate dall'AI", len(x) == 4 and all(y["tipo"] == "foto" and y["controllata"] is True and y["voto"] == 9 for y in x.values()))
     # l'AI non risponde: si va dal testo, sempre con una richiesta sola
-    p, u = nuda("moka_muta"); (t / "uscite/chieste.log").unlink(); [x.unlink() for x in (t / "conti").glob("ai_uso*")]; c.modo("immagini", "vera muta"); c.chiedi("tutto", "moka_muta"); c.aspetta(lambda: c.privato("moka_muta"), 60); chi = [json.loads(x)[0] for x in c.righe("chieste.log")]
-    ok(f"l'AI non da' le parole: dal testo, e si arriva in fondo {chi} {c.righe('cercate.log')[4:]}", c.privato("moka_muta") and chi.count("cerca") == 1 and all(y["tipo"] == "grafica" and "non ha potuto controllare" in y["perche"] for y in c.json("progetti/moka_muta/immagini/fonti.json")["scene"].values()) and json.loads((p / "video.json").read_text("utf-8")) == copione() and len(c.righe("cercate.log")) == 8)
-    # niente di adatto: grafica, e avanti
-    c.modo("immagini", "vuote"); scritto(t, "nessuna"); c.chiedi("tutto", "nessuna"); c.aspetta(lambda: c.privato("nessuna")); v = next(v for v in c.voci if v["azione"] == "immagini" and v["oggetto"] == "nessuna")
-    ok(f"nessuna immagine trovata: non si ferma {v['testo']}", c.privato("nessuna") and v["stato"] == "avvisi" and "0 su 4" in v["testo"]); c.modo("immagini", "manca"); scritto(t, "una_no"); c.chiedi("tutto", "una_no"); ok("ne manca una: non si ferma, e non si ricerca in tondo", c.aspetta(lambda: c.privato("una_no")) and c.quante("immagini", "una_no") == 1)
+    p, u = nuda("moka_muta"); (t / "uscite/chieste.log").unlink(); [x.unlink() for x in (t / "conti").glob("ai_uso*")]; c.modo("immagini", "vera muta"); c.chiedi("tutto", "moka_muta"); f_ = c.ferma("moka_muta", 60); chi = [json.loads(x)[0] for x in c.righe("chieste.log")]
+    ok(f"l'AI finita: parole dal testo, scene vuote, fermo prima del montaggio {chi} {c.righe('cercate.log')[4:]} {f_}", f_.get("attende") == "vuote" and c.passi("moka_muta") == ["immagini"] and (u / "video.mp4").read_bytes() == b"nudo" and not c.privato("moka_muta") and chi.count("cerca") == 1 and all(y["tipo"] == "grafica" and "non ha potuto controllare" in y["perche"] for y in c.json("progetti/moka_muta/immagini/fonti.json")["scene"].values()) and json.loads((p / "video.json").read_text("utf-8")) == copione() and set(c.righe("cercate.log")[4:]) == {"moka scena"})
+    [x.unlink() for x in (t / "conti").glob("ai_uso*")]; c.modo("immagini", "vera"); v_ = c.voce(c.chiedi("immagini", "moka_muta", vuote=True)); c.aspetta(lambda: c.privato("moka_muta"), 60); ok(f"torna l'AI, «Riempi automaticamente»: piene, e riparte da solo {v_['testo']} {c.passi('moka_muta')} {c.catena('moka_muta')} {[(y['azione'], y['stato'], y['testo']) for y in c.voci if y['oggetto'] == 'moka_muta']}", c.aspetta(lambda: c.privato("moka_muta"), 60) and c.passi("moka_muta")[:2] == ["immagini"] * 2 and c.passi("moka_muta")[-2:] == ["monta", "carica"] and len(c.passi("moka_muta")) < 6 and ["immagini", ["immagini", "moka_muta", "--vuote"]] in c.fatte)
+    # scelta buona, ma al montaggio il file non si apre: il video e' uscito con una scena vuota, quindi niente caricamento
+    c.modo("studio", "vuota"); scritto(t, "rovinata"); c.chiedi("tutto", "rovinata"); f_ = c.ferma("rovinata", 60); v = next(v for v in c.voci if v["azione"] == "monta" and v["oggetto"] == "rovinata")
+    ok(f"immagine che non si apre al montaggio: fermo prima del caricamento, e detto {c.passi('rovinata')} {v['testo']} {f_['perche']}", c.passi("rovinata")[-1] == "monta" and not c.privato("rovinata") and f_.get("attende") == "vuote" and "la scena 2 è vuota" in f_["perche"] and "non si apriva" in f_["perche"] and v["stato"] == "avvisi" and "scena vuota" in v["testo"])
+    x = c.voce(c.chiedi("carica", "rovinata")); ok(f"nemmeno a mano senza conferma {x['testo']}", x["stato"] == "rifiutata" and "vuota" in x["testo"] and not c.privato("rovinata"))
+    c.modo("studio"); time.sleep(2.2); v = c.voce(c.chiedi("immagini", "rovinata", vuote=True)); ok(f"riempita: rimonta e carica da solo {v['testo']} {(c.catena('rovinata') or {}).get('perche')} {c.passi('rovinata')}", c.aspetta(lambda: c.privato("rovinata"), 60) and c.passi("rovinata")[-3:] == ["immagini", "monta", "carica"])
+    # niente di adatto: mai montare ne' caricare con una scena vuota
+    c.modo("immagini", "vuote"); scritto(t, "nessuna"); c.chiedi("tutto", "nessuna"); f_ = c.ferma("nessuna"); time.sleep(2); v = next(v for v in c.voci if v["azione"] == "immagini" and v["oggetto"] == "nessuna")
+    ok(f"nessuna immagine trovata: fermo, e detto {v['testo']} {f_}", c.passi("nessuna") == ["immagini"] and v["stato"] == "avvisi" and "0 su 4" in v["testo"] and "Attenzione, scena vuota" in f_["perche"] and f_.get("attende") == "vuote")
+    c.modo("immagini", "manca"); scritto(t, "una_no"); c.chiedi("tutto", "una_no"); f_ = c.ferma("una_no"); time.sleep(1.5); ok(f"ne manca una: fermo anche per una, senza cercare in tondo {f_['perche']}", c.passi("una_no") == ["immagini"] and "la scena 3 è vuota" in f_["perche"])
+    c.chiedi("tutto", "una_no"); c.aspetta(lambda: c.quante("immagini", "una_no") == 2); time.sleep(1.5); ok("«Fai tutto» un'altra volta: la ricerca, e se resta vuota si riferma", c.ferma("una_no").get("attende") == "vuote" and c.passi("una_no") == ["immagini"] * 2)
+    v = c.voce(c.chiedi("immagini", "una_no", scena=3, materiale="x")); ok(f"materiale con un nome strano: rifiutata {v['testo']}", v["stato"] == "rifiutata"); v = c.voce(c.chiedi("immagini", "una_no", materiale="1" * 19 + "-" + "a" * 16)); ok("materiale senza scena: rifiutata", v["stato"] == "rifiutata")
+    c.chiedi("immagini", "una_no", scena=3, materiale="1" * 19 + "-" + "a" * 16); ok(f"messa a mano: riparte da sola, voce e altre scene restano {c.passi('una_no')}", c.aspetta(lambda: c.privato("una_no")) and c.passi("una_no") == ["immagini"] * 3 + ["monta", "carica"] and ["immagini", ["immagini", "una_no", "--metti", "3", "1" * 19 + "-" + "a" * 16]] in c.fatte)
+    # montato a mano con una scena vuota: caricare solo se qualcuno lo dice apposta
+    scritto(t, "a_mano"); c.modo("immagini", "manca"); c.chiedi("tutto", "a_mano"); c.ferma("a_mano"); c.voce(c.chiedi("monta", "a_mano")); v = c.voce(c.chiedi("carica", "a_mano")); ok(f"caricare a mano con una scena vuota: no {v['testo']}", v["stato"] == "rifiutata" and "scena 3 è vuota" in v["testo"] and not c.privato("a_mano"))
+    v = c.voce(c.chiedi("carica", "a_mano", vuote="si")); ok("un si' scritto male non vale", v["stato"] == "rifiutata"); v = c.voce(c.chiedi("carica", "a_mano", vuote=True)); ok(f"con la casella: si' {v['testo']}", v["stato"] in ("fatto", "avvisi") and c.privato("a_mano"))
+    v = c.voce(c.chiedi("pubblica", "a_mano", guardato=True)); ok(f"pubblicare: anche li' ci vuole la casella {v['testo']}", v["stato"] == "rifiutata" and "vuota" in v["testo"])
+    c.modo("immagini"); v = c.voce(c.chiedi("immagini", "a_mano", vuote=True)); time.sleep(2); ok(f"gia' su YouTube: si riempie, e da solo non ricarica niente {v['testo']}", v["stato"] in ("fatto", "avvisi") and c.quante("carica", "a_mano") == 1 and c.quante("monta", "a_mano") == 1)
+    v = c.voce(c.chiedi("pubblica", "a_mano", guardato=True)); ok(f"online c'e' ancora la versione vuota: pubblicare chiede la casella {v['testo']}", v["stato"] == "rifiutata" and "vuota" in v["testo"])
     # passo saltato: spente, stile suo, nessuna scena adatta
     c.modo("immagini")
     for nome, altro in (("spente", {"immagini": False}), ("stile", {"stile": "a.css"}), ("solo_codice", {"scene": [{"tipo": "codice", "titolo": "x", "codice": "ls", "voce": FRASI[0]}]})):
@@ -526,7 +546,7 @@ def pagina():
     for y in FRASI:
         voce.file_di(t / "progetti/moka", {}, y).touch()
     x, s, b = vedi(); ok(f"montato con le schede nude: «Fai tutto» cerca, rimonta e carica {s[:240]}", b == ["tutto"] and "montato, ma senza immagini" in s and "cerco le immagini, monto il video e lo carico su YouTube, privato" in s and "Mancano" not in s and "C'è già, ma va rifatto" in x and 'value="carica"' in x and "Adesso è senza immagini" in x)
-    im = t / "progetti/moka/immagini"; im.mkdir(); (im / ".blocco").touch(); foto_ = lambda *no: (im / "fonti.json").write_text(json.dumps({"scene": {str(i): {"tipo": "foto", "fonte": "commons", "titolo": "x", "licenza": "CC0", "controllata": i not in no} | ({"perche_no": "chiave"} if i in no else {}) for i in (1, 2, 3)} | {"4": {"tipo": "grafica", "perche": "x"}}})); foto_(2, 3)
+    im = t / "progetti/moka/immagini"; im.mkdir(); (im / ".blocco").touch(); foto_ = lambda *no: (im / "fonti.json").write_text(json.dumps({"scene": {str(i): {"tipo": "foto", "fonte": "commons", "titolo": "x", "licenza": "CC0", "controllata": i not in no} | ({"perche_no": "chiave"} if i in no else {}) for i in (1, 2, 3)} | {"4": {"tipo": "foto", "fonte": "mio", "controllata": True} if piena[0] else {"tipo": "grafica", "perche": "x"}}})); piena = [1]; foto_(2, 3)
     m4 = t / "uscite/moka/video.mp4"; os.utime(m4, (time.time() - 90,) * 2); os.utime(t / "progetti/moka/video.json", (time.time() - 99,) * 2); x, s, b = vedi()
     ok(f"immagini cambiate dopo il montaggio: «Fai tutto» rimonta, e «Carica privato» e' bloccato e spiegato {s[:200]}", b == ["tutto"] and "va rimontato" in s and "monto il video e lo carico" in s and 'value="carica"' not in x and "Carica privato: bloccato." in x and "su YouTube andrebbe il video di prima" in x and cl.post("/azione", data=m | {"azione": "carica"}).status_code == 409 and not coda())
     os.utime(im / "fonti.json", (time.time() - 200,) * 2); os.utime(m4, (time.time() - 100,) * 2); os.utime(t / "progetti/moka/video.json", (time.time() - 50,) * 2); os.utime(im / ".blocco"); x, s, b = vedi(); ok("copione cambiato dopo il montaggio: lo stesso", "Il copione è cambiato dopo il montaggio" in x and 'value="carica"' not in x and cl.post("/azione", data=m | {"azione": "carica"}).status_code == 409 and not coda())
@@ -535,9 +555,9 @@ def pagina():
     x, s, b = vedi(); ok("montato: «Fai tutto» carica e basta", b == ["tutto"] and "lo carico su YouTube, privato" in s and "Mancano" not in s)
     (t / "uscite/moka/caricato.json").write_text(json.dumps({"id": "CCCCCCCCCC1", "stato": "private", "fatti": ["miniatura", "sottotitoli"]}))
     x, s, b = vedi(voci=[V | {"id": "Q", "stato": "fatto", "fine": time.time(), "speso": .0123, "testo": "Voce pronta."}]); ok(f"caricato: pronto da guardare, «Pubblica» {s[:70]}", b == ["pubblica"] and "Pronto da guardare" in s and "4 letture, spesi circa 0,02 $" in x)
-    ok(f"immagini non controllate dall'AI: detto accanto a «Pubblica», e nella conferma {s[-260:]}", "Guarda le immagini: marchi e volti" in s and "non ha controllato 2 foto o clip su 3" in s and 'href="#immagini"' in x and 'id="immagini"' in x and "Non controllata dall'AI" in x and 'value="immagini"' not in x
+    ok(f"immagini non controllate dall'AI: detto accanto a «Pubblica», e nella conferma {s[-260:]}", "Guarda le immagini: marchi e volti" in s and "non ha controllato 2 foto o clip su 4" in s and 'href="#immagini"' in x and 'id="immagini"' in x and "Non controllata dall'AI" in x and 'value="immagini"' not in x
        and "Guarda le immagini: marchi e volti" in (y := cl.get(cl.post("/azione", data=m | {"azione": "pubblica"}).headers["location"]).text) and "/v/moka#immagini" in y)
-    ok("riga Immagini in «A che punto è»", "<h3>Immagini</h3><span>Fatto</span><p>3 su 4 con foto o clip, le altre con la grafica animata. Non controllate dall'AI: 2.</p>" in x)
+    ok("riga Immagini in «A che punto è»", "<h3>Immagini</h3><span>Fatto</span><p>4 su 4 con foto o clip. Non controllate dall'AI: 2.</p>" in x)
     foto_(); x, s, b = vedi(); ok("tutte controllate: niente avviso", "marchi e volti" not in s and "<h3>Immagini</h3><span>Fatto" in x)
     vj = t / "progetti/moka/video.json"; g_ = vj.read_text("utf-8"); vj.write_text(json.dumps(json.loads(g_) | {"immagini": False})); x = vedi()[0]; ok("immagini spente: saltato, e detto", "<h3>Immagini</h3><span>Saltato</span><p>Le hai spente per questo video." in x and 'id="immagini"' not in x)
     (t / "uscite/moka/caricato.json").rename(t / "via.json"); vedi(catena=A, voci=[V | {"id": "R", "parti": [1, 4], "totale": 4, "letture": 4}]); ok(f"saltato: tre tratti {b_()['passi']}", len(b_()["passi"]) == 3); (t / "via.json").rename(t / "uscite/moka/caricato.json"); vj.write_text(g_); vedi()
@@ -621,7 +641,7 @@ def occhi():
             frase("scena 3 di 4"); ok(f"{w} dalla voce al montaggio senza ricaricare la pagina", pg.evaluate("window.segno") == 1); pg.unroute("**/stato.json"); vedi("3_montaggio"); pg.goto(casa + "/progetti"); vedi("3b_progetti"); s = pg.locator(f'[data-barra="{nome}"]'); a = s.inner_text(); ok(f"{w} scheda al lavoro, con la barra {a!r}", "ontaggio" in a); pg.go_back(); pg.wait_for_load_state("load"); pg.evaluate("window.segno = 2")
             frase("Sto caricando"); vedi("4_caricamento"); frase("Pronto da guardare"); ok(f"{w} fino alla fine senza ricaricare", pg.evaluate("window.segno") == 2); b = json.loads(pg.evaluate("sessionStorage.barre")); detti = " | ".join(x[2].replace("\n", " ") for x in b)
             ok(f"{w} barra: non torna mai indietro {[x[0] for x in b]}", len(b) > 6 and all(x[0] <= y[0] for x, y in zip(b, b[1:])) and (n_ := [x[1] for x in b if x[1] >= 0]) == sorted(n_))
-            ok(f"{w} barra: i passi veri {detti}", all(re.search(x, detti) for x in ("Voce [234] di 4", r"Immagini \d+%", "scena 3 di 4", "unisco le scene", r"Caricamento \d+%", "copertina e sottotitoli")))
+            ok(f"{w} barra: i passi veri {detti}", all(re.search(x, detti) for x in ("Voce [234] di 4", r"Immagini \d+%", r"scena [234] di 4", "unisco le scene", r"Caricamento \d+%", "copertina e sottotitoli")))
             pg.evaluate("document.querySelectorAll('img').forEach(i=>i.loading='eager')"); pg.wait_for_timeout(500); ok(f"{w} non controllate: detto accanto a «Pubblica»", "Guarda le immagini: marchi e volti" in pg.inner_text(".ora") and pg.locator("#immagini img").count() == 4 and not pg.locator("#immagini button").count())
             vedi("5_pronto"); ok(f"{w} arrivato da solo: privato", json.loads((t / f"uscite/{nome}/caricato.json").read_text())["stato"] == "private" and pg.locator(".ora button").inner_text() == "Pubblica")
             pg.click(".mano summary"); pg.reload(); ok(f"{w} «Fai a mano» aperto resta aperto", pg.locator(".mano[open]").count() == 1 and pg.evaluate("getComputedStyle(document.querySelector('.mano li'),'::before').content") == "none"); vedi("5b_a_mano")
@@ -663,7 +683,7 @@ def fuori():
             if x != "occhi":
                 parte(x, PAGINA if x == "pagina" else STUDIO, "--network", "none", "-v", f"{casa}:/pannello:ro", "-v", f"{app}:/app:ro")
         if "occhi" in parti:                             # il compose vero; in piu' solo i servizi finti
-            d = tmp / "casa"; d.mkdir(); dati(d); accesso(d / "segreti_pannello/pannello.json"); finti(d); [(d / x).mkdir(exist_ok=True) for x in ("conti", "segreti_collegamenti", "coda/vuota", "coda/vuota/attesa", "coda/vuota/uso", "coda/richieste/ai")]
+            d = tmp / "casa"; d.mkdir(); dati(d); accesso(d / "segreti_pannello/pannello.json"); finti(d); [(d / x).mkdir(exist_ok=True) for x in ("conti", "segreti_collegamenti", "coda/richieste/ai")]
             [scritto(d, n) for n in ("altro", "vecchio_360", "vecchio_1200")]
             shutil.copytree(casa, d / "pannello"); shutil.copytree(QUI.parent / "strumenti", d / "strumenti"); shutil.copy(QUI.parent / "compose.pannello.yml", d)
             subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{d / 'uscite'}:/u", "--entrypoint", "sh", STUDIO, "-c", "ffmpeg -v error -f lavfi -i testsrc2=s=360x640:d=2 -pix_fmt yuv420p -y /u/modello.mp4 && ffmpeg -v error -f lavfi -i testsrc=s=360x640 -frames:v 1 -y /u/modello.jpg"], env=amb, check=True)

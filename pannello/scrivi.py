@@ -10,7 +10,7 @@ import abbonamento
 from collegamenti import TIPI, allarmi, cerca, conti_di, guasto, manda, per_la_voce, quadro, servizio, soldi, voci
 from immagini_pagina import MUTI
 from comune import IDCHIAVE, NOME, PROGETTI, RICHIESTA, USCITE, Rotto, cartelle, file_suoi, leggi_json, letture, stima_voce
-from comune import VOLUMI, brani
+from comune import brani, predefinito, volume_giusto, volume_letto
 import musica_pagina
 from pagine import costo_voce, quando
 
@@ -140,6 +140,10 @@ def libero(n):
     return next(x for i in range(2, 999) if not (PROGETTI / (x := f"{n}_{i}")).exists())
 
 
+def da_libreria(d):
+    return isinstance(d.get("musica"), str) and bool(re.fullmatch(r"libreria:[0-9a-f]{16}", d["musica"]))
+
+
 def da_progetto(n):
     try:
         d = leggi_json(PROGETTI / n / "video.json")
@@ -152,11 +156,11 @@ def da_progetto(n):
          "scene": [{"tipo": s["tipo"]} | {k: ([x for x in s.get(k) or [] if isinstance(x, str)] if k == "punti" else testo(s.get(k))) for k in SCENE[s["tipo"]]} for s in d["scene"]]}
     if not d.get("sopra"):
         v["titolo_video"] = d["titolo_video"] if isinstance(d.get("titolo_video"), bool) else not d.get("stile")
-    di_libreria = isinstance(d.get("musica"), str) and re.fullmatch(r"libreria:[0-9a-f]{16}", d["musica"])
+    di_libreria = da_libreria(d)
     if not d.get("sopra") and (di_libreria or not d.get("musica")):
         v["musica"] = d.get("musica") or ""
-        if di_libreria and type(d.get("volume_musica")) in (int, float):
-            v["volume_musica"] = d["volume_musica"]
+        if di_libreria and (x := volume_giusto(d.get("volume_musica"))) is not None:
+            v["volume_musica"] = x
     suoi = file_suoi(d)
     return {"base": n, "video": v, "nome": n if suoi or not su_youtube(n) else libero(n), "file": suoi}
 
@@ -189,8 +193,15 @@ def dal_modulo(m):
         if m["musica"] and not re.fullmatch(r"libreria:[0-9a-f]{16}", m["musica"]):
             return None
         v["musica"] = m["musica"]
-        if m["musica"] and m.get("volume_musica") in VOLUMI:
-            v["volume_musica"] = float(m["volume_musica"])
+        if m["musica"] and "volume_musica" in m:
+            try:
+                d = (leggi_json(PROGETTI / base / "video.json") if base else None) or {}
+            except Rotto:
+                d = {}
+            prima = d.get("volume_musica") if da_libreria(d) else None      # un volume rimasto nel file senza musica la pagina non lo mostra
+            if (x := volume_letto(m["volume_musica"], prima, m.get("volume_tieni") == "si")) is None:
+                return None
+            v["volume_musica"] = x
     return {"base": base, "video": v, "nome": m.get("nome", "").strip(), "file": m.get("file") == "si"}
 
 
@@ -333,11 +344,17 @@ def lavora(req):
 
 
 # ---- il risultato ----
+def musica_di_serie():
+    """Il brano e il volume scelti in «Musica» per tutti i video nuovi: gia' scelti nel foglio, dove si cambiano o si tolgono."""
+    p = predefinito()
+    return {"musica": f"libreria:{p['brano']}", "volume_musica": p["volume"]} if p and p["brano"] else {}
+
+
 def applica(f, compito, r, dati):
     """Il testo dell'AI dentro il foglio."""
     if compito == "copione":
         v = r["video"]
-        return {"base": None, "video": {"formato": v["formato"], "lingua": v["lingua"], "titolo": v["titolo"], "descrizione": v["descrizione"], "tag": v["tag"], "scene": v["scene"]}, "nome": libero(nome_da(v["titolo"])), "file": False}
+        return {"base": None, "video": {"formato": v["formato"], "lingua": v["lingua"], "titolo": v["titolo"], "descrizione": v["descrizione"], "tag": v["tag"], "scene": v["scene"]} | musica_di_serie(), "nome": libero(nome_da(v["titolo"])), "file": False}
     f = f | {"video": f["video"] | {"scene": [dict(s) for s in f["video"]["scene"]], "tag": list(f["video"]["tag"])}}
     v = f["video"]
     if compito == "titolo_descrizione_tag":

@@ -6,7 +6,9 @@ import ai, chiavi, conti_ai
 
 METRO = 2                                                # il metro del giudizio: le scelte fatte con quello di prima si riguardano
 ATTESE, MINUTO = (4, 15), 62                             # secondi prima di riprovare se Gemini e' sovraccarico; quanto si aspetta al massimo se le richieste al minuto sono finite
+STUFO, DIVIDE = 2, 6                                     # guasti di fila prima di smettere per questo giro; quante volte in un giro si divide un gruppo
 GUASTO = "guasto"                                        # perche' no: spento, chiave (nessuna gratuita), quota (finite o rifiutate), guasto, miniatura (la fonte non la da')
+STORTA = "storta"                                        # ha risposto, ma non si puo' usare
 SI_NO, NUMERO = {"type": "string", "enum": ["si", "no"]}, {"type": "integer"}
 TESTO, BUONO = {"type": "string"}, 7                       # da che voto un'immagine puo' entrare
 SCHEMA = ai._ogg(oggetto=TESTO, oggetto_en=TESTO, scena=TESTO, immagini=ai._arr(ai._ogg(n=NUMERO, vede=TESTO, sbagliato=TESTO, voto=NUMERO, marchi=SI_NO, volti=SI_NO, x=NUMERO, y=NUMERO)))
@@ -33,7 +35,7 @@ def gratuite():
 
 class Occhio:
     def __init__(self):
-        self.guai, self.saltate, self.oggetto = 0, set(), ""
+        self.guai, self.saltate, self.oggetto, self.divise, self.chieste = 0, set(), "", 0, 0      # chieste: richieste partite in questo giro
         ai.ATTESA = min(ai.ATTESA, 60)                   # un servizio muto non deve mangiarsi il tempo delle altre scene
 
     def chi(self):
@@ -45,16 +47,36 @@ class Occhio:
         except (chiavi.Errore, conti_ai.Fuori, OSError):
             return [], GUASTO
         libere = [v for v in libere if v["id"] not in self.saltate]
-        return ([], GUASTO) if self.guai >= 2 else (libere, "" if libere else "quota" if ci_sono else "chiave")
+        return ([], GUASTO) if self.guai >= STUFO else (libere, "" if libere else "quota" if ci_sono else "chiave")
 
     def guarda(self, scena, foto):
-        """foto = [(byte, estensione)]. ([giudizio], "") nello stesso ordine, oppure (None, perche' no)."""
+        """foto = [(byte, estensione)]. ([giudizio o None], "") nello stesso ordine, oppure (None, perche' no).
+        Una risposta storta, troncata o negata di solito e' per una foto sola: si rifa' il gruppo in due meta', e quelle buone si salvano. Prima si buttava tutto, e la scena restava vuota."""
+        r, perche = self._una(scena, foto)
+        if perche == STORTA and self.divise < DIVIDE:
+            self.divise += 1
+            m, r = (len(foto) + 1) // 2, []
+            for x in (foto[:m], foto[m:]) if len(foto) > 1 else (foto,):
+                y, p = self._una(scena, x)
+                r += y or [None] * len(x)
+                if p and p != STORTA:                    # quota finita o servizio giu': inutile insistere
+                    r += [None] * (len(foto) - len(r))
+                    perche = p
+                    break
+        if r and any(r):
+            self.guai = 0
+            return r, ""
+        self.guai += perche in (STORTA, GUASTO)
+        return None, GUASTO if perche == STORTA else perche
+
+    def _una(self, scena, foto):
         libere, perche = self.chi()
         prove = [(v, a) for v in libere for a in (*ATTESE, None)]
         while prove:
             v, attesa = prove.pop(0)
+            self.chieste += 1
             try:
-                testo, stato, _ = ai._chiedi(v, ai.CONSIGLIATI["gemini"], "controllo_immagini", SISTEMA, json.dumps(scena, ensure_ascii=False), SCHEMA, 400 + 160 * len(foto), foto)
+                testo, stato, _ = ai._chiedi(v, ai.CONSIGLIATI["gemini"], "controllo_immagini", SISTEMA, json.dumps(scena, ensure_ascii=False), SCHEMA, 800 + 220 * len(foto), foto)
                 return self.leggi(testo, stato, len(foto)), ""
             except ai.Guasto as g:
                 conti_ai.errore(v, g.tipo)
@@ -65,8 +87,8 @@ class Occhio:
                 prove = [x for x in prove if x[0] is not v]
                 perche = "quota"
                 if g.tipo not in ("quota", "troppe", "chiave", "permesso", "credito", "tetto_servizio"):
-                    self.guai += 1
-                    return None, GUASTO
+                    print(f"controllo delle immagini: Gemini non ha risposto bene ({g.tipo})", flush=True)
+                    return None, STORTA if g.tipo in ("risposta", "troncata", "rifiuto", "richiesta") else GUASTO
                 self.saltate.add(v["id"])                # tocca alla prossima gratuita, se c'e'
             except (chiavi.Errore, conti_ai.Fuori, OSError):
                 return None, GUASTO

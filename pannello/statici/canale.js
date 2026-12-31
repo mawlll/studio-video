@@ -126,13 +126,15 @@
       const stessi = serie(Object.keys(b.testi)) === serie(Object.keys(prima)), q = el("div", "", { className: "bozza" });
       if (stessi) {
         metti(b.testi);
-        if (campi.some(x => x.type !== "checkbox" && x.value !== b.testi[x.name])) metti({ ...prima, ...b.testi, ...Object.fromEntries(campi.filter(x => x.tagName === "SELECT").map(x => [x.name, x.value || prima[x.name]])) });      // una scelta che non c'e' piu'
+        const sparite = campi.filter(x => x.tagName === "SELECT" && x.selectedIndex < 0);      // una scelta che non c'e' piu'. Il valore vuoto («Nessuna») e' una scelta, e resta
+        sparite.forEach(x => { x.value = x.name === "musica" ? "" : prima[x.name]; });          // la musica no: `prima` puo' essere il brano predefinito, che qui nessuno ha scelto
+        if (sparite.some(x => x.name === "musica")) q.append(el("p", "Il brano che avevi scelto non c'è più, e ho messo «Nessuna». Se vuoi la musica, scegline un altro.", { className: "allarme" }));
         scritto.dispatchEvent(new Event("input"));
       }
-      q.append(el("p", stessi ? `Ho rimesso quello che stavi scrivendo (${quando(b.ora)}). Non è ancora salvato sul PC.` : `Stavi scrivendo qui (${quando(b.ora)}), ma nel frattempo il testo è cambiato. Quello che avevi scritto è qui sotto: copia quello che serve.`));
+      q.prepend(el("p", stessi ? `Ho rimesso quello che stavi scrivendo (${quando(b.ora)}). Non è ancora salvato sul PC.` : `Stavi scrivendo qui (${quando(b.ora)}), ma nel frattempo il testo è cambiato. Quello che avevi scritto è qui sotto: copia quello che serve.`));
       if (!stessi) q.append(leggilo(b));
       const via = el("button", stessi ? ("idea" in scritto.dataset ? "Butta e usa l'idea" : "Butta e torna al testo di prima") : "Butta", { type: "button", className: "piano" });
-      via.addEventListener("click", () => { clearTimeout(fra); fra = 0; if (stessi) metti(prima); togli(chiave); q.remove(); });
+      via.addEventListener("click", () => { clearTimeout(fra); fra = 0; if (stessi) { metti(prima); scritto.dispatchEvent(new Event("change")); } togli(chiave); q.remove(); });
       q.append(via);
       scritto.before(q);
     } else if (b) togli(chiave);
@@ -164,7 +166,7 @@
     });
   });
 
-  const attesa = document.querySelector("[data-attesa]");      // lettura del canale in corso: la pagina si rifa' quando finisce, se non si sta scrivendo
+  const attesa = document.querySelector("[data-attesa]:not(#brani)");      // i brani li segue musica.js; lettura del canale in corso: la pagina si rifa' quando finisce, se non si sta scrivendo
   if (attesa) {
     const giro = async () => {
       let fra = 3000;

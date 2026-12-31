@@ -370,7 +370,7 @@ def pagina():
     casa = web.pagine.elenco(comune.elementi(), web.quadro(), {"conti": None}, "G", None)
     ok("timbro: solo sui video pubblici", casa.count('class="timbro"') == 2 and casa.index("<h2>Pubblici") < casa.index('class="timbro"'))
     ok("nell'elenco niente stato ripetuto sotto il suo titolo", 'class="stato privato"' not in casa and "Privati su YouTube" in casa)
-    el = comune.elementi(); det = lambda k: web.pagine.dettaglio(el[k], web.quadro(), {a: None for a in comune.AZIONI}, {a: False for a in comune.AZIONI}, "G")
+    el = comune.elementi(); det = lambda k: web.pagine.dettaglio(el[k], web.quadro(), {a: None for a in (*comune.AZIONI, "una_scena")}, {a: False for a in comune.AZIONI}, "G")
     ok("anteprima Telegram: bottone vero, spento se non e' su YouTube", '<a href="https://youtu.be/AAAAAAAAAA1"' in det("privato").split('class="tastiera"')[1] and "<span>Guarda su YouTube</span>" in det("pronto"))
     ok("accenti: niente apostrofi al loro posto", not re.search(r"\b(c'e|e|puo|piu|gia|perche|cosi)'(?=[ .,:<])", re.sub(r"<[^>]+>", " ", casa + det("nuovo") + det("pronto") + vedi(d))))
     esito()

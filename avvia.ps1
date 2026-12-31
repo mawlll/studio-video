@@ -20,7 +20,7 @@ $Piani = [ordered]@{      # gli abbonamenti: stessi passi, cambiano le parole e 
   gemini = @{ Nome = 'Gemini'; Programma = 'Antigravity CLI'; Scarica = '130 MB dal sito di Google'; Conto = 'col tuo conto Google'; Comando = 'agy'; Entra = @('login', '--no-browser'); Esci = @('logout'); Casa = 'segreti_gemini\.gemini' }
   codex  = @{ Nome = 'ChatGPT'; Programma = 'Codex CLI'; Scarica = '130 MB dalle versioni ufficiali di OpenAI su GitHub'; Conto = 'col tuo conto ChatGPT'; Comando = 'codex'; Entra = @('login', '--device-auth'); Esci = @('logout'); Casa = 'segreti_codex\.codex' }
 }
-$Cartelle = 'progetti', 'uscite', 'musica', 'segreti', 'segreti_pannello', 'segreti_collegamenti', 'segreti_claude', 'segreti_gemini', 'segreti_codex', 'conti', 'coda', 'coda\richieste', 'coda\esiti', 'coda\sicurezza', 'coda\montaggio', 'coda\musica', 'coda\claude', 'coda\gemini', 'coda\codex', 'coda\avvisi', 'coda\avvisi\pannello', 'coda\avvisi\operaio', 'coda\avvisi\montatore'
+$Cartelle = 'progetti', 'uscite', 'musica', 'segreti', 'segreti_pannello', 'segreti_collegamenti', 'segreti_claude', 'segreti_gemini', 'segreti_codex', 'conti', 'coda', 'coda\richieste', 'coda\esiti', 'coda\sicurezza', 'coda\montaggio', 'coda\musica', 'coda\materiale', 'coda\claude', 'coda\gemini', 'coda\codex', 'coda\avvisi', 'coda\avvisi\pannello', 'coda\avvisi\operaio', 'coda\avvisi\montatore'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:Motivo = ''
 $env:BUILDX_NO_DEFAULT_ATTESTATIONS = '1'      # senza: ogni ricostruzione uguale fa comunque un'immagine nuova

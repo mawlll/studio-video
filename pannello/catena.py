@@ -2,10 +2,11 @@
 Non lancia niente da se': mette in fila le stesse richieste che farebbe la pagina, una per volta, e ne guarda l'esito. Quindi valgono tutti i controlli
 dell'operaio: niente due volte, esito incerto = fermi, prima si scrive e poi si parte.
 Parte solo da un salvataggio nuovo o dal bottone. Alla riaccensione quello che era a meta' risulta fermo: riparte solo col bottone.
-esiti/catene.json, che la pagina legge soltanto: {progetto: {stato: attiva | ferma, passo, richiesta, fatti, perche, ora}}. Finita = tolta."""
+Con una scena vuota si ferma prima del montaggio, o prima del caricamento se l'immagine non si e' aperta li' (attende: "vuote"), e riparte da sola quando qualcuno l'ha riempita, dalla pagina.
+esiti/catene.json, che la pagina legge soltanto: {progetto: {stato: attiva | ferma, passo, richiesta, fatti, perche, ora, attende}}. Finita = tolta."""
 import secrets, time
 from avvisi import log
-from comune import DA_SOLO, ESITI, RICHIESTE, catene, elementi, prossimo, scrivi_json, ultimo_incerto
+from comune import DA_SOLO, ESITI, RICHIESTE, catene, elementi, prossimo, quali, scrivi_json, ultimo_incerto
 
 COSA = {"voce": "La voce", "immagini": "La ricerca delle immagini", "monta": "Il montaggio", "carica": "Il caricamento"}
 RIAVVIO = "Il programma si è spento a metà lavoro. Quello che era già fatto resta."
@@ -26,8 +27,8 @@ class Catena:
         scrivi_json(ESITI / "catene.json", {"catene": nuove}, 5)
         self.tutte = nuove
 
-    def _ferma(self, nome, perche):
-        self._scrivi(nome, self.tutte[nome] | {"stato": "ferma", "perche": perche[:600]})
+    def _ferma(self, nome, perche, attende=None):
+        self._scrivi(nome, {k: x for k, x in self.tutte[nome].items() if k != "attende"} | {"stato": "ferma", "perche": perche[:600]} | ({"attende": attende} if attende else {}))
 
     def _via(self, i):
         """La richiesta di un passo non ancora partito esce dalla fila; se il file adesso non si toglie, il segno la fa rifiutare."""
@@ -76,6 +77,10 @@ class Catena:
         for nome, c in list(self.tutte.items()):
             if c.get("stato") == "attiva":
                 self._una(nome, c, reg)
+            elif c.get("attende") == "vuote" and any(v["oggetto"] == nome and v["azione"] == "immagini" and v["stato"] in ("fatto", "avvisi") and (v["fine"] or 0) > c.get("ora", 0) for v in reg.voci):
+                e = elementi().get(nome)                 # hanno riempito qualcosa: se non resta niente di vuoto si riprende da dove si era
+                if e and e["tipo"] == "progetto" and not e["problema"] and not e["id"] and not e["vuote"]:
+                    self._scrivi(nome, {"stato": "attiva", "passo": None, "richiesta": None, "fatti": [x for x in c.get("fatti") or [] if x == "voce"], "perche": ""})
 
     def _una(self, nome, c, reg):
         fatti = c["fatti"]
@@ -98,6 +103,9 @@ class Catena:
         passo = prossimo(e)
         if not passo:
             return self._scrivi(nome, None)              # e' su YouTube, privato: qui la catena finisce, sempre
+        if passo == "immagini" and passo in fatti and e["vuote"] and (not e["da_cercare"] or e["rotte"]):
+            perche = "al montaggio l'immagine scelta non si apriva" if e["rotte"] else f"per {'questa' if len(e['vuote']) == 1 else 'queste'} non ho trovato niente di adatto"
+            return self._ferma(nome, f"Attenzione, scena vuota: {quali(e['vuote'])}, {perche}. Appena è tutto pieno riparto da solo.", "vuote")
         if passo in fatti:                               # il copione e' cambiato sotto: mai in tondo, potrebbe costare
             return self._ferma(nome, "Il copione è cambiato mentre lavoravo.")
         if passo == "carica" and ultimo_incerto(reg.voci, passo, nome):

@@ -51,9 +51,14 @@ AZIONI_AI = {"aggiungi": ("Collega", False), "modifica": ("Cambia", True), "scol
 IDCHIAVE = re.compile(r"[0-9a-f]{8}|ollama|claude-piano|gemini-piano|codex-piano|locale-[0-9a-f]{8}")      # come app/ai.py
 # --- la libreria della musica: la pagina lascia i file in coda/musica/, li apre solo il montatore (musicista.py)
 MUSICA, ARRIVI = Path(os.environ.get("MUSICA", "/musica")), CODA / "musica"
-BRANO = re.compile(r"[0-9a-f]{16}")
+BRANO, IMPRONTA_VOCE = re.compile(r"[0-9a-f]{16}"), re.compile(r"[0-9a-f]{20}")
 MUSICA_PESO, MUSICA_MASSIMO, BRANI_MASSIMO = 90 << 20, 4 << 30, 300      # un file (Cloudflare ne lascia passare 100 MB), tutti insieme, quanti
-VOLUMI = {"0.15": "Bassa", "0.25": "Media", "0.4": "Alta", "0.8": "Piena, per video senza voce"}
+VOLUME, VOLUME_SERIE = (0.05, 0.8), 0.25                 # il cursore. Misurato con voci vere: a 0.05 la voce sta 36 dB sopra la musica, a 0.25 22, a 0.8 12 e si capisce ancora
+VOLUME_PAROLE = ((0.05, "Appena sotto"), (0.11, "Bassa"), (0.21, "Normale"), (0.36, "Forte"), (0.56, "Molto forte"))
+# --- foto e video messi a mano in una scena: stessa strada, li apre solo il montatore (fotografo.py)
+MATERIALE, FOTO_PESO = CODA / "materiale", 90 << 20
+FOTO_SECONDI, FOTO_CLIP = 600, 60                        # quanto puo' durare un video caricato, e quanti secondi se ne tengono
+HEIC = (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis")      # il nostro ffmpeg delle foto dell'iPhone apre solo un pezzetto
 PESO_AI = 400_000                                        # byte di una richiesta: ci sta il copione piu' lungo
 
 
@@ -223,9 +228,17 @@ def _progetto(n):
     e["scene_foto"], e["salto"] = _sfondi(d), _salto(d)
     e["sfondi"] = [] if c else e["scene_foto"]
     scelte = immagini(n) if e["scene_foto"] else {}
-    vere = [scelte[i] for i, _ in e["scene_foto"] if scelte.get(i, {}).get("tipo") in ("foto", "clip")]
+    # quello che e' uscito davvero dal montaggio (app/studio.py): un'immagine scelta che non si apriva li' e' diventata grafica. Vale finche' le scelte, o il copione, non cambiano di nuovo
+    uscite = s.get("vuote") if montato and not e["cambiato"] and isinstance(s.get("vuote"), list) and not _dopo(PROGETTI / n / "immagini/fonti.json", out / "scheda.json") else []
+    e["rotte"] = [i for i, _ in e["scene_foto"] if i in uscite and scelte.get(i, {}).get("tipo") != "grafica"]
+    vere = [scelte[i] for i, _ in e["scene_foto"] if scelte.get(i, {}).get("tipo") in ("foto", "clip") and i not in e["rotte"]]
     e["scelte"] = sum(i in scelte for i, _ in e["scene_foto"])
-    e["con_foto"], e["da_guardare"] = len(vere), sum(v.get("controllata") is not True for v in vere)      # da_guardare: l'AI non le ha viste, tocca a chi pubblica
+    # vuote: gia' cercate, e resta solo la grafica. Una mai cercata conta solo se il video e' gia' montato cosi'
+    e["vuote"] = [(i, x) for i, x in e["scene_foto"] if scelte.get(i, {}).get("tipo") == "grafica" or i not in scelte and scelte and montato or i in e["rotte"]]
+    e["da_rifare"] = bool(c and montato and e["scene_foto"] and _piu_nuovo(PROGETTI / n / "immagini/fonti.json", e["video"]))      # riempite dopo il caricamento: online c'e' ancora la versione di prima
+    e["con_vuote"] = bool(e["vuote"] or e["da_rifare"])
+    e["da_confermare"] = [i for i, _ in e["scene_foto"] if scelte.get(i, {}).get("confermare") is True and i not in e["rotte"]]      # messe a mano, poi il testo e' cambiato
+    e["con_foto"], e["da_guardare"] = len(vere), sum(v.get("controllata") is not True and v.get("fonte") != "mio" for v in vere)      # da_guardare: l'AI non le ha viste, tocca a chi pubblica
     e["rimontare"] = bool(montato and e["sfondi"] and _piu_nuovo(PROGETTI / n / "immagini/fonti.json", e["video"]))      # immagini scelte dopo il montaggio
     e["vecchie"] = bool(e["sfondi"]) and _piu_nuovo(PROGETTI / n / "video.json", PROGETTI / n / "immagini/.blocco")      # testo cambiato dopo aver scelto le immagini
     e["da_cercare"] = len(e["sfondi"]) if e["vecchie"] else sum(i not in scelte for i, _ in e["sfondi"])      # una scena senza niente di adatto e' scritta lo stesso: «grafica»
@@ -242,14 +255,75 @@ def _progetto(n):
 VOCE_DI_SERIE = "gemini-3.8-flash-tts", "Kore"          # come app/voce.py: il nome del file di una lettura viene da qui
 
 
+def _impronta_voce(d, x):
+    k = "|".join((VOCE_DI_SERIE[0], d["voce"] if isinstance(d.get("voce"), str) and d["voce"] else VOCE_DI_SERIE[1], x.strip()))
+    return hashlib.sha256(k.encode("utf-8", "replace")).hexdigest()[:20]
+
+
+def voci_da_sentire(n):
+    """(di chi, ["nome/impronta", ...]) per l'ascolto di prova in «Scrivi»: la voce del progetto; se manca, quella piu' nuova di un altro fatto su questo PC. Qui si guarda soltanto."""
+    def pronte(p):
+        try:
+            casa = PROGETTI / p / "voce"
+            return [] if casa.is_symlink() else [x[1] for x in sorted(((f.stat(follow_symlinks=False).st_mtime, f.name[:-4]) for f in os.scandir(casa)
+                                                                        if IMPRONTA_VOCE.fullmatch(f.name[:-4]) and f.name.endswith(".wav") and f.is_file(follow_symlinks=False)), reverse=True)]
+        except OSError:
+            return []
+    tutti = cartelle(PROGETTI)
+    if n in tutti and (sue := pronte(n)):
+        try:
+            d = leggi_json(PROGETTI / n / "video.json") or {}
+        except Rotto:
+            d = {}
+        testi = [s["voce"] for s in d["scene"] if isinstance(s, dict) and isinstance(s.get("voce"), str) and s["voce"].strip()] if isinstance(d.get("scene"), list) else []
+        giuste = [k for k in dict.fromkeys(_impronta_voce(d, x) for x in testi) if k in sue]
+        return ("sua", [f"{n}/{k}" for k in giuste[:4]]) if giuste else ("vecchia", [f"{n}/{k}" for k in sue[:4]])
+    def quando(p):
+        try:
+            return (PROGETTI / p / "voce").stat().st_mtime
+        except OSError:
+            return 0
+    for p in sorted((p for p in tutti if p != n), key=quando, reverse=True):
+        if sue := pronte(p):
+            return "altra", [f"{p}/{k}" for k in sue[:4]]
+    return "", []
+
+
+def volume_giusto(x):
+    """Un volume che il montaggio accetta (app/progetto.py: da 0 a 2), se no None. Il confronto scarta da solo nan e infinito."""
+    return float(x) if type(x) in (int, float) and 0 <= x <= 2 else None
+
+
+def volume_al_passo(x):
+    """Dove sta il cursore per un volume qualunque: i progetti scritti a mano possono avere 0.333 o 1.5."""
+    return round(min(max(x, VOLUME[0]), VOLUME[1]), 2)
+
+
+def volume_fuori(x):
+    """Il cursore non ci arriva: la pagina lo dice, e offre la casella per tenerlo."""
+    return abs(volume_al_passo(x) - x) > .0051
+
+
+def volume_detto(x):
+    return f"{next((p for da, p in reversed(VOLUME_PAROLE) if x >= da), VOLUME_PAROLE[0][1]) if x else 'Muta'}, {round(x * 100)}"
+
+
+def volume_letto(testo, prima=None, tieni=False):
+    """Dal modulo: None se non e' un punto del cursore. `prima` = quello del progetto: se il cursore non si e' mosso resta identico.
+    Fuori dal cursore resta solo con la casella `tieni`: se no l'estremo del cursore non si potrebbe scegliere."""
+    if not isinstance(testo, str) or not re.fullmatch(r"0\.[0-9]{1,2}", testo) or not VOLUME[0] <= float(testo) <= VOLUME[1]:
+        return None
+    prima = volume_giusto(prima)
+    return prima if prima is not None and volume_al_passo(prima) == float(testo) and (tieni or not volume_fuori(prima)) else float(testo)
+
+
 def letture(n, d):
     """(quanti testi diversi vanno letti ad alta voce, quelli ancora senza audio): con anche uno solo il montaggio si ferma."""
     base, tutti = PROGETTI / n / "voce", {}
     for s in d.get("scene") if isinstance(d.get("scene"), list) else []:
         x = s.get("voce") if isinstance(s, dict) and not s.get("audio") else None
         if isinstance(x, str) and x.strip():
-            k = "|".join((VOCE_DI_SERIE[0], d["voce"] if isinstance(d.get("voce"), str) and d["voce"] else VOCE_DI_SERIE[1], x.strip()))
-            tutti[x.strip()] = (base / (hashlib.sha256(k.encode("utf-8", "replace")).hexdigest()[:20] + ".wav")).is_file()
+            tutti[x.strip()] = (base / f"{_impronta_voce(d, x)}.wav").is_file()
     return len(tutti), [x for x, c_e in tutti.items() if not c_e]
 
 
@@ -290,7 +364,7 @@ def pubblicato(voci, chiave):
 
 def prossimo(e):
     """Il primo passo che manca a un progetto per stare su YouTube, privato. None = non manca niente."""
-    return (None if e["id"] else "voce" if e["senza_voce"] else "immagini" if e["da_cercare"] else
+    return (None if e["id"] else "voce" if e["senza_voce"] else "immagini" if e["da_cercare"] or e["vuote"] else
             "monta" if e["stato"] != "pronto" or e["cambiato"] or e["rimontare"] else "carica")
 
 
@@ -312,7 +386,7 @@ def _sfondi(d):
     """[(numero, titolo)] delle scene che possono avere una foto o una clip dietro; vuoto se il progetto ha immagini o stile suoi. Come app/immagini.py."""
     if d.get("sopra") or d.get("immagini") is False or d.get("stile") and d.get("immagini") is not True or not isinstance(d.get("scene"), list):
         return []
-    return [(i, _testo(s, "titolo")) for i, s in enumerate(d["scene"], 1) if isinstance(s, dict) and s.get("tipo") in ("titolo", "elenco")][:40]
+    return [(i, _testo(s, "titolo")) for i, s in enumerate(d["scene"], 1) if isinstance(s, dict) and s.get("tipo") in ("titolo", "elenco")]
 
 
 def _salto(d):
@@ -347,6 +421,14 @@ def miniatura(nome, scena):
         return None
     tipo = "image/jpeg" if b[:3] == b"\xff\xd8\xff" else "image/png" if b[:8] == b"\x89PNG\r\n\x1a\n" else "image/webp" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else None
     return (b, tipo) if tipo and len(b) <= PESO_MINI else None
+
+
+def _dopo(a, b):
+    """Come _piu_nuovo, ma senza margine: fra due file scritti dai nostri programmi, uno dopo l'altro."""
+    try:
+        return a.stat().st_mtime_ns > b.stat().st_mtime_ns
+    except OSError:
+        return False
 
 
 def _piu_nuovo(a, b):
@@ -450,7 +532,22 @@ def ultimo_incerto(registro, azione, chiave):
 
 RIMONTA = {"immagini": "Le immagini sono cambiate dopo il montaggio: su YouTube andrebbe il video di prima. Prima va rimontato.",
            "copione": "Il copione è cambiato dopo il montaggio: su YouTube andrebbe il video di prima. Prima va rimontato."}
+CON_VUOTE = ("carica", "pubblica", "programma", "sostituisci")      # con una scena vuota partono solo se una persona lo dice apposta
 PUBBLICATO = "È stato pubblicato: i video pubblicati da qui non si eliminano."
+
+
+def scene_da_cambiare(e):
+    """{numero: titolo} delle scene a cui si puo' cercare o mettere un'altra immagine. Gia' su YouTube: solo le vuote."""
+    return dict(e["sfondi"]) or dict(e["vuote"])
+
+
+def serve_si(azione, e, cambio=None):
+    """Questa azione porterebbe avanti un video con una scena vuota: ci vuole la casella spuntata da una persona. Togliere una data no."""
+    return azione in CON_VUOTE and e["con_vuote"] and not (azione == "programma" and not (cambio or {}).get("data"))
+
+
+def quali(vuote):
+    return f"la scena {vuote[0][0]} è vuota" if len(vuote) == 1 else f"le scene {', '.join(str(i) for i, _ in vuote[:-1])} e {vuote[-1][0]} sono vuote"
 
 
 def _nomi(d):
@@ -485,7 +582,7 @@ def blocco(azione, e):
     if s == "sparito" and azione != "togli" and not (azione == "via" and e["telegram"]):
         return "Su YouTube questo video non c'è più."
     if azione == "immagini":
-        return ("È già su YouTube: cambiare qui le immagini non cambierebbe il video online." if e["id"] else None if e["sfondi"] else
+        return (None if e["id"] and e["vuote"] else "È già su YouTube: cambiare qui le immagini non cambierebbe il video online." if e["id"] else None if e["sfondi"] else
                 "Questo progetto ha immagini o uno stile suoi, o nessuna scena adatta: qui non si cercano.")
     if azione in ("tutto", "voce") and e["id"]:
         return "È già su YouTube."
@@ -564,3 +661,20 @@ def brani():
         if d and isinstance(d.get("titolo"), str) and all(type(d.get(k)) in (int, float) and 0 <= d[k] < 1e11 for k in ("secondi", "aggiunto")):
             r[n[:-4]] = {"titolo": pulisci(d["titolo"], 80) or "Senza titolo", "secondi": d["secondi"], "aggiunto": d["aggiunto"], "byte": peso}
     return dict(sorted(r.items(), key=lambda x: -x[1]["aggiunto"]))
+
+
+# --- il brano di tutti i video nuovi: musica/predefinito.json {"brano", "volume", "titolo"}. Lo scrive solo il montatore (musicista.py), su richiesta della pagina
+def volume_del_cursore(x):
+    return type(x) in (int, float) and VOLUME[0] <= x <= VOLUME[1]
+
+
+def predefinito(tutti=None):
+    """{"brano", "volume", "titolo"}; con "brano" vuoto se nel frattempo e' stato eliminato. None: nessuno, o file che non si legge."""
+    try:
+        d = leggi_json(MUSICA / "predefinito.json", 4096)
+    except Rotto:
+        return None
+    if not d or not isinstance(d.get("brano"), str) or not (d["brano"] == "" or BRANO.fullmatch(d["brano"])) or not volume_del_cursore(d.get("volume")) or not isinstance(d.get("titolo"), str):
+        return None
+    b = (brani() if tutti is None else tutti).get(d["brano"])
+    return {"brano": d["brano"] if b else "", "volume": volume_al_passo(d["volume"]), "titolo": b["titolo"] if b else pulisci(d["titolo"], 80) or "Senza titolo"}

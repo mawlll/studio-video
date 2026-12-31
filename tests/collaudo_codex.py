@@ -306,6 +306,15 @@ def servi():
     subprocess.run([sys.executable, "/pannello/web.py"], env={k: v for k, v in a.items() if k not in ("COLLEGAMENTI", "SEGRETI", "GEMINI_API_KEY", "CLAUDE_CODA", "CODEX_CODA")})
 
 
+def leggo(f):
+    try:
+        return f.read_bytes().decode("utf-8", "replace")
+    except FileNotFoundError:                            # un .part gia' diventato il file intero: quello si legge col suo nome
+        if f.suffix != ".part":
+            raise
+        return ""
+
+
 def occhi():
     carica()
     from playwright.sync_api import sync_playwright
@@ -349,7 +358,7 @@ def occhi():
         pg.goto(casa_ + "/scrivi"); pg.fill("[name=argomento]", "Ancora"); pg.select_option("[name=chi]", f"{ID} gpt-6-luna"); P.modo(accesso="revocato"); pg.click("button:text('Scrivi il copione')"); pg.wait_for_selector("text=scaduto"); ok("scaduto: in vista", finche("/collegamenti/nuovo", "Accesso scaduto")); vedi("servizi_scaduto")
         br.close()
     ok("console pulita, niente richieste esterne", not guai, guai[:4])
-    fuori_ = [str(f.relative_to(t)) for f in t.rglob("*") if f.is_file() and f.name not in ("auth.json", "codex", "telegram.env") and any(y in f.read_bytes().decode("utf-8", "replace") for y in TRACCE)]
+    fuori_ = [str(f.relative_to(t)) for f in t.rglob("*") if f.is_file() and f.name not in ("auth.json", "codex", "telegram.env") and any(y in leggo(f) for y in TRACCE)]
     ok("gettone: in nessun registro, esito o pagina salvata", not fuori_, fuori_)
     C.esito()
 

@@ -1,6 +1,6 @@
 """Collaudo di app/immagini.py e sfondi.py: siti finti in casa, nessuna rete. Con «montaggio» anche i video di prova.
 docker compose run --rm --entrypoint python studio ../tests/collaudo_immagini.py"""
-import contextlib, http.client, io, json, os, re, socket, struct, subprocess, sys, tempfile, threading, time, zlib
+import base64, contextlib, http.client, io, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -12,7 +12,7 @@ for k in ("GEMINI_API_KEY", "GEMINI_API_KEY_PAGAMENTO", "TG_FILE", "OLLAMA_URL",
 (T / "s").mkdir(); (T / "c").mkdir()
 import ai, bozza, chiavi, immagini, progetto, sfondi, studio
 progetto.CONTI, chiavi.SEGRETI = str(T / "c"), T / "s"
-immagini.PAUSA, immagini.ATTESE, immagini.ASPETTA = 0, (0, 0), 1
+immagini.PAUSA, immagini.ATTESE, immagini.ASPETTA, immagini.CALMA, immagini.SUBITO = 0, (0, 0), 1, (0, 0), 0
 visti, FINTO = [], {}                                    # (host, strada, parametri, testate); host -> cosa risponde
 
 
@@ -172,7 +172,7 @@ tutte = [pagina(1, "Moka pot one"), pagina(2, "Moka pot two"), pagina(3, "Moka p
 pulito(); FINTO |= {"commons.wikimedia.org": wiki(tutte), "upload.wikimedia.org": lambda p, q: (200, {}, FOTO.get(p, b""))}
 b = progetto_(n=4); o = vai(); f = leggi()
 presi = [f["scene"][str(i)] for i in range(1, 5)]
-ok(f"tre scene con foto diverse, la quarta grafica: {[v.get('id') for v in presi]}", sorted(v.get("id") or "" for v in presi) == ["", "1", "2", "5"] and presi[3]["tipo"] == "grafica")
+ok(f"tre scene con foto diverse, la quarta riprende quella piu' lontana e si dice: {[v.get('id') for v in presi]}", sorted(v["id"] for v in presi[:3]) == ["1", "2", "5"] and presi[3]["file"] in (presi[0]["file"], presi[1]["file"]) and presi[3]["ripetuta"] in (1, 2) and presi[3]["variante"] == 1 and not any("ripetuta" in v for v in presi[:3]) and "Uso di nuovo" in o)
 v = next(v for v in presi if v.get("id") == "1")
 ok(f"fonti.json completo {v['autore']}", v["autore"] == "Ada Rossi" and v["licenza"] == "CC BY 4.0" and v["credito"] and v["pagina"] == "https://commons.wikimedia.org/?curid=1" and v["data"] and len(v["sha256"]) == 64 and (b / "immagini" / v["file"]).stat().st_size == v["byte"])
 q = [int(x) for x in re.findall(r"(?m)^(\d+)%$", o)]; ok(f"percentuali per la barra {q}", q == sorted(q) and {25, 50, 75, 100} <= set(q) and len(q) > 4)
@@ -209,10 +209,10 @@ FINTO["api.openverse.org"] = {"results": [{"id": "ab-1", "title": "Moka pot", "u
                                           {"id": "ab-2", "title": "Moka pot", "url": "https://live.staticflickr.com/2.jpg", "width": 1200, "height": 1800, "license": "by-sa", "license_version": "2.0", "foreign_landing_url": "https://www.flickr.com/photos/u/2"},
                                           {"id": "ab-3", "title": "Moka pot", "url": "https://evil.example/3.jpg", "width": 1200, "height": 1800, "license": "cc0", "foreign_landing_url": "https://www.flickr.com/photos/u/3"}]}
 FINTO["live.staticflickr.com"] = lambda p, q: (200, {}, FOTO[p]) if p in FOTO else (404, {}, b"")
-progetto_("ov", 3); vai("ov"); f = leggi("ov")["scene"]; ok(f"Openverse: solo la CC BY da un host in elenco {[x.get('id') for x in f.values()]}", [x.get("id") for x in f.values()] == ["ab-1", None, None])
-ok("stessa ricerca: una richiesta sola", sum(x[0] == "api.openverse.org" for x in visti) == 1)
+progetto_("ov", 3); vai("ov"); f = leggi("ov")["scene"]; ok(f"Openverse: solo la CC BY da un host in elenco {[x.get('id') for x in f.values()]}", {x.get("id") for x in f.values()} == {"ab-1"} and [bool(x.get("ripetuta")) for x in f.values()] == [False, True, True])
+ok("stessa ricerca: una richiesta sola, piu' una per il tema del video", sum(x[0] == "api.openverse.org" for x in visti) == 2)
 ok("mai verso host fuori elenco", {x[0] for x in visti} == {"api.openverse.org", "live.staticflickr.com"})
-for i in range(9):
+for i in range(8):
     immagini._json("openverse", "/v1/images/", {"q": str(i)})
 n = len(visti); guasto("undicesima del giorno: non parte", lambda: immagini._json("openverse", "/v1/images/", {"q": "altro"}), "limite"); ok("nessuna richiesta", len(visti) == n)
 with immagini._uso() as u:
@@ -308,14 +308,14 @@ tavola("o4c", tutti=lambda n: gli([giudizio(i, attinenza="tema" if i == 3 else "
 ok("tutte bocciate: grafica, col perche', e si e' provato con altre parole", (tavola("o5", tutti=lambda n: gli([giudizio(i, attinenza="no") for i in range(1, n + 1)])), vai("o5"), leggi("o5")["scene"]["1"])[2]["perche"].startswith("le immagini trovate avevano") and len(sentite) == 2 and len(chieste()) == 1)
 for cosa, r in {"non e' JSON": "ciao", "campo in piu'": lambda n: gli([giudizio(i) | {"ordine": "x"} for i in range(1, n + 1)]), "manca una": lambda n: gli([giudizio(1)]), "numeri fuori": lambda n: gli([giudizio(i, x=900) for i in range(1, n + 1)]),
                 "parola inventata": lambda n: gli([giudizio(i, marchi="forse") for i in range(1, n + 1)]), "ordine cambiato": lambda n: gli([giudizio(i) for i in range(n, 0, -1)]), "vuota": "", "errore 500": (500, {})}.items():
-    tavola("o6", 3, tutti=r); vai("o6", rifai=True); x = list(leggi("o6")["scene"].values()); ok(f"risposta rotta, {cosa}: niente entra senza controllo, due tentativi e basta", all(v["tipo"] == "grafica" and "non ha potuto controllare" in v["perche"] for v in x) and len(sentite) == (6 if "500" in cosa else 2))
+    tavola("o6", 3, tutti=r); vai("o6", rifai=True); x = list(leggi("o6")["scene"].values()); ok(f"risposta rotta, {cosa}: niente entra senza controllo, e si smette presto ({len(sentite)} richieste)", all(v["tipo"] == "grafica" and "non ha potuto controllare" in v["perche"] for v in x) and len(sentite) <= (45 if "500" in cosa else 21))
 tavola("o7", 2, tutti=(429, {"error": {"message": "quota_exceeded PerDay"}})); vai("o7"); ok("quota finita: grafica e il motivo, una richiesta sola", all(v["tipo"] == "grafica" and "gratuite di oggi finite" in v["perche"] for v in leggi("o7")["scene"].values()) and len(sentite) == 1)
 V2 = metti(G2, "Seconda"); [x.unlink() for x in (T / "c").glob("ai_uso.jsonl")]
 bene = lambda n: gli([giudizio(i) for i in range(1, n + 1)])
 tavola("o8", 2, **{G1: (429, {"error": {"message": "quota_exceeded"}}), G2: bene}); vai("o8"); ok("finita la prima gratuita, la seconda", all(v["controllata"] for v in leggi("o8")["scene"].values()) and [x[0] for x in sentite] == [G1, G2, G2])
 chiavi.fonte("controllo", False); tavola("o9", tutti=bene); vai("o9"); ok("interruttore spento: a Google non va niente", not sentite and leggi("o9")["scene"]["1"]["perche_no"] == "spento"); chiavi.fonte("controllo", True)
 FINTO["thumb.wikimedia.org"] = (404, {}, b""); tavola("o10", tutti=bene); FINTO["thumb.wikimedia.org"] = lambda p, q: (200, {}, b"<svg/>") if "/500px-" in p else (200, {}, FOTO["/" + p.rsplit("px-", 1)[1]])
-vai("o10"); v = leggi("o10")["scene"]["1"]; ok("miniatura che non e' una foto: non va a nessuno e l'immagine non entra", len(sentite) == len(chieste()) and v["tipo"] == "grafica" and "miniatura" in v["perche"])
+vai("o10"); v = leggi("o10")["scene"]["1"]; ok("miniatura che non e' una foto: a Google va il file intero, che e' piccolo, e l'immagine entra guardata", v["tipo"] == "foto" and v["controllata"] is True and v["mini"].startswith("m1_") and len(sentite) == 1 and not any(b"svg" in ai.base64.b64decode(p["inlineData"]["data"]) for p in sentite[0][1]["contents"][0]["parts"] if "inlineData" in p) if hasattr(ai, "base64") else v["tipo"] == "foto" and v["controllata"] is True and len(sentite) == 1)
 # cambiare una scena
 b = tavola("o11", 2, tutti=bene); vai("o11"); prima = leggi("o11")["scene"]; o = vai("o11", cambia=2); dopo = leggi("o11")["scene"]; ok("cambia: solo quella scena, barra fino a 100, miniatura vecchia via", dopo["1"] == prima["1"] and dopo["2"]["id"] != prima["2"]["id"] and "100%" in o and {x.name for x in (b / "immagini").glob("m*")} == {v["mini"] for v in dopo.values()})
 era, f = leggi("o11"), b / "immagini/fonti.json"; ora = f.stat().st_mtime_ns; pulito(); FINTO["commons.wikimedia.org"] = (503, {}, b""); o = vai("o11", cambia=2)
@@ -326,6 +326,134 @@ def stanco(n):
     volte.append(n); return (503, {}) if len(volte) < 3 else bene(n)
 tavola("o12", tutti=stanco); vai("o12"); ok("Gemini sovraccarico due volte: si riprova e si controlla lo stesso", leggi("o12")["scene"]["1"].get("controllata") is True and len(volte) == 3)
 volte.clear(); tavola("o13", tutti=lambda n: (volte.append(n), (429, {"error": {"message": "per minute", "details": []}}) if len(volte) < 2 else bene(n))[1]); vai("o13"); ok("troppe al minuto: si aspetta, non si resta senza", leggi("o13")["scene"]["1"].get("controllata") is True)
+# ---- nessuna scena vuota: un gradino per volta ----
+U_ = "https://upload.wikimedia.org/wikipedia/commons/"
+ok("miniatura di una foto larga fino a 1920 (la causa di «Le posate del dolce»): dall'indirizzo del file", immagini._ridotta(U_ + "3/3f/John_Smart_spoon.jpg?utm_source=x", 1920) == U_ + "thumb/3/3f/John_Smart_spoon.jpg/500px-John_Smart_spoon.jpg"
+   and immagini._ridotta(U_ + "3/3f/a.png", 480) == U_ + "3/3f/a.png" and immagini._ridotta(U_ + "3/3f/" + "%C3%A8" * 90 + ".jpg", 1900).endswith("/500px-thumbnail.jpg")
+   and not any(immagini._ridotta(x, 1900) for x in (None, 5, "https://evil.example/wikipedia/commons/3/3f/a.jpg", U_ + "3/3f/a.svg", U_ + "../3/3f/a.jpg", U_ + "3/3f/a/b.jpg")))
+def larga(i, titolo, **k):                               # come risponde Commons: la miniatura e' il file stesso
+    p = pagina(i, titolo, **k); p["videoinfo"][0] |= {"url": U_ + f"a/ab/{i}.jpg", "thumburl": U_ + f"a/ab/{i}.jpg"}; return p
+def su_wiki(p, q):
+    return (200, {}, sfocata) if "/thumb/" in p else (200, {}, FOTO["/" + p.rsplit("/", 1)[1]])
+tavola("t1", tutti=bene, pagine=[larga(1, "Moka pot one")]); FINTO["upload.wikimedia.org"] = su_wiki; vai("t1"); v = leggi("t1")["scene"]["1"]
+ok("tavola apparecchiata: la candidata senza misura nel nome adesso si guarda ed entra", v["tipo"] == "foto" and v["controllata"] is True and any("/thumb/a/ab/1.jpg/500px-1.jpg" in x[1] for x in visti))
+# il motivo dice la verita': bocciate, non «senza miniatura»
+tavola("t2", tutti=lambda n: gli([giudizio(i, attinenza="no") for i in range(1, n + 1)]), pagine=con_mini[:2] + [pagina(5, "Moka pot five", thumburl="https://upload.wikimedia.org/rotta.jpg")])
+FINTO["upload.wikimedia.org"] = (404, {}, b""); o = vai("t2"); v = leggi("t2")["scene"]["1"]
+ok(f"bocciate piu' una senza miniatura: lo dice com'e' {v['perche']}", "non c'entravano" in v["perche"] and "senza miniatura" in v["perche"] and "ATTENZIONE: scena vuota: 1" in o and "VUOTA" in o)
+# una foto sola fa negare tutto il gruppo: le altre si salvano (pulizie, carta igienica, cioccolata)
+def una_no(n):
+    return (400, {"error": {"message": "invalid argument"}}) if n > 3 else gli([giudizio(i) for i in range(1, n + 1)])
+tavola("t3", tutti=una_no); o = vai("t3"); v = leggi("t3")["scene"]["1"]; ok(f"gruppo negato: diviso a meta', la scena ha la sua foto {[sum('inlineData' in p for p in c['contents'][0]['parts']) for _, c, _ in sentite]}", v["tipo"] == "foto" and v["controllata"] is True and len(sentite) == 3)
+# guasto che passa: con calma si riprova, anche oltre il limite dei guai
+volte.clear(); tavola("t4", 2, tutti=lambda n: (volte.append(n), "storto" if len(volte) <= 9 else bene(n))[1]); o = vai("t4"); ok(f"Gemini storto per tutto il primo giro: dopo la pausa si riprova e le scene si riempiono ({len(sentite)} richieste)", all(v["tipo"] == "foto" and v["controllata"] is True and "ripetuta" not in v for v in leggi("t4")["scene"].values()) and "Aspetto" in o)
+volte.clear(); tavola("t5", 1, tutti=bene); buono_ = FINTO["commons.wikimedia.org"]; FINTO["commons.wikimedia.org"] = lambda p, q: (volte.append(1), (503, {}, b"") if len(volte) < 2 else buono_(p, q))[1]; vai("t5"); ok("Wikimedia giu' un momento: lo stesso", leggi("t5")["scene"]["1"]["tipo"] == "foto")
+# l'oggetto del video, quando per la scena non c'e' niente
+def solo_tema(p, q):
+    return (wiki(con_mini[:3]) if "moka" in json.dumps(q).lower() else wiki([]))(p, q)
+b = tavola("t6", tutti=bene); vd = json.loads((b / "video.json").read_text("utf-8")); vd["scene"][0] |= {"cerca": "hand pouring", "cerca_it": "mano che versa"}; (b / "video.json").write_text(json.dumps(vd), "utf-8"); FINTO["commons.wikimedia.org"] = solo_tema
+o = vai("t6"); v = leggi("t6")["scene"]["1"]; ok(f"parole della scena senza risultati (camomilla): si arriva all'oggetto del video {v.get('cercato')}", v["tipo"] == "foto" and "moka" in v["cercato"] and v["controllata"] is True)
+# il ripiego
+def quarta(n):                                           # la scena 3 parla d'altro: tutto bocciato
+    di = [json.loads(c["contents"][0]["parts"][0]["text"]).get("titolo", "") for _, c, _ in sentite]      # quando torna sulla scena 3 a fine giro sta guardando quelle delle altre: vanno bene
+    return gli([giudizio(i) for i in range(1, n + 1)]) if "Scena 2" not in di[-1] or any("Scena 4" in x for x in di) else gli([giudizio(i, attinenza="no") for i in range(1, n + 1)])
+b = tavola("t7", 5, tutti=quarta); o = vai("t7"); f = leggi("t7")["scene"]; v = f["3"]
+ok(f"niente per la scena 3: quella di un'altra non vicina, tagliata diversa, e si dice {v.get('ripetuta'), v.get('variante'), v.get('perche')}", v["tipo"] == "foto" and v["ripetuta"] in (1, 5) and v["variante"] == 1 and v["file"] not in (f["2"]["file"], f["4"]["file"]) and v["controllata"] is True and "non c'entravano" in v["perche"] and "1 ripetute" in o and "VUOT" not in o)
+ok("crediti di una foto usata due volte: una riga sola", sfondi.crediti([f[k] for k in "12345"]).count("curid=" + v["id"]) == 1 and sfondi.crediti([f[k] for k in "12345"]).count("curid=") == 4)
+ok("montaggio: stesso file, taglio e movimento diversi, soggetto in vista", (a := sfondi.grafo("foto", (1200, 1800, 0), 1080, 1920, 90, 1, v["soggetto"], sfondi.pezzo(f[str(v["ripetuta"])]))[1]) != (c := sfondi.grafo("foto", (1200, 1800, 0), 1080, 1920, 90, 3, v["soggetto"], sfondi.pezzo(v))[1]) and "crop=iw*0.8" in c and "iw*0.8" not in a
+   and sfondi._attorno(1000, 1000, [100, 0], .8) == ("crop=iw*0.8:ih*0.8:iw*0.2000:ih*0.0000,", 800, 800, [100, 0]) and sfondi.grafo("clip", (1080, 1920, 40), 1080, 1920, 90, 1, None, (1, .25))[0] != sfondi.grafo("clip", (1080, 1920, 40), 1080, 1920, 90, 1, None, (.8, .75))[0])
+g_ = json.loads((b / "immagini/fonti.json").read_text("utf-8")); n = len(sentite); vai("t7"); ok("rilanciato: la ripetuta resta, niente richieste", leggi("t7")["scene"] == f and len(sentite) == n)
+da = str(v["ripetuta"]); tavola("t7", 5, tutti=bene); FINTO["commons.wikimedia.org"] = wiki(con_mini); vai("t7", cambia=int(da)); g = leggi("t7")["scene"]
+ok("cambio l'originale: il file resta, lo usa ancora la scena 3", g[da]["file"] != v["file"] and g["3"] == v and (b / "immagini" / v["file"]).is_file() and f"commons:{v['id']}" not in leggi("t7")["scartate"])
+GEM["tutti"] = lambda n: gli([giudizio(i, attinenza="no") for i in range(1, n + 1)]); o = vai("t7", cambia=3); ok("cambio la ripetuta e l'AI non accetta niente, nemmeno quelle delle altre scene: resta quella di prima", leggi("t7")["scene"]["3"] == v and "resta l'immagine di prima" in o)
+GEM["tutti"] = lambda n: gli([giudizio(i, attinenza="si" if n > 2 else "no") for i in range(1, n + 1)]); o = vai("t7", cambia=3); h = leggi("t7")["scene"]["3"]; ok(f"fra quelle delle altre scene una va bene: si usa {h.get('file')}", h["tipo"] == "foto" and h["file"] != v["file"] and h.get("ripetuta") and h["controllata"] is True)
+b = tavola("t8", 2, tutti=bene, pagine=con_mini[:1]); o = vai("t8"); f = leggi("t8")["scene"]; ok("una sola immagine in tutto il video: due scene vicine, ma con taglio diverso, e detto", f["2"]["file"] == f["1"]["file"] and f["2"]["variante"] == 1 and f["2"]["ripetuta"] == 1)
+o = vai("t8", cambia=1); ok("«Cambia» senza niente di nuovo: resta quella di prima", leggi("t8")["scene"]["1"] == f["1"] and "resta l'immagine di prima" in o)
+# solo le vuote
+b = tavola("t9", 3, tutti=(429, {"error": {"message": "quota_exceeded PerDay"}})); vai("t9"); [x.unlink() for x in (T / "c").glob("ai_uso.jsonl")]; ok("nessuna guardata: tutte vuote, niente messo a caso", [x["tipo"] for x in leggi("t9")["scene"].values()] == ["grafica"] * 3)
+d9 = leggi("t9"); d9["scene"]["2"] = leggi("t8")["scene"]["1"] | {"chiave": "vecchia", "file": "s2_commons_00000000.jpg"}; (b / "immagini/fonti.json").write_text(json.dumps(d9), "utf-8"); (b / "immagini/s2_commons_00000000.jpg").write_bytes(FOTO["/1.jpg"])
+sentite.clear(); GEM.clear(); GEM["tutti"] = bene; FINTO["commons.wikimedia.org"] = wiki(con_mini); vai("t9", vuote=True); f = leggi("t9")["scene"]; ok(f"--vuote: riempite solo quelle, l'altra non si tocca {[x['tipo'] for x in f.values()]}", f["2"] == d9["scene"]["2"] and f["1"]["tipo"] == f["3"]["tipo"] == "foto")
+# la propria: messa dal montatore (qui finto), non si giudica, non si cancella, segue la sua scena
+os.environ["CODA"] = str(T / "coda"); qui = T / "coda/montaggio/foto"; qui.mkdir(parents=True); basta = threading.Event(); RISPONDE = {"ok": True, "secondi": 0, "larghezza": 1000, "altezza": 1500}; ordini, provati, rovinato = [], [], lambda q: False
+def aiutante():
+    while not basta.wait(.05):
+        (T / "coda/montaggio/battito.json").write_text(json.dumps({"ora": time.time()}))
+        for x in qui.glob("*.json"):
+            try: q = json.loads(x.read_text())
+            except ValueError: continue
+            if q["cosa"] == "prova":
+                x.unlink(); (qui / f"{x.stem}.esito").write_text(json.dumps({"ok": True, "apre": not rovinato(q)})); provati.append(q["file"]); continue
+            ordini.append(q); (qui / f"{x.stem}.mio").write_bytes(MIO_[0]); (qui / f"{x.stem}.mini.jpg").write_bytes(sfocata); x.unlink(); (qui / f"{x.stem}.esito").write_text(json.dumps(RISPONDE))
+MIO_ = [J]; threading.Thread(target=aiutante, daemon=True).start(); time.sleep(.2); ID_ = f"{time.time_ns()}-{'ab' * 8}"
+sentite.clear(); o = zitto(immagini.main, ["t9", "--metti", "3", ID_]); f = leggi("t9")["scene"]; v = f["3"]
+ok(f"foto caricata nella scena 3 {v}", ordini == [{"cosa": "mio", "materiale": ID_}] and v["fonte"] == "mio" and v["tipo"] == "foto" and re.fullmatch(r"s3_mio_[0-9a-f]{8}\.jpg", v["file"]) and (b / "immagini" / v["file"]).read_bytes() == J and v["mini"] and not sentite and not list(qui.iterdir()) and "caricata da te" in o)
+ok("la propria: niente crediti, e i crediti degli altri restano", sfondi.crediti([v]) == "" and sfondi.crediti([v, f["1"]]).count("curid=") == 1)
+vd = json.loads((b / "video.json").read_text("utf-8")); vd["scene"].insert(0, dict(vd["scene"][0], cerca="coffee beans")); vd["scene"][3]["cerca"] = "sugar"; (b / "video.json").write_text(json.dumps(vd), "utf-8"); vai("t9"); f = leggi("t9")["scene"]
+ok("testo cambiato: la propria resta, e il file c'e'", [k for k, x in f.items() if x.get("fonte") == "mio"] and (b / "immagini" / v["file"]).is_file())
+vai("t9", rifai=True); ok("tutto da capo: la propria resta", any(x.get("fonte") == "mio" for x in leggi("t9")["scene"].values()))
+qual = next(int(k) for k, x in leggi("t9")["scene"].items() if x.get("fonte") == "mio"); vai("t9", cambia=qual); ok("«Cerca un'altra» al posto della propria: il file resta sul disco", leggi("t9")["scene"][str(qual)].get("fonte") != "mio" and (b / "immagini" / v["file"]).is_file() and "mio" not in json.dumps(leggi("t9")["scartate"]))
+for cosa, byte_, risposta in (("rifiutata dal montatore", J, {"ok": False, "testo": "Non e' una foto."}), ("byte che non sono una foto", b"<svg/>" * 99, RISPONDE), ("misure storte", J, RISPONDE | {"larghezza": "x"})):
+    MIO_[0], salvo, era = byte_, dict(RISPONDE), leggi("t9"); RISPONDE.clear(); RISPONDE.update(risposta)
+    rifiuta(f"materiale: {cosa}", lambda: immagini.Passo("t9").vai(cambia=1, mio=ID_), "materiale: "); ok("e la scena resta com'era", leggi("t9") == era); RISPONDE.clear(); RISPONDE.update(salvo)
+# miniatura che la fonte non da', file grande: la fa il montatore
+MIO_[0] = J; ordini.clear(); mai = immagini.TETTO["mini"]; tavola("t10", tutti=bene, pagine=[pagina(1, "Moka pot one")]); FINTO["upload.wikimedia.org"] = lambda p, q: (200, {}, FOTO[p]); vero_, immagini.piccola = immagini.piccola, lambda x: None if x in FOTO.values() else vero_(x)
+vai("t10"); v = leggi("t10")["scene"]["1"]; immagini.piccola = vero_; ok(f"dal file: scaricato, miniatura dal montatore, guardata, scaricato una volta sola {ordini}", v["tipo"] == "foto" and v["controllata"] is True and [x["cosa"] for x in ordini] == ["mini"] and ordini[0]["progetto"] == "t10" and sum(x[1] == "/1.jpg" for x in visti) == 1)
+# file che non si apre: provato appena scaricato, scartato, e il posto va a un altro
+rovinato = lambda q: (T / "p" / q["progetto"] / "immagini" / q["file"]).read_bytes() == FOTO["/1.jpg"]
+provati.clear(); b = tavola("r10", tutti=lambda n: gli([giudizio(i, attinenza="si" if i == 1 else "tema") for i in range(1, n + 1)]), pagine=con_mini[:2]); o = vai("r10"); v = leggi("r10"); w = v["scene"]["1"]
+ok(f"foto rovinata: scartata subito, entra l'altra {provati}", w["id"] == "2" and w["aperta"] is True and "commons:1" in v["scartate"] and len(provati) == 2 and "rovinato" in o and len(list((b / "immagini").glob("s1_*"))) == 1)
+n = len(provati); vai("r10"); ok("provata una volta sola", len(provati) == n)
+rovinato = lambda q: False; b = tavola("r11", 2, tutti=bene); vai("r11"); v = leggi("r11")["scene"]; d_ = leggi("r11"); [x.pop("aperta") for x in d_["scene"].values()]; (b / "immagini/fonti.json").write_text(json.dumps(d_), "utf-8"); brutto = v["1"]["file"]; rovinato = lambda q: q["file"] == brutto
+o = vai("r11"); w = leggi("r11"); ok("messa prima e rovinata: rilanciando si cambia, l'altra resta", w["scene"]["1"]["file"] != brutto and w["scene"]["2"]["file"] == v["2"]["file"] and not (b / "immagini" / brutto).exists() and f"commons:{v['1']['id']}" in w["scartate"])
+# il montaggio ha detto che una scena e' uscita vuota: --vuote la rifa', le altre no
+rovinato = lambda q: False; b = tavola("r12", 3, tutti=bene); vai("r12"); v = leggi("r12")["scene"]; (T / "u/r12").mkdir(); (T / "u/r12/scheda.json").write_text('{"vuote": [2]}'); o = vai("r12", vuote=True); w = leggi("r12")["scene"]
+ok(f"«Riempi» dopo un montaggio con la scena 2 vuota: cambia solo lei {w['2']['id'], v['2']['id']}", w["2"]["tipo"] == "foto" and w["2"]["file"] != v["2"]["file"] and [w[k] for k in "13"] == [v[k] for k in "13"])
+n = leggi("r12"); vai("r12", vuote=True); ok("poi quella scheda e' vecchia: non si tocca piu' niente", leggi("r12") == n)
+basta.set(); time.sleep(.3); (T / "coda/montaggio/battito.json").write_text(json.dumps({"ora": 1})); t = time.monotonic(); ok("montatore spento: si sa subito", immagini.montatore({"cosa": "mini"}, 60) is None and time.monotonic() - t < 2)
+rifiuta("materiale col montatore spento: lo dice", lambda: immagini.Passo("t9").vai(cambia=1, mio=ID_), "non risponde")
+# ---- il ripiego lo guarda l'AI, con la scena nuova davanti ----
+titoli = lambda: [json.loads(c["contents"][0]["parts"][0]["text"]).get("titolo", "") for _, c, _ in sentite if any("inlineData" in p for p in c["contents"][0]["parts"])]
+b = tavola("s1", 2, pagine=con_mini[:1], tutti=lambda n: gli([giudizio(i, attinenza="no" if len(titoli()) > 1 else "si") for i in range(1, n + 1)])); o = vai("s1"); f = leggi("s1")["scene"]
+ok(f"l'unica immagine non va bene per la scena 2: vuota e detto, non riempita a caso {titoli()}", f["1"]["tipo"] == "foto" and f["2"]["tipo"] == "grafica" and "nessun'altra immagine" in f["2"]["perche"] and "scena vuota: 2" in o and len(titoli()) == 2 and titoli()[0] != titoli()[1])
+b = tavola("s2", 2, pagine=con_mini[:1], tutti=lambda n: gli([giudizio(i, attinenza="si", vede=f"richiesta {len(titoli())}") for i in range(1, n + 1)])); vai("s2"); f = leggi("s2")["scene"]; ok("ripetuta: il giudizio scritto e' quello della sua scena", f["2"]["ripetuta"] == 1 and (f["1"]["vede"], f["2"]["vede"]) == ("richiesta 1", "richiesta 2") and "riprova" not in f["2"])
+b = tavola("s3", 2, pagine=con_mini[:1], tutti=lambda n: bene(n) if len(sentite) == 1 else (429, {"error": {"message": "quota_exceeded PerDay"}})); o = vai("s3"); f = leggi("s3")["scene"]
+ok(f"quota finita: ripetuta, ma detta non controllata e da riprovare {f['2'].get('perche_no')}", f["2"]["ripetuta"] == 1 and f["2"]["controllata"] is False and f["2"]["perche_no"] == "quota" and f["2"]["riprova"] is True and not any(k in f["2"] for k in ("vede", "voto", "metro")))
+[x.unlink() for x in (T / "c").glob("ai_uso.jsonl")]; GEM["tutti"] = bene; siti = dict(FINTO); pulito(); FINTO.update(siti | {"commons.wikimedia.org": wiki(con_mini)}); vai("s3", vuote=True); f = leggi("s3")["scene"]; ok("tornata la quota, «--vuote» cerca di nuovo e trova la sua", f["2"]["file"] != f["1"]["file"] and not f["2"].get("ripetuta") and f["2"]["controllata"] is True)
+b = tavola("s4", 2, pagine=con_mini[:1], tutti=lambda n: bene(n) if len(sentite) == 1 else (429, {"error": {"message": "quota_exceeded PerDay"}})); vai("s4"); os.utime(b / "immagini/fonti.json", (1e9, 1e9)); f = leggi("s4"); vai("s4"); g = leggi("s4"); ok("ancora niente quota: resta la stessa ripetuta, e il video non va rimontato", g["scene"]["2"]["file"] == f["scene"]["2"]["file"] and g["scene"]["2"]["variante"] == f["scene"]["2"]["variante"] and (b / "immagini/fonti.json").stat().st_mtime == 1e9)
+[x.unlink() for x in (T / "c").glob("ai_uso.jsonl")]
+def mano(nome, i, chi):                                  # una foto messa a mano, come la scrive metti()
+    p = immagini.Passo(nome); s = p.d["scene"][i - 1]; q = J + chi.encode(); h = immagini.hashlib.sha256(q).hexdigest(); (p.dove / f"s{i}_mio_{h[:8]}.jpg").write_bytes(q); (p.dove / f"m{i}_{h[:8]}.jpg").write_bytes(sfocata)
+    p.scelte[i] = {"tipo": "foto", "fonte": "mio", "id": h[:16], "titolo": "", "autore": "", "pagina": "", "licenza": "", "licenza_url": "", "credito": False, "secondi": 0, "file": f"s{i}_mio_{h[:8]}.jpg", "mini": f"m{i}_{h[:8]}.jpg", "larghezza": 1000, "altezza": 1500, "byte": len(q), "sha256": h, "aperta": True, "chiave": sfondi.chiave(p.d, s), "detta": sfondi.detta(s), "chi": chi}; p.salva()
+def scene_(nome, titoli_, **k):
+    f = T / "p" / nome / "video.json"; d = json.loads(f.read_text("utf-8")) | k; d["scene"] = [x if isinstance(x, dict) else {"tipo": "titolo", "titolo": x, "voce": f"Si parla di {x}.", "cerca": f"moka {x}"} for x in titoli_]; f.write_text(json.dumps(d), "utf-8")
+b = tavola("s5", 2, pagine=con_mini[:1], tutti=lambda n: gli([giudizio(i, attinenza="no") for i in range(1, n + 1)])); vai("s5"); mano("s5", 1, "MIA"); sentite.clear(); vai("s5", vuote=True); f = leggi("s5")["scene"]; ok("la foto di chi fa il video non va a Google e non finisce da sola in un'altra scena", f["1"]["fonte"] == "mio" and f["2"]["tipo"] == "grafica" and not any(base64.b64encode(sfocata).decode() in json.dumps(c) and "Scena 0" in t for (_, c, _), t in zip(sentite, titoli())))
+# ---- foto messe a mano e copione che cambia ----
+GEM["tutti"] = bene; di = lambda nome: [leggi(nome)["scene"].get(str(i), {}).get("chi") for i in range(1, 1 + len(json.loads((T / "p" / nome / "video.json").read_text("utf-8"))["scene"]))]
+for cosa, prima, dopo, atteso in (("scena inserita prima di due mie vicine", "uno due tre quattro", "uno nuova due tre quattro", [None, None, "due", "tre", None]), ("due mie scambiate", "uno due tre", "uno tre due", [None, "tre", "due"]),
+                                  ("scena tolta: la sua foto non passa a un'altra", "uno due tre", "uno tre", [None, "tre"]), ("scena tolta, dopo non c'e' niente di mio", "uno due quattro", "uno quattro", [None, None])):
+    tavola("s6", 1, tutti=bene); scene_("s6", prima.split()); vai("s6"); [mano("s6", i, x) for i, x in enumerate(prima.split(), 1) if x in ("due", "tre")]; scene_("s6", dopo.split()); o = vai("s6"); ok(f"{cosa}: {di('s6')}", di("s6") == atteso and ("non hanno più la loro scena" in o) == ("due" not in dopo) and not any(x.get("confermare") for x in leggi("s6")["scene"].values()))
+    shutil.rmtree(T / "p/s6")
+tavola("s7", 1, tutti=bene); scene_("s7", ["uno", "due", "tre"]); vai("s7"); mano("s7", 2, "due"); scene_("s7", ["uno", {"tipo": "titolo", "titolo": "due rifatta", "voce": "Altro.", "cerca": "sugar"}, "tre"]); o = vai("s7"); v = leggi("s7")["scene"]["2"]; ok("testo cambiato sul posto: resta, ma da confermare", v.get("chi") == "due" and v["confermare"] is True and "controlla che" in o)
+scene_("s7", ["uno", {"tipo": "titolo", "titolo": "due rifatta", "voce": "Altro.", "cerca": "sugar bowl"}, "tre"]); mano("s7", 2, "due"); o = zitto(lambda: (scene_("s7", ["uno", {"tipo": "titolo", "titolo": "due rifatta", "voce": "Altro.", "cerca": "altre parole"}, "tre"]), vai("s7"))); ok("cambiano solo le parole da cercare: niente da confermare", not leggi("s7")["scene"]["2"].get("confermare"))
+# ---- vicine, file in comune, spazio, tante scene ----
+ok("ripetute decise insieme: mai due uguali di fila, se si puo'", sfondi.spartisci({3: {"file": "a"}, 4: {"file": "b"}}, {1: ["b", "a"], 2: ["b", "a"]}) == {1: "a", 2: "b"} and sfondi.spartisci({1: {"file": "a"}}, {2: ["a"]}) == {2: "a"} and sfondi.spartisci({}, {1: [], 2: []}) == {})
+r = sfondi.spartisci({k: {"file": x} for k, x in enumerate("abc", 1)}, {k: list("abc") for k in range(4, 64)}); r = [*"abc", *r.values()]; ok("tante vuote: nessuna vicina uguale, e usate tutte circa allo stesso modo", all(x != y for x, y in zip(r, r[1:])) and max(map(r.count, "abc")) - min(map(r.count, "abc")) <= 2)
+b = tavola("s8", 2, pagine=con_mini[:1], tutti=bene); vai("s8"); v = leggi("s8")["scene"]; ok("(una foto in due scene)", v["1"]["file"] == v["2"]["file"]); FOTO["/9.jpg"] = FOTO["/1.jpg"]; siti = dict(FINTO); pulito(); FINTO.update(siti); FINTO["commons.wikimedia.org"] = wiki([pagina(9, "Moka pot nine", thumburl=MINI_(9) + "1280px-9.jpg", thumbwidth=1200, thumbheight=1800)]); vai("s8", cambia=1)
+ok("torna la stessa foto con un altro numero: il file che serve resta", all((b / "immagini" / x["file"]).is_file() for x in leggi("s8")["scene"].values()))
+b = tavola("s9", 5, tutti=bene); vai("s9"); [mano("s9", i, f"clip{i}") for i in range(1, 5)]; p = immagini.Passo("s9"); [p.scelte[i].update(byte=100 << 20) for i in range(1, 5)]; p.scelte.pop(5); p.salva(); [os.truncate(b / "immagini" / p.scelte[i]["file"], 100 << 20) for i in range(1, 5)]; vai("s9"); v = leggi("s9")["scene"]["5"]; ok("400 MB caricati a mano: la quinta scena si cerca lo stesso", v["tipo"] == "foto" and v["fonte"] == "commons" and not v.get("ripetuta"))
+p = immagini.Passo("s9"); p.scelte = {1: v | {"byte": 350 << 20}}; p.fonti = [("commons", None)]; mai = immagini.prendi; prese_ = []
+def finta(self, s, tt=None): return [(130, {"tipo": "clip", "fonte": "commons", "id": "c1", "pagina": "https://commons.wikimedia.org/?curid=901", "mini": "x", "vista": (sfocata, "jpg"), "titolo": "clip"}, "x"), (120, {"tipo": "foto", "fonte": "commons", "id": "f1", "pagina": "https://commons.wikimedia.org/?curid=902", "mini": "x", "vista": (sfocata, "jpg"), "titolo": "foto"}, "x")]
+vera_, immagini.Passo.candidate, immagini.prendi = immagini.Passo.candidate, finta, lambda c, casa, i: prese_.append(c["tipo"]) or {"tipo": c["tipo"], "file": "s2_commons_0a1b2c3d.jpg", "sha256": "9" * 64, "fonte": "commons", "id": c["id"]}
+p.muto = True; w = zitto(lambda: prese_.append(p.scena(2, p.d["scene"][1], time.monotonic() + 60)["tipo"])); immagini.Passo.candidate, immagini.prendi = vera_, mai; ok(f"la clip non ci sta piu', la foto si': si prende la foto {prese_}", prese_ == ["foto", "foto"])
+b = tavola("s10", 42, tutti=bene, pagine=[pagina(i, f"Moka pot n{i}", thumburl=MINI_(i % 6 + 1) + f"1280px-{i % 6 + 1}.jpg", thumbwidth=1200, thumbheight=1800) for i in range(1, 7)]); o = vai("s10"); f = leggi("s10")["scene"]; ok(f"42 scene: tutte piene, anche oltre la quarantesima {len(f)}", len(f) == 42 and all(x["tipo"] == "foto" for x in f.values()) and f["41"]["ripetuta"] and f["42"]["ripetuta"] and "42 scene su 42" in o)
+# ---- miniature che non arrivano: si smette presto di chiederle, e tocca ai file interi ----
+tante = [pagina(i, f"Moka pot {'abcdefghijklmnopqrstuvwxyz'[i % 26] * 3}", url=f"https://upload.wikimedia.org/wikipedia/commons/a/ab/{i}.jpg", thumburl=MINI_(i) + f"1280px-{i}.jpg", thumbwidth=1200, thumbheight=1800) for i in range(1, 31)]
+b = tavola("s11", 3, tutti=bene, pagine=tante); FINTO["thumb.wikimedia.org"] = lambda p, q: (404, {}, b"") if "/500px-" in p else (200, {}, png(1000, 1500, int(re.search(r"/(\d+)\.jpg/", p)[1]))); era_ = immagini.piccola; immagini.piccola = lambda x: era_(x) or ((sfocata, "jpg") if x[:4] == b"\x89PNG" else None)
+o = vai("s11"); immagini.piccola = era_; f = leggi("s11")["scene"]; n = [x[1] for x in visti if x[0] == "thumb.wikimedia.org" and "/500px-" in x[1]]; ok(f"trenta candidate, tutte le miniature 404: tre scene piene con {len(n)} miniature chieste", all(x["tipo"] == "foto" and not x.get("ripetuta") for x in f.values()) and len(n) <= 6 + 2 + 2)
+p = immagini.Passo("s11"); ora_ = time.monotonic(); ok("tempo per scena: una sola non prende tutto, l'ultima quello che resta", 250 < p.fino_a(ora_ + 900, 7) - ora_ < 265 and 899 < p.fino_a(ora_ + 900, 1) - ora_ < 901 and p.fino_a(ora_ + 900, 100) - ora_ < 121)
+# ---- jpg con molte intestazioni prima delle misure ----
+lungo = J[:2] + (b"\xff\xed" + struct.pack(">H", 65002) + b"x" * 65000) * 5 + J[2:]; f_ = io.BytesIO(lungo); piu = lambda da, n: (f_.seek(da), f_.read(n))[1]; ok("misure dopo 325 KB: trovate leggendo piu' avanti", immagini.guarda(lungo[:256 << 10], piu) == immagini.guarda(J) and immagini.guarda(lungo[:256 << 10]) is None)
+cattivo = b"\xff\xd8" + b"\xff\xe1\0\2" * (5 << 20); f_ = io.BytesIO(cattivo); t = time.monotonic(); ok("fatto apposta per far perdere tempo: ci si ferma", immagini.guarda(cattivo[:256 << 10], piu) is None and time.monotonic() - t < 1)
 # seconda ricerca con altre parole, e scelte di prima riguardate
 altre_ = [pagina(i, f"Macinino caffe {x}", thumburl=MINI_(i) + f"1280px-{i}.jpg?utm_source=x", thumbwidth=1200, thumbheight=1800) for i, x in ((4, "quattro"), (5, "cinque"))]
 giri_ = []
@@ -432,7 +560,7 @@ if len(sys.argv) < 2 or sys.argv[1] != "svelto":
     p = [cambia(f, .5 + j / 30, 1 / 30, "crop=800:400:100:1000") for j in range(12)]; ok(f"movimento regolare {[round(x, 2) for x in p]}", min(p) > 0 and max(p) < 3 * sorted(p)[6] + .05)
     # il file sparisce, o e' rovinato: grafica, e niente credito per quello che non si vede
     v = leggi("m")["scene"]; (b / "immagini" / v["1"]["file"]).write_bytes(b"\xff\xd8\xff\xe0rotto"); (b / "immagini" / v["2"]["file"]).unlink()
-    o, f, sch = monta("m"); ok("file rotti: montato lo stesso, senza crediti", o.count("uso la grafica") == 2 and sch["descrizione"] == "La mia descrizione." and cambia(f, .7) > .3)
+    o, f, sch = monta("m"); ok("file rotti: montato lo stesso, senza crediti", o.count("uso la grafica") == len(v) and sch["descrizione"] == "La mia descrizione." and cambia(f, .7) > .3)
     # clip: verticale lunga; orizzontale corta e muta anche se aveva l'audio
     ff("-i", T / "larga.mp4", "-f", "lavfi", "-i", "sine=440:d=3", "-c:v", "copy", "-shortest", b / "immagini/s2_pixabay_aaaaaaaa.mp4"); (b / "immagini/s1_pixabay_bbbbbbbb.mp4").write_bytes((T / "alta.mp4").read_bytes())
     d = json.loads((b / "immagini/fonti.json").read_text()); vd = json.loads((b / "video.json").read_text()); vd["scene"] = vd["scene"][:2]; vd["scene"][1]["secondi"] = 5; (b / "video.json").write_text(json.dumps(vd))

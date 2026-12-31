@@ -90,6 +90,9 @@ O può scrivere in `progetti/`. I testi mandati ai servizi li legge il servizio.
 | Regola | Stato | Prova o motivo |
 |---|---|---|
 | Chi scarica non apre, chi apre non ha rete | c'è | `immagini.py` guarda solo i primi byte (tipo vero, misure); foto e clip le decodifica `studio`/M, senza rete né segreti |
+| Foto e video caricati a mano (`/materiale/carica`) | c'è | [T] sessione, gettone, origine, tetto 90 MB prima di leggere, due alla volta e dieci in attesa, a pezzi su disco con nome nostro in `coda/materiale` (solo P e M). P guarda i primi 16 byte e basta, rifiuta subito se M è spento e toglie i file rimasti senza richiesta. Li apre solo M (`fotografo.py`): tipo dai byte, un decodificatore video per tipo, misure prima di decodificare (12000 per lato, 60 milioni di punti), tempo massimo, uscita riscritta da capo in jpg o mp4 senza dati nascosti. O riceve solo quella, ricontrolla byte e misure, e non apre l'originale. Niente svg, gif, heic |
+| Miniatura che la fonte non dà | c'è | [T] O scarica il file con gli stessi controlli di sempre e chiede a M una miniatura in `coda/montaggio/foto`: O non decodifica niente |
+| Scena vuota | c'è | [T] «Fai tutto» si ferma prima del montaggio, o del caricamento se un'immagine non si è aperta al montaggio (la dice M in `scheda.json`); caricare o pubblicare vuole la casella, ricontrollata da O (`serve_si`) |
 | Host in elenco chiuso, solo https, ricontrollati a ogni rimando | c'è | [T] rimando verso altro host, http, porta diversa, IP privato: rifiutati |
 | Solo IP pubblici, collegamento all'IP controllato | c'è | [T] nome che risolve in casa: rifiutato |
 | Tetti: byte, pezzi, tempo, numero di scene | c'è | [T] file enorme fermato mentre arriva |

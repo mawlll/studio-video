@@ -1,5 +1,5 @@
 """Legge e controlla progetti/<nome>/video.json."""
-import json, math, os, re, stat, subprocess
+import json, os, re, stat, subprocess
 from pathlib import Path
 
 PROGETTI, USCITE = Path(os.environ.get("PROGETTI", "/progetti")), Path(os.environ.get("USCITE", "/uscite"))
@@ -136,7 +136,7 @@ def _numero(d, k, dove, minimo, massimo):
     x = d.get(k)
     if x is None and k not in d:
         return
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or not minimo <= x <= massimo:
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not minimo <= x <= massimo:      # nan e infinito non passano il confronto
         raise Errore(f"{dove}: {k} deve essere un numero fra {minimo} e {massimo}")
 
 

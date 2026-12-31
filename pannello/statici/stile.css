@@ -221,6 +221,15 @@ label.casella{font-weight:400}
 #sostituisci .casella{min-height:44px;align-items:center}
 input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea{display:block;width:100%;min-width:0;margin-top:4px;padding:12px;min-height:48px;font:400 16px/1.4 Testo,system-ui,sans-serif;color:var(--nero);background:#fff;border:1px solid var(--campo);border-radius:8px}
 select{appearance:none;padding-right:36px;text-overflow:ellipsis;background:#fff url("/s/giu.svg") no-repeat right 12px center/14px}
+input[type=range]:not([hidden]){height:48px;margin:0;padding:0;border:0;background:none;accent-color:var(--nero);cursor:pointer}
+.volume{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 16px;margin-top:16px}
+.volume output{font-weight:600;font-variant-numeric:tabular-nums}
+.tieni{min-height:44px;margin-top:8px}
+.estremi{display:flex;justify-content:space-between;color:var(--spento);font-size:14px}
+.prova_volume{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;margin-top:12px}
+#foglio:has(select[name=musica] option[value=""]:checked) .sottofondo{display:none}
+#predefinito .ora{margin-top:12px}
+#predefinito:has(select option[value=""]:checked) .sottofondo{display:none}
 input::placeholder{color:var(--spento);opacity:1}
 textarea{resize:vertical;field-sizing:content;max-height:70vh}
 textarea.codice,code{font-family:ui-monospace,Consolas,monospace;font-size:15px}
@@ -428,3 +437,23 @@ code{overflow-wrap:anywhere;background:var(--piano);border-radius:4px;padding:2p
 .immagini li{display:grid;grid-template-columns:128px minmax(0,1fr);gap:12px;align-items:start}
 .immagini .riquadro{aspect-ratio:3/4}
 .immagini h3{font-size:16px;line-height:22px}.immagini p{font-size:14px;margin-top:4px}.immagini form{margin-top:8px}
+/* scene vuote, e foto o video caricati a mano */
+main>section.vuote{max-width:none;margin:16px 0;padding:16px;background:#fdeee9;box-shadow:inset 0 0 0 2px var(--rosso);border-radius:12px}
+.vuote h2{margin:0 0 8px;color:var(--rosso)}
+.vuote ul{list-style:none;padding:0;margin:0}
+.vuote li{padding:12px 0;border-top:1px solid rgb(196 38 11/.3)}
+.vuote li:first-child{margin-top:12px}
+.vuote h3{font-size:17px;line-height:24px}
+.vuote li p{margin-top:4px}
+.vuote>form{margin:4px 0 12px}
+.materiale{position:relative}
+@media(scripting:none){.materiale{display:none}}
+.materiale label{position:relative;margin:0;cursor:pointer}
+.materiale input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0}
+.materiale label:focus-within{outline:3px solid var(--blu);outline-offset:2px}
+.materiale progress{margin-top:8px}
+.materiale progress[hidden]{display:none}
+.materiale .nota:empty{display:none}
+.immagini .ripetuta{padding-left:10px;box-shadow:inset 3px 0 0 var(--rosso)}
+.immagini .bottoni,.vuote .bottoni{margin-top:8px;gap:8px;align-items:start}
+:is(.immagini,.vuote) .bottoni form{margin:0}

@@ -8,7 +8,7 @@ from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
-import account, aiuto, canale_comune, canale_web, collegamenti, comune, musica_pagina, numeri, pagine, scrivi
+import account, aiuto, canale_comune, canale_web, collegamenti, comune, materiale_pagina, musica_pagina, numeri, pagine, scrivi
 from avvisi import log, prepara
 from comune import (AZIONI, CONFERMA, DAL_CESTINO, DA_SOLO, ESITI, FERMABILI, LETTURE, MODI, RICHIESTA, RICHIESTE, SCADE, URGENTI, USCITE, Rotto, battito, blocco, elementi, leggi_json, presto, prossimo, pubblicato, scrivi_json,
                     ultimo_incerto)
@@ -24,7 +24,7 @@ BISCOTTO, NOTO = "__Host-pannello", "__Host-dispositivo"
 CASA = {x[7:] for x in ORIGINI if re.fullmatch(r"http://(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?", x)}
 STATICI = {p.name: p.read_bytes() for p in (Path(__file__).parent / "statici").iterdir()}
 TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml"}
-NOTI = re.compile(r"/(accesso|azione|conferma(/[\w-]{32})?|lettura|numeri|aiuto|esci|stato\.json|favicon\.ico|v/[^/]+|f/[^/]+/[^/]+|s/[^/]+|musica(/(carica|azione))?|m/[^/]+|(account|collegamenti|scrivi)(/[\w/.-]*)?|ai/[^/]+)?|"
+NOTI = re.compile(r"/(accesso|azione|conferma(/[\w-]{32})?|lettura|numeri|aiuto|esci|stato\.json|favicon\.ico|v/[^/]+|f/[^/]+/[^/]+|s/[^/]+|musica(/(carica|azione))?|materiale/carica|m/[^/]+|voce/[^/]+/[^/]+|(account|collegamenti|scrivi)(/[\w/.-]*)?|ai/[^/]+)?|"
                   + canale_web.VIE.pattern)
 
 FISSI = [(k.encode(), v.encode()) for k, v in {
@@ -177,7 +177,7 @@ class Cancello:
         tutte = scope["sessioni"] = validi(h, BISCOTTO, accesso.sessione, casa)
         s = tutte[0] if tutte else None
         if s and via != "/robots.txt":
-            if not (file_ if via.startswith(("/f/", "/s/", "/c/", "/m/")) else dentro).passa(s[0]):
+            if not (file_ if via.startswith(("/f/", "/s/", "/c/", "/m/", "/voce/")) else dentro).passa(s[0]):
                 evento("troppe", chi)
                 return avviso(429, "Troppe richieste", "Aspetta un minuto e ricarica.")
             scope["sessione"], scope["chi"], scope["modulo"] = s[0], chi, {}
@@ -186,8 +186,8 @@ class Cancello:
                 if h.get("origin", []) not in [[x] for x in ORIGINI]:
                     evento("origine_negata", chi)
                     return avviso(403, "Richiesta rifiutata", "Non arriva da questa pagina.")
-                if via == "/musica/carica":              # a pezzi sul disco, non in memoria
-                    r = await musica_pagina.carica(h, s[1], receive)
+                if via in ("/musica/carica", "/materiale/carica"):      # a pezzi sul disco, non in memoria
+                    r = await (musica_pagina.carica(h, s[1], receive) if via == "/musica/carica" else materiale_pagina.carica(h, s[1], receive, messo_a_mano, materiali_attesi))
                     if r.status_code in (403, 413):
                         evento("gettone_sbagliato" if r.status_code == 403 else "troppo_grande", chi)
                     return r
@@ -355,14 +355,16 @@ def senza_telegram():
     return None if collegamenti.canale(ai)[0] else "Manca il canale Telegram: si scrive sul PC, nel file .env."
 
 
-def perche_no(azione, e, q):
+def perche_no(azione, e, q, scena=None):
+    """`scena`: per le immagini di una scena sola (0 = una qualunque). Quelle di scene diverse si mettono in fila, senza aspettare che finisca la prima."""
     if not q["leggibile"]:
         return "Non si legge il registro delle azioni: va guardato dal PC."
     miei, da_solo = [x for x in q["lavori"] if x["oggetto"] == e["chiave"]], q["catene"].get(e["chiave"], {}).get("stato") == "attiva"
     if azione == "ferma":                                # anche a operaio spento, come «Annulla»
         return ("Sto già caricando: finisco, resta privato, e poi mi fermo da solo." if any(x["azione"] == "carica" and x["stato"] == "in_corso" for x in miei) else
                 "Mi sto già fermando." if any(x["azione"] == "ferma" for x in miei) else None if da_solo or any(x["azione"] == "tutto" for x in miei) else "Non c'è più niente da fermare: guarda com'è adesso il video.")
-    if any(x["oggetto"] == e["chiave"] and (azione not in URGENTI or x["azione"] in URGENTI) for x in q["lavori"]):      # chi toglie non aspetta
+    a_parte = azione == "immagini" and scena is not None and all(x["azione"] == "immagini" and x.get("scena") not in (None, scena) for x in miei)
+    if not a_parte and any(x["oggetto"] == e["chiave"] and (azione not in URGENTI or x["azione"] in URGENTI) for x in q["lavori"]):      # chi toglie non aspetta
         return "Aspetta che finisca l'azione in corso."
     if da_solo and azione in ("tutto", "elimina", *DA_SOLO):
         return "Sto già facendo tutto da solo: aspetta che finisca, o tocca «Ferma»."
@@ -376,7 +378,7 @@ def perche_no(azione, e, q):
     if azione == "elimina" and pubblicato(q["voci"], e["chiave"]):
         return comune.PUBBLICATO
     return blocco(azione, e) or (pagine.NON_COLLEGATO if not q["collegato"] and (azione in ("carica", "completa", "pubblica", "programma", "sostituisci", "privato", "via") or azione == "tutto" and prossimo(e) == "carica") else None) or (senza_telegram() if azione in ("telegram", "togli") or azione == "via" and e["telegram"] else None) or ("Il montaggio è spento: va riacceso dal PC." if not q["montaggio"] and (azione == "monta" or azione == "tutto" and prossimo(e) != "carica") else None) or (
-        "L'ultima volta non si sa com'è finito il caricamento: guarda in YouTube Studio se il video c'è già." if azione == "tutto" and prossimo(e) == "carica" and ultimo_incerto(q["voci"], "carica", e["chiave"]) else None)
+        "L'ultima volta non si sa com'è finito il caricamento: guarda in YouTube Studio se il video c'è già." if azione == "tutto" and (prossimo(e) == "carica" or e["vuote"]) and ultimo_incerto(q["voci"], "carica", e["chiave"]) else None)
 
 
 # --- pagine
@@ -488,6 +490,7 @@ def video(req):
         return mostra(req, pagine.avviso("Questo video è nel cestino", "Lo puoi rimettere da «Progetti sul PC», in fondo.", "/progetti#cestino"), 404)
     e = al_lavoro(trova(req.path_params["chiave"], vista(q["firma"])), q)
     no = {a: perche_no(a, e, q) for a in AZIONI}
+    no["una_scena"] = perche_no("immagini", e, q, 0)
     return mostra(req, pagine.dettaglio(e, q, no, {a: ultimo_incerto(q["voci"], a, e["chiave"]) for a in AZIONI}, req.scope["gettone"], ai.get("canale") or "", esce(e["id"]) if e["id"] else None, collegamenti.per_la_voce(ai),
                                       comune.immagini(e["nome"]) if e.get("scene_foto") else {},
                                       (da_sostituire(e, vista(q["firma"])), di_prima(e, vista(q["firma"])), letto_il()) if not no["sostituisci"] and da_offrire(e, vista(q["firma"]), q["voci"]) else None))
@@ -506,10 +509,10 @@ def azione(req):
     m = req.scope["modulo"]
     a = m.get("azione", "")
     e = trova(m.get("oggetto", ""), a=a)
-    scena = next((i for i, _ in e.get("sfondi") or [] if str(i) == m.get("scena")), None)
-    if a not in AZIONI or "scena" in m and (a != "immagini" or not scena):
+    scena = next((i for i in comune.scene_da_cambiare(e) if str(i) == m.get("scena")), None) if e["tipo"] == "progetto" else None
+    if a not in AZIONI or "scena" in m and (a != "immagini" or not scena) or "vuote" in m and (a != "immagini" or scena or m["vuote"] != "tutte"):
         raise HTTPException(404)
-    cambio = None
+    cambio = {"vuote": True} if "vuote" in m or a == "immagini" and e["id"] and not scena else None
     if a == "programma":                                 # con il campo «esce» si mette o si cambia la data, senza si toglie
         cambio = {"data": ""}
         if "esce" in m:
@@ -527,17 +530,17 @@ def azione(req):
             raise HTTPException(404)
         cambio = {"vecchio": m["vecchio"], "modo": m["modo"]}
     q = quadro()
-    if no := perche_no(a, e, q):
+    if no := perche_no(a, e, q, scena):
         return rifiuto(req, no, via=casa_di(a, e["chiave"]))
     dubbio = AZIONI[a][3] and ultimo_incerto(q["voci"], a, e["chiave"])
-    if a in CONFERMA or dubbio:
+    if a in CONFERMA or dubbio or comune.serve_si(a, e, cambio):
         t = secrets.token_urlsafe(24)
         with una_coda:
             for k in [k for k, v in conferme.items() if v[3] < time.monotonic()] + list(conferme)[:-50]:
                 conferme.pop(k, None)
             conferme[t] = req.scope["sessione"], a, e["chiave"], time.monotonic() + 300, e["titolo"], dubbio, cambio
         return RedirectResponse(f"/conferma/{t}", 303)   # un indirizzo che si puo' ricaricare: la conferma si consuma solo col bottone
-    return accoda(req, a, e["chiave"], False, scena)
+    return accoda(req, a, e["chiave"], False, scena, cambio)
 
 
 def domanda(req):
@@ -567,17 +570,53 @@ def conferma(req):
             return rifiuto(req, "Il video vecchio non è più nell'elenco del canale. Riparti dal video.", via=via)
         if c[6]["modo"] == "cancella" and m.get("persempre") != "si":
             return rifiuto(req, "Per cancellare per sempre va spuntata la casella.", via=via)
+    if comune.serve_si(c[1], trova(c[2], a=c[1]), c[6]):
+        if m.get("vuote") != "si":
+            return rifiuto(req, "C'è una scena vuota: riempila, o spunta la casella per andare avanti così.", via=via)
+        c = (*c[:6], (c[6] or {}) | {"vuote": True})
     return accoda(req, c[1], c[2], bool(c[5]), cambio=c[6])
 
 
 def accoda(req, a, chiave, guardato, scena=None, cambio=None):
     with una_coda:                                       # controllo e scrittura insieme: due clic, una richiesta
         q = quadro()
-        no = perche_no(a, trova(chiave, a=a), q) or ("Ci sono già troppe azioni in fila." if len(q["lavori"]) >= (20 if a in URGENTI else 10) else None)
+        no = perche_no(a, trova(chiave, a=a), q, scena) or ("Ci sono già troppe azioni in fila." if len(q["lavori"]) >= (20 if a in URGENTI else 10) else None)
         if no:
             return rifiuto(req, no, via=casa_di(a, chiave))
         in_fila(a, chiave, guardato, scena, cambio)
     return RedirectResponse("/progetti" if a in ("elimina", *DAL_CESTINO) else f"/v/{chiave}{'#immagini' if a == 'immagini' else ''}", 303)
+
+
+def messo_a_mano(chiave, scena, materiale):
+    """Per materiale_pagina.carica. Senza `materiale` dice solo se si puo' (testo o None); con l'id mette in fila la foto o il video gia' arrivati."""
+    e = elementi().get(chiave)
+    if not e or e["tipo"] != "progetto" or scena not in comune.scene_da_cambiare(e):
+        return "Questa scena non c'è, o non si può cambiare."
+    with una_coda:
+        q = quadro()
+        if no := perche_no("immagini", e, q, scena) or (None if q["montaggio"] else "Il programma che apre foto e video è spento: va riacceso dal PC, con il programma di avvio. Poi riprova.") or ("Ci sono già troppe azioni in fila." if len(q["lavori"]) >= 10 else None):
+            return no
+        if materiale:
+            in_fila("immagini", chiave, False, scena, {"materiale": materiale})
+    return None
+
+
+def materiali_attesi():
+    """Gli id dei file caricati che servono ancora: quelli delle richieste in fila, prese o al lavoro. None = adesso non si sa, e non si tocca niente."""
+    with una_coda:
+        q, r = quadro(), set()
+        if not q["leggibile"]:
+            return None
+        if any(x["azione"] == "immagini" and x.get("materiale") is True for x in q["lavori"]):      # gia' presa dall'operaio: quale file sia lo sa solo lui
+            return None
+        for f in RICHIESTE.glob("*.json"):
+            try:
+                m = (leggi_json(f, 4096) or {}).get("materiale")
+            except Rotto:
+                return None
+            if isinstance(m, str):
+                r.add(m)
+        return r
 
 
 def stato(req):

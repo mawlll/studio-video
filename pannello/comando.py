@@ -107,7 +107,7 @@ def lancia(argomenti, tempo, giro, uno):
         amb |= {k: os.environ[k] for k in ("COLLEGAMENTI", "TG_CANALE") if os.environ.get(k)}
     if argomenti[0] in ("immagini.py", "consigli.py"):                    # chiavi delle fonti, conto delle richieste, contatto per Wikimedia; Gemini per il controllo: quella a pagamento solo per riconoscerla e non usarla
         # e quello che serve a riconoscere il servizio scelto per i testi, se non costa: scrive le parole da cercare (chi_scrive in app/immagini.py)
-        amb |= {k: os.environ[k] for k in ("WIKIMEDIA_CONTATTO", "OLLAMA_URL", "OLLAMA_MODELLO", "LOCALI", "FUSO", "CLAUDE_CODA", "GEMINI_CODA", "CODEX_CODA", *CHIAVI) if os.environ.get(k)}
+        amb |= {k: os.environ[k] for k in ("CODA", "WIKIMEDIA_CONTATTO", "OLLAMA_URL", "OLLAMA_MODELLO", "LOCALI", "FUSO", "CLAUDE_CODA", "GEMINI_CODA", "CODEX_CODA", *CHIAVI) if os.environ.get(k)}
     if argomenti[0] == "voce.py":
         amb |= {k: os.environ[k] for k in CHIAVI if os.environ.get(k)}
     amb["PUNTI_DA"] = "pagina"

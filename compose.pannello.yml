@@ -63,6 +63,7 @@ services:
       - ./uscite:/uscite:ro
       - ./musica:/musica:ro
       - ./coda/musica:/coda/musica         # i brani appena caricati: li apre solo il montatore
+      - ./coda/materiale:/coda/materiale   # lo stesso per le foto e i video messi a mano nelle scene
       - ./coda/richieste:/coda/richieste
       - ./coda/sicurezza:/coda/sicurezza
       - ./coda/avvisi/pannello:/coda/avvisi
@@ -148,6 +149,7 @@ services:
       - ./uscite:/uscite
       - ./musica:/musica                 # la libreria: ci scrive solo lui
       - ./coda/musica:/coda/musica
+      - ./coda/materiale:/coda/materiale
       - ./coda/montaggio:/coda/montaggio
       - ./coda/avvisi/montatore:/coda/avvisi
     healthcheck:

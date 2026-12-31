@@ -6,10 +6,10 @@
       sopra   true = l'utente ha confermato di sostituire «nome»; il file di prima resta accanto, con data e ora nel nome
 
 Mai i file del progetto (riprese, musica): qui non si aprono, li controlla il montaggio, che non ha rete ne' segreti."""
-import json, os, re, sys
+import json, os, re, shutil, sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
-import ai, progetto
+import ai, progetto, sfondi
 
 TESTATA = {"titolo", "descrizione", "tag", "lingua", "formato", "scene", "titolo_video", "musica", "volume_musica"}
 SCENE = {"titolo": ("titolo", "sotto", "voce", "cerca", "cerca_it"), "elenco": ("titolo", "punti", "voce", "cerca", "cerca_it"), "codice": ("titolo", "codice", "voce"),
@@ -49,6 +49,8 @@ def unisci(base, v):
         raise Fermo("dati", "Musica non valida: ricaricare la pagina.")
     if "musica" in v and (d.get("sopra") or d.get("musica") and not progetto.LIBRERIA.fullmatch(str(d["musica"]))):
         raise Fermo("dati", "Questo video ha già il suo audio: la musica da qui non si mette.")
+    if v.get("volume_musica") is not None and not (type(v["volume_musica"]) in (int, float) and 0 <= v["volume_musica"] <= 2):      # nan e infinito non passano il confronto
+        raise Fermo("dati", "Volume della musica non valido: ricaricare la pagina.")
     avvisi = []
     for k in TESTATA - {"scene"}:
         if v.get(k) is not None:
@@ -81,6 +83,28 @@ def _controlla(d):
                       {"tipo": "titolo", "titolo": s.get("scritta") or "x", "voce": s.get("voce", "")} for s in d["scene"]]
     if difetti := ai._controlla(finto):
         raise Fermo("dati", "Non si può salvare così: " + difetti[0])
+
+
+def _porta_immagini(da, a):
+    """Una versione nuova parte con le immagini gia' scelte, comprese quelle caricate a mano: senza, il materiale di chi fa il video resterebbe nel progetto vecchio. Il passo delle immagini
+    riguarda solo le scene cambiate. Se non riesce non e' un guaio: si cercano da capo."""
+    try:
+        scelte = {i: v for i, v in sfondi.leggi(da).items() if v["tipo"] != "grafica" and sfondi.file_di(da, v)}
+        if not scelte:
+            return
+        t = a / f".{sfondi.CARTELLA}.part"
+        shutil.rmtree(t, ignore_errors=True)
+        t.mkdir()
+        for n in {v.get(k) for v in scelte.values() for k in ("file", "mini")}:
+            x = da / sfondi.CARTELLA / n if isinstance(n, str) and sfondi.FILE.fullmatch(n) else None
+            if x and x.is_file() and not x.is_symlink():
+                shutil.copyfile(x, t / n)
+        (t / sfondi.ARCHIVIO).write_text(json.dumps({"versione": 1, "scritto": datetime.now().astimezone().isoformat(timespec="seconds"), "scene": {str(i): v for i, v in scelte.items()}, "scartate": []}, ensure_ascii=False, indent=1), "utf-8")
+        (t / ".blocco").touch()
+        os.utime(t / ".blocco", (1, 1))                  # il copione e' piu' nuovo: la pagina sa che vanno riguardate
+        t.replace(a / sfondi.CARTELLA)
+    except OSError:
+        shutil.rmtree(a / f".{sfondi.CARTELLA}.part", ignore_errors=True)
 
 
 def salva(nome, video, base=None, sopra=False):
@@ -121,6 +145,8 @@ def salva(nome, video, base=None, sopra=False):
             copia.write_bytes(f.read_bytes())
             avvisi.append(f"Il testo di prima è in {copia.name}, nella cartella del progetto.")
         t.replace(f)
+        if base not in (None, nome) and not os.path.lexists(casa / sfondi.CARTELLA):
+            _porta_immagini(progetto.cartella(base), casa)
     finally:
         t.unlink(missing_ok=True)
         if sopra is not True and not f.exists():         # non riuscito: niente cartella vuota che poi risulta «gia' presa»

@@ -20,7 +20,7 @@ cd "$QUI" || exit 1
 SISTEMA=$(uname -s)
 ELENCO=cartelle.elenco
 EXTRA_STUDIO=compose.cartelle.yml
-CARTELLE="progetti uscite musica coda coda/richieste coda/esiti coda/sicurezza coda/montaggio coda/musica coda/claude coda/gemini coda/codex coda/avvisi coda/avvisi/pannello coda/avvisi/operaio coda/avvisi/montatore"
+CARTELLE="progetti uscite musica coda coda/richieste coda/esiti coda/sicurezza coda/montaggio coda/musica coda/materiale coda/claude coda/gemini coda/codex coda/avvisi coda/avvisi/pannello coda/avvisi/operaio coda/avvisi/montatore"
 CHIUSE="segreti segreti_pannello segreti_collegamenti segreti_claude segreti_gemini segreti_codex conti"      # accesso al canale, alla pagina, chiavi AI, abbonamenti Claude, Gemini e ChatGPT, spese: solo per il tuo utente
 TAB=$(printf '\t')
 MOTIVO=""

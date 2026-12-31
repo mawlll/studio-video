@@ -4,8 +4,9 @@ from datetime import datetime, timedelta
 from html import escape as t
 from pathlib import Path
 from zoneinfo import ZoneInfo
+import materiale_pagina
 from canale_comune import AZIONI_CANALE, COSTO, COSTO_LETTURA
-from comune import AZIONI, CARICAMENTI_GIORNO, DAL_CESTINO, DA_SOLO, FERMABILI, GIORNI, LETTURE, OGNI, PUNTI_GIORNO, RIMONTA, STRANI, URGENTI, bottoni_telegram, passi_di, post_telegram, prossimo
+from comune import AZIONI, CARICAMENTI_GIORNO, DAL_CESTINO, DA_SOLO, FERMABILI, GIORNI, LETTURE, OGNI, PUNTI_GIORNO, RIMONTA, STRANI, URGENTI, bottoni_telegram, passi_di, post_telegram, prossimo, quali, serve_si
 
 ROMA, LA = ZoneInfo("Europe/Rome"), ZoneInfo("America/Los_Angeles")
 S = Path(__file__).parent / "statici"
@@ -62,13 +63,14 @@ def cornice(corpo, nonce, gettone, via="/"):
 <header><a class="casa" href="/"><img src="/s/marchio.png" alt="" width="66" height="48"><span>{NOME}</span></a>
 <form method="post" action="/esci"><input type="hidden" name="gettone" value="{gettone}"><button class="esci">Esci</button></form>
 <nav class="barra" aria-label="Sezioni">{voci}</nav><details class="menu"><summary><b>{qui or "Sezioni"}</b><span>Menu</span></summary><nav aria-label="Sezioni">{voci}</nav></details></header>
-<main>{corpo}</main><script nonce="{nonce}" src="/s/app.js"></script><script nonce="{nonce}" src="/s/canale.js"></script>{f'<script nonce="{nonce}" src="/s/musica.js"></script>' if via == "/musica" or 'class="carica"' in corpo else ""}</body></html>"""
+<main>{corpo}</main><script nonce="{nonce}" src="/s/app.js"></script><script nonce="{nonce}" src="/s/canale.js"></script>{f'<script nonce="{nonce}" src="/s/musica.js"></script>' if via == "/musica" or 'class="carica"' in corpo or 'class="sottofondo"' in corpo else ""}{f'<script nonce="{nonce}" src="/s/materiale.js"></script>' if 'class="materiale"' in corpo or 'class="allarme vuote"' in corpo or 'id="immagini"' in corpo and via != "/aiuto" else ""}</body></html>"""
 
 
 def segno(e, breve=False):
     """`breve` = sotto un titolo che dice gia' lo stato: si scrive solo quello che non si sa ancora."""
     return (("" if breve else f'<span class="stato {e["stato"]}">{STATI[e["stato"]]}</span>')
-            + ('<span class="stato tg">Su Telegram</span>' if e["telegram"] else ""))
+            + ('<span class="stato tg">Su Telegram</span>' if e["telegram"] else "")
+            + ('<span class="stato controllare">Scena vuota</span>' if e.get("vuote") else ""))
 
 
 def copertina(e, pigra=True):
@@ -90,7 +92,7 @@ def quando(x):
 def lavoro(v, titolo=True, ferma=""):
     nome = (AZIONI | LETTURE).get(v["azione"], ("Richiesta",))[0]
     if v["azione"] == "immagini" and type(v.get("scena")) is int:
-        nome = f"Cambia immagine, scena {v['scena']}"
+        nome = f"{'La tua immagine' if v.get('materiale') else 'Cerca immagine'}, scena {v['scena']}"
     di = f'<a href="/v/{t(v["oggetto"])}">{t(v.get("titolo") or v["oggetto"])}</a>' if titolo and v["oggetto"] else ""
     if v["azione"] in ("elimina", *DAL_CESTINO):         # il video non e' piu' (o non e' ancora) al suo indirizzo
         di = f'<span>{t(v.get("titolo") or v["oggetto"].split(".")[0])}</span>' if titolo and v["oggetto"] else ""
@@ -373,37 +375,56 @@ def immagini(e, scelte, no, q, gettone):
     scene, su = e.get("sfondi") or (e["scene_foto"] if scelte else []), bool(e["id"])      # gia' su YouTube: si guardano, non si cambiano
     if not scene:
         return ""
-    k, vive = e["chiave"], {x.get("scena") for x in q["lavori"] if x["oggetto"] == e["chiave"] and x["azione"] == "immagini"}
+    k, vive, no, tutte_no = e["chiave"], materiale_pagina.vive(e, q), no["una_scena"], no["immagini"]
+    doppie = {}
+    for i, v in scelte.items():
+        if isinstance(v.get("file"), str):
+            doppie.setdefault(v["file"], []).append(i)
+    ripetute = [i for i, _ in scene if scelte.get(i, {}).get("ripetuta") and len(doppie.get(scelte[i].get("file"), [])) > 1]
     campo = lambda v, c, n=80: t(STRANI.sub(" ", v[c])[:n]) if isinstance(v.get(c), str) else ""
     modulo = lambda testo, scena="": (f'<form method="post" action="/azione"><input type="hidden" name="gettone" value="{gettone}"><input type="hidden" name="oggetto" value="{k}">{scena}'
                                       f'<button name="azione" value="immagini" class="piano">{testo}</button></form>')
     r, mancano = "", 0
     for i, titolo in scene:
         v = scelte.get(i) or {}
+        if i in e["rotte"]:
+            v = {"tipo": "grafica", "perche": materiale_pagina.NON_SI_APRE if v else "nel video montato è rimasta senza"}
         if vera := v.get("tipo") in ("foto", "clip"):
+            mia = v.get("fonte") == "mio"
             pagina, fonte = v.get("pagina"), FONTI.get(v.get("fonte"), "Fonte sconosciuta")
             fonte = f'<a href="{t(pagina)}" rel="noreferrer noopener" target="_blank">{fonte}</a>' if isinstance(pagina, str) and re.fullmatch(r"https://[\w.-]{4,80}/[^\s<>]{0,400}", pagina) else fonte
             figura = (f'<img src="/f/{k}/scena-{i}" alt="{campo(v, "titolo") or f"Immagine della scena {i}"}" loading="lazy">' if isinstance(v.get("mini"), str) else '<span class="vuota">La fonte non dà una miniatura</span>')
-            detto = (f'<p>{"Clip" if v["tipo"] == "clip" else "Foto"} da {fonte}{", di " + campo(v, "autore") if v.get("autore") else ""}. Licenza: {campo(v, "licenza") or "non indicata"}.</p>'
+            detto = f'<p>{"Video" if v["tipo"] == "clip" else "Foto"} caricat{"o" if v["tipo"] == "clip" else "a"} da te.</p>' if mia else (f'<p>{"Clip" if v["tipo"] == "clip" else "Foto"} da {fonte}{", di " + campo(v, "autore") if v.get("autore") else ""}. Licenza: {campo(v, "licenza") or "non indicata"}.</p>'
                      + ('<p class="nota">Controllata dall\'AI' + (", un solo fotogramma" if v["tipo"] == "clip" else "") + (f": ci vede «{campo(v, 'vede')}»" if campo(v, "vede") else "") + ".</p>" if v.get("controllata") is True else
                         f'<p class="nota">Non controllata dall\'AI: {SENZA_OCCHI.get(v.get("perche_no"), "è stata scelta prima")}. Guardala bene.</p>'))
+            if i in e["da_confermare"]:
+                detto += '<p class="allarme">Hai cambiato il testo di questa scena dopo averla messa: controlla che vada ancora bene. Se no «Cambia», o «Metti la tua».</p>'
+            if i in ripetute:
+                altre = [str(j) for j in doppie[v["file"]] if j != i]
+                detto += f'<p class="ripetuta"><b>Immagine ripetuta</b>, la stessa {"della scena" if len(altre) == 1 else "delle scene"} {" e ".join(altre)} ma {"da un altro punto" if v["tipo"] == "clip" else "tagliata diversa"}: per questa non c\'era altro. La puoi cambiare.</p>'
         elif v:
-            figura, detto = '<span class="vuota">Grafica animata</span>', f'<p>Nessuna immagine: {campo(v, "perche", 160) or "niente di adatto"}.</p>'
+            figura, detto = '<span class="vuota">Scena vuota</span>', f'<p>Nessuna immagine: {campo(v, "perche", 160) or "niente di adatto"}. <a href="#vuote">Riempila</a></p>'
         else:
             figura, detto, mancano = f'<span class="vuota">{"Senza immagine" if su else "Da cercare"}</span>', "", mancano + 1
-        if vive & {i, None}:
-            leva = '<p class="stato corso" role="status">Sto cercando, può volerci qualche minuto</p>'
+        if su or not vera:                               # le vuote hanno le loro due strade in cima
+            leva = ""
+        elif x := vive.get(i) or vive.get(None):
+            leva = materiale_pagina.attesa(x)
         else:
-            leva = "" if no or not v else modulo("Cambia" if vera else "Cerca ancora", f'<input type="hidden" name="scena" value="{i}">')
+            leva = "" if no else f'<div class="bottoni">{modulo("Cambia", f"""<input type="hidden" name="scena" value="{i}">""")}{materiale_pagina.campo(e, i, gettone, "Metti la tua")}</div>'
         r += f'<li><span class="riquadro">{figura}</span><div><h3>Scena {i}{": " + t(titolo[:80]) if titolo else ""}</h3>{detto}{leva}</div></li>'
     if su:
-        return f'<section id="immagini"><h2>Immagini</h2><p>Quelle scelte per questo video. È già su YouTube: da qui non si cambiano più.</p><ul class="immagini">{r}</ul></section>'
-    testa = ('<p class="allarme">Le immagini sono cambiate dopo il montaggio: il video va rimontato, se no restano quelle di prima.</p>' if e["rimontare"] else "")
+        return f'<section id="immagini"><h2>Immagini</h2><p>Quelle scelte per questo video. È già su YouTube: da qui si riempiono solo le scene vuote.</p><ul class="immagini">{r}</ul></section>'
+    testa = "" if not ripetute else f'<p class="allarme">{"La scena" if len(ripetute) == 1 else "Le scene"} {", ".join(map(str, ripetute))} {"usa" if len(ripetute) == 1 else "usano"} un\'immagine già vista in un\'altra scena. Se non ti va, «Cambia» ne cerca un\'altra, o metti la tua.</p>'
+    testa += ('<p class="allarme">Le immagini sono cambiate dopo il montaggio: il video va rimontato, se no restano quelle di prima.</p>' if e["rimontare"] else "")
+    no = tutte_no
     tutte = "" if no or vive or not (mancano or e["vecchie"]) else modulo("Cerca le immagini" if mancano == len(scene) else "Cerca quelle che mancano" if mancano else "Aggiorna quelle delle scene cambiate")
+    if not tutte and not no and not vive and any(v.get("riprova") is True for v in scelte.values()):
+        tutte = modulo("Cerca di nuovo per le ripetute")      # ripetute per un guasto, la quota o il tempo finito: altro da cercare c'e' ancora
     if not tutte and not no and not vive and any(v.get("tipo") in ("foto", "clip") and v.get("metro") != 2 for v in scelte.values()):
         tutte = modulo("Ricontrolla tutte")              # scelte prima del controllo severo, o mai guardate
-    return (f'<section id="immagini"><h2>Immagini</h2>{testa}<p>Una foto o una clip gratuita dietro ogni scena. Con una chiave Gemini gratuita l\'AI le guarda tutte: se una non mostra quello che dice la scena, la cambio da solo. «Cambia» ne cerca un\'altra e quella di adesso non torna più; se non c\'è altro di adatto la scena prende '
-            f'la grafica animata. «Fai tutto» cerca da solo quelle che mancano. Dopo un cambio il video va rimontato.</p>{f"<p>{vai(no)}</p>" if no and not vive else ""}{tutte}<ul class="immagini">{r}</ul></section>')
+    return (f'<section id="immagini"><h2>Immagini</h2>{testa}<p>Una foto o una clip gratuita dietro ogni scena. Con una chiave Gemini gratuita l\'AI le guarda tutte: se una non mostra quello che dice la scena, la cambio da solo. «Cambia» ne cerca un\'altra e quella di adesso non torna più; con «Metti la tua» carichi una foto o un video. Se per una scena non c\'è niente, riuso '
+            f'un\'immagine già buona di questo video, tagliata diversa, e te lo dico. «Fai tutto» cerca da solo quelle che mancano. Dopo un cambio il video va rimontato.</p>{f"<p>{vai(no)}</p>" if no and not vive else ""}{tutte}<ul class="immagini">{r}</ul></section>')
 
 
 def quante(n, cosa="letture"):
@@ -439,8 +460,9 @@ def poi(e, a):
 
 def occhi(e, dove=""):
     """Accanto a «Pubblica»: immagini che nessuno ha guardato. La licenza di una foto non copre marchi e volti."""
-    n = e["da_guardare"]
-    return "" if not n else (f'<p class="allarme"><b>Guarda le immagini: marchi e volti.</b> L\'AI non ha controllato {n} foto o clip su {e["con_foto"]}. '
+    n, mie = e["da_guardare"], e["da_confermare"]
+    return ("" if not mie else f'<p class="allarme"><b>Scena {", ".join(map(str, mie))}:</b> hai cambiato il testo dopo aver messo la tua foto o il tuo video. Controlla che vada ancora bene. <a href="{dove}#immagini">Vedi le immagini</a></p>') + (
+        "" if not n else f'<p class="allarme"><b>Guarda le immagini: marchi e volti.</b> L\'AI non ha controllato {n} foto o clip su {e["con_foto"]}. '
                              f'<a href="{dove}#immagini">Vedi le immagini</a></p>')
 
 
@@ -528,7 +550,7 @@ def detto(v, q):
     c = q["catene"].get(v["oggetto"], {})
     if c.get("stato") == "ferma" and c.get("richiesta") == v["id"] and v["azione"] in ("voce", "immagini", "monta"):
         return "Mi sto fermando: finisco la lettura già chiesta." if v["azione"] == "voce" else "Mi sto fermando."
-    che = f"Sto cercando un'altra immagine per la scena {int(v['scena'])}" if v.get("scena") else DICO.get(v["azione"], "Sto lavorando")
+    che = f"{'Preparo quello che hai caricato' if v.get('materiale') else 'Sto cercando un' + chr(39) + 'immagine'} per la scena {int(v['scena'])}" if v.get("scena") else DICO.get(v["azione"], "Sto lavorando")
     if v["azione"] == "voce" and lette(v)[1]:
         fatte, n = lette(v)
         return f"{che}: {min(n, fatte + 1)} di {n}."
@@ -571,7 +593,7 @@ def adesso(e, q, no, incerti, gettone, chiavi, esce, canale=""):
         return fermo(t(e["problema"]), strade(e["problema"], k))
     if not e["id"]:
         passo = prossimo(e | {"stato": s})
-        if passo == "carica" and incerti["carica"]:
+        if (passo == "carica" or passo == "immagini" and e["vuote"]) and incerti["carica"]:
             return fermo("non so se l'ultimo caricamento è riuscito.", "<p>Guarda in YouTube Studio se il video c'è già. Da solo non lo rifaccio, per non averne due copie. Se non c'è, tocca «Carica di nuovo».</p>"
                          + strade("YouTube Studio", k), *(("", "") if no["carica"] else premi("carica", "Carica di nuovo")))
         # fermata superata: dopo, qualcosa e' stato fatto a mano
@@ -583,7 +605,12 @@ def adesso(e, q, no, incerti, gettone, chiavi, esce, canale=""):
             return fermo("per fare la voce serve una chiave Gemini.", "<p>Ce n'è una gratuita. Collegala, poi torna qui.</p>", '<a class="bottone" href="/collegamenti/nuovo/gemini">Collega Gemini</a>', "")
         if c.get("stato") == "ferma" and not dopo:
             perche = c.get("perche") if isinstance(c.get("perche"), str) else ""
+            if c.get("attende") == "vuote" and e["vuote"]:
+                return fermo(f"{t(quali(e['vuote']))}. Non monto e non carico finché {'non è piena' if len(e['vuote']) == 1 else 'non sono piene'}.", f"<p>{'Riempila' if len(e['vuote']) == 1 else 'Riempile'} qui sopra: appena è fatto riparto da solo.</p>{costo}", *premi("tutto", "Cerca di nuovo"))
             return fermo(t(perche) if perche != FERMATO else "l'hai fermato tu. Quello che era già fatto resta.", f"<p>Tocca «Riprendi»: riparto {DA[passo]}.</p>{strade(perche, k)}{costo}", *premi("tutto", "Riprendi"))
+        if e["vuote"] and passo == "immagini" and not e["da_cercare"]:      # montato prima, con la grafica al posto di un'immagine
+            una = len(e["vuote"]) == 1
+            return ("C'è una scena vuota: riempila, poi tocca «Fai tutto»." if una else "Ci sono scene vuote: riempile, poi tocca «Fai tutto»."), f"<p>Se tocchi «Fai tutto» {'la cerco io' if una else 'le cerco io'}, poi monto e carico, privato. Se non trovo niente mi fermo e te lo dico.</p>{costo}", *premi("tutto"), "tocca"
         fatto = s == "pronto"
         frase = ("Il video è montato: tocca «Fai tutto»." if passo == "carica" else "Il copione è pronto: tocca «Fai tutto»." if not fatto else
                  "Il video è montato, ma senza immagini: tocca «Fai tutto»." if passo == "immagini" and not e["con_foto"] and not e["vecchie"] else "Il video va rimontato: tocca «Fai tutto».")
@@ -638,7 +665,8 @@ def tappe(e, q, no):
         elif not e["scelte"] and y:
             foto, dice = "salto", "Caricato senza cercarle."
         else:
-            dice = "" if not e["scelte"] else f"{e['con_foto']} su {tutte} con foto o clip{'' if e['con_foto'] == tutte else ', le altre con la grafica animata' if e['scelte'] == tutte else ''}." + (
+            n_ = len(e["vuote"])
+            dice = "" if not e["scelte"] else f"{e['con_foto']} su {tutte} con foto o clip{'' if not n_ else ', 1 scena vuota' if n_ == 1 else f', {n_} scene vuote'}." + (
                 f" Non controllate dall'AI: {e['da_guardare']}." if e["da_guardare"] else "")
         rifare = "C'è già, ma va rifatto." if s == "pronto" and stato("monta") in ("dopo", "fermo") else ""
         righe = [("Copione", "fatto", ""), ("Voce", stato("voce"), voce), ("Immagini", foto, dice), ("Montaggio", stato("monta"), rifare), ("Caricamento privato", stato("carica"), "Lo vedi solo tu." if y or vivo == "carica" else "")]
@@ -681,9 +709,9 @@ def dettaglio(e, q, no, incerti, gettone, canale="", esce=None, chiavi=None, sce
     copertina_ = f'<figure><figcaption>Copertina</figcaption><span class="riquadro">{copertina(e, False)}{timbro(e)}</span></figure>' if e["copertina"] else ""
     vivo = any(v["oggetto"] == k for v in q["lavori"]) or q["catene"].get(k, {}).get("stato") == "attiva"
     segni = f"""<p class="segni">{segno(e)}{f'<a href="https://youtu.be/{y}" rel="noreferrer noopener" target="_blank">Apri su YouTube</a>' if y and not via_ else ""}{'<a href="#togli">Togliere il video</a>' if any(fuori(e)) else ""}</p>""" if y else ""
-    return f"""<div data-firma="{t(q["firma"])}" {"data-vivo" if q["lavori"] or vivo else ""}></div>{guai(q)}<p class="indietro"><a href="/progetti">Progetti sul PC</a></p><h1>{t(e["titolo"])}</h1>
+    return f"""<div data-firma="{t(q["firma"])}" {"data-vivo" if q["lavori"] or vivo else ""}></div>{guai(q)}<p class="indietro"><a href="/progetti">Progetti sul PC</a></p><h1>{t(e["titolo"])}</h1>{materiale_pagina.riquadro(e, scelte, no["una_scena"], q, gettone, vai)}
 <section class="ora {tono}{" adesso" if vivo else ""}" role="status"><p class="frase">{frase}</p>{barra(e, q)}{sotto}{tasto}</section>{"" if vivo else programmare(e, no, gettone, esce)}{segni}{dubbi}{ancora}{"" if gia else non_riuscita(e, q, incerti, bool(ancora))}
-<div class="due"><div class="guarda{" alto" if e["verticale"] else ""}">{video}{copertina_}</div><section class="passi"><h2>A che punto è</h2><ol>{tappe(e, q, no)}</ol>{sottotitoli(e)}{mano}</section></div>{immagini(e, scelte or {}, no["immagini"], q, gettone)}{altri}
+<div class="due"><div class="guarda{" alto" if e["verticale"] else ""}">{video}{copertina_}</div><section class="passi"><h2>A che punto è</h2><ol>{tappe(e, q, no)}</ol>{sottotitoli(e)}{mano}</section></div>{immagini(e, scelte or {}, no, q, gettone)}{altri}
 <div class="due testi"><section><h2>Descrizione</h2><div class="foglio">{t(e["descrizione"]) or "Vuota."}</div></section>
 <section><h2>Post su Telegram</h2><div class="post">{copertina(e)}<div class="foglio">{t(post_telegram(e["titolo"], e["descrizione"]))}</div></div>
 <div class="tastiera">{bottoni}</div>
@@ -715,7 +743,7 @@ def conferma(a, e, gettone_, dubbio, gettone, canale="", no_togli=None, tolto=No
                             "Se questo non riesce a uscire, il vecchio non si tocca.</p><p>Il collegamento è un altro: visite, mi piace e commenti del vecchio non passano al nuovo, e nemmeno le playlist.", "Sì, sostituisci"),
             "elimina": ("Eliminare questo progetto dal PC?", f"Copione, voce, immagini e video vanno nel cestino. Per {GIORNI} giorni li puoi rimettere da «Progetti sul PC», poi si cancellano da soli.", "Sì, elimina"),
             "svuota": ("Cancellare per sempre?", "Copione, voce, immagini e video si cancellano dal PC adesso. Non si possono più rimettere." + (f"</p><p>Su YouTube resta, privato: si toglie in {studio(e, 'YouTube Studio')}." if e["id"] else ""), "Sì, cancella per sempre"),
-            "carica": ("Caricare di nuovo?", "Se il primo tentativo era riuscito, ne avresti due copie.", "Sì, carica")}[a]
+            "carica": ("Caricare di nuovo?", "Se il primo tentativo era riuscito, ne avresti due copie.", "Sì, carica") if dubbio else ("Caricare con una scena vuota?", "Va su YouTube privato, com'è adesso.", "Sì, carica così")}[a]
     if a == "pubblica" or a == "programma" and data:
         prima = occhi(e, "/v/" + e["chiave"])
     if a == "sostituisci":
@@ -725,6 +753,9 @@ def conferma(a, e, gettone_, dubbio, gettone, canale="", no_togli=None, tolto=No
         prima += "<div class='allarme'><p>Cancellare è per sempre: video, visite e commenti non si recuperano. I file sul PC, se ci sono, restano.</p></div>" if modo == "cancella" else ""
     casella = (f"<label class='casella'><input type='checkbox' name='guardato' value='si' required> Ho guardato {'il canale Telegram' if a == 'telegram' else 'YouTube Studio'}: "
                "l'ultimo tentativo non era riuscito</label>" if dubbio else "")
+    if serve_si(a, e, {"data": data}):
+        prima += (f'<div class="allarme"><p><b>Attenzione, scena vuota:</b> {t(quali(e["vuote"]))}, senza foto né video.</p>' if e["vuote"] else '<div class="allarme"><p><b>Attenzione:</b> su YouTube c\'è ancora la versione con la scena vuota.</p>') + f'<p><a href="/v/{e["chiave"]}#vuote">Torna a sistemarla</a></p></div>'
+        casella += "<label class='casella'><input type='checkbox' name='vuote' value='si' required> Va bene così, anche con la scena vuota</label>"
     if modo == "cancella":
         casella += "<label class='casella'><input type='checkbox' name='persempre' value='si' required> Ho capito: il vecchio si cancella per sempre</label>"
     return f"""<section class="conferma"><h1>{cosa[0]}</h1><div class="chi">{copertina(e, False)}<b>{t(e["titolo"])}</b></div><p>{cosa[1]}</p>{f"<p>{costo}</p>" if costo else ""}{prima}

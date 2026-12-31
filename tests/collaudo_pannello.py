@@ -1611,7 +1611,7 @@ def prova(f):
 print(prova('/conti/x'))""")
         ok(f"compose: l'operaio scrive nei conti ({v})", v == "1")
         ok("compose: registri delle spese solo all'operaio", [k for k in nomi if "conti" in fonti[k]] == ["operaio"])
-        ok("compose: montatore senza rete, senza segreti, senza le richieste", casa["montatore"].get("NetworkMode") == "none" and monti["montatore"] == {"/pannello", "/progetti", "/uscite", "/musica", "/coda/musica", "/coda/montaggio", "/coda/avvisi"})
+        ok("compose: montatore senza rete, senza segreti, senza le richieste", casa["montatore"].get("NetworkMode") == "none" and monti["montatore"] == {"/pannello", "/progetti", "/uscite", "/musica", "/coda/musica", "/coda/materiale", "/coda/montaggio", "/coda/avvisi"} and [k for k in nomi if "/coda/materiale" in monti[k]] == [k for k in nomi if k in ("pannello", "montatore")])
         ok("compose: la libreria della musica la scrive solo il montatore, l'operaio non la vede", {k: [m["RW"] for m in dentro[k]["Mounts"] if m["Destination"] == "/musica"] for k in ("pannello", "operaio", "montatore", "avvisi")} == {"pannello": [False], "operaio": [], "montatore": [True], "avvisi": []} and [k for k in nomi if "/coda/musica" in monti[k]] == [k for k in nomi if k in ("pannello", "montatore")])
         v = corri("docker", "exec", nomi["montatore"], "python", "-c", "import os; p = sorted(int(x) for x in os.listdir('/proc') if x.isdigit() and b'montatore.py' in open(f'/proc/{x}/cmdline', 'rb').read())[1]; "
                   "print(sorted(os.listdir('/sys/class/net')), os.path.exists('/segreti'), len(os.sched_getaffinity(p)) == min(8, os.cpu_count()), sorted(k for k in os.environ if 'TOKEN' in k or 'KEY' in k and k != 'GPG_KEY' or 'AVVISI_ID' in k))")
@@ -1648,15 +1648,25 @@ print(prova('/conti/x'))""")
                 break
             time.sleep(1)
         ok(f"compose: i quattro controlli di salute passano {v}", set(v.values()) == {"healthy"})
-        ok("compose: nessun errore nei registri", not re.search("(?i)errore|traceback", "".join(corri("docker", "logs", x) for x in nomi.values())))
+        storti = [f"{k}: {r}" for k, x in nomi.items() for r in corri("docker", "logs", x).splitlines() if re.search("(?i)errore|traceback", r)]
+        ok(f"compose: nessun errore nei registri {storti[:4]}"[:900], not storti)
     finally:
         subprocess.run([*dc, "down", "-t", "1"], env=pulito, capture_output=True)
 
 
+def intera(parte, *a):
+    """Una parte che gira in un filo: se muore a meta' e' un rosso, non un silenzio."""
+    try:
+        parte(*a)
+    except BaseException as e:
+        ok(f"la parte «{parte.__name__}» arriva in fondo: {type(e).__name__}: {e}"[:400], False)
+
+
 def fuori():
     casa = Path(os.environ.get("PANNELLO", QUI.parent / "pannello")).resolve()
-    tmp, sigla = Path(tempfile.mkdtemp(prefix="pannello_prova")), f"pannello_prova_{os.getpid()}"
-    tmp.chmod(0o777)
+    sigla = f"pannello_prova_{os.getpid()}"
+    tmp = Path(tempfile.gettempdir()) / f"{sigla}_{os.urandom(4).hex()}"      # non mkdtemp: su Windows da' una cartella coi permessi di uno solo, e i file scritti dai contenitori non si rileggono
+    tmp.mkdir(); tmp.chmod(0o777)
     chiuso = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp:size=1g,mode=1777", "--user", "1000:1000", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
               "-v", f"{casa}:/pannello:ro", "-v", f"{QUI}:/tests:ro"]
     amb = os.environ | {"MSYS_NO_PATHCONV": "1"}
@@ -1679,9 +1689,9 @@ def fuori():
                     break
                 time.sleep(.2)
             pezzi["browser"] = parte("browser", studio, "--network", f"container:{sigla}_servi", "-v", f"{tmp}:/dati", *(["-v", f"{Path(os.environ['FOTO']).resolve()}:/foto"] if os.environ.get("FOTO") else []))
-            fianco.append(threading.Thread(target=curiosa, args=(tmp / "coda/esiti", basta)))
+            fianco.append(threading.Thread(target=intera, args=(curiosa, tmp / "coda/esiti", basta)))
         if "vicini" in parti:
-            fianco.append(threading.Thread(target=vicini, args=(tmp, sigla)))
+            fianco.append(threading.Thread(target=intera, args=(vicini, tmp, sigla)))
         [x.start() for x in fianco]
         tot = [0, 0]
         for nome, p in pezzi.items():

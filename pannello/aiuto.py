@@ -7,14 +7,14 @@ RILANCIA = """rilancia avvia. Apri il terminale in quella cartella e scrivi, su 
 TESTO = f"""<h1>Aiuto</h1>
 <section id="voce"><h2>Cosa fa da solo</h2><p>In <a href="/scrivi">Scrivi</a> rileggi il copione e tocchi «Salva e fai tutto». Poi faccio io, uno dopo l'altro:</p><ol class="istruzioni">
 <li>La voce. Prima con le chiavi Gemini gratuite; se non bastano, con quella a pagamento, sempre dentro il tetto che hai messo. Le frasi già lette non si rifanno.</li>
-<li>Le immagini: una foto o una clip gratuita per scena, controllate dall'AI se c'è una chiave Gemini gratuita. Se per una scena non trovo niente, resta la grafica animata e vado avanti.</li>
+<li>Le immagini: una foto o una clip gratuita per scena, controllate dall'AI se c'è una chiave Gemini gratuita. Se per una scena non trovo niente cerco con altre parole, poi l'oggetto del video, poi riuso un'immagine già buona di un'altra scena, tagliata diversa, e te lo dico. Se nel video non ce n'è nemmeno una mi fermo prima di montare: in cima alla pagina trovi «Attenzione, scena vuota», e la riempi con un tocco o con una foto o un video tuoi. Poi riparto da solo.</li>
 <li>Il montaggio.</li><li>Il caricamento su YouTube, privato: lo vedi solo tu.</li></ol>
 <p>La barra in cima alla pagina del video conta le letture, le ricerche e le scene finite davvero. Dove il conto non c'è resta senza percentuale.</p>
 <p>Lì mi fermo. Pubblicare su YouTube e mandare il post su Telegram lo decidi tu, ogni volta con una conferma.</p>
 <p class="nota">Se qualcosa non va mi fermo e la pagina del video dice perché. Sistemato, tocca «Riprendi»: riparto da lì. «Ferma» interrompe voce, immagini e montaggio; un caricamento già partito finisce, e resta privato. Per un video scritto prima c'è «Fai tutto» nella sua pagina.</p></section>
 <section id="musica"><h2>Mettere una musica</h2><p>La strada corta: in «Scrivi», subito sopra «Salva e fai tutto», c'è «Musica». Carichi il file lì, è scelto da solo, e parti. Oppure:</p><ol class="istruzioni"><li>In <a href="/musica">Musica</a> carica il file. In poco tempo compare fra i tuoi brani, e lo puoi ascoltare.</li>
-<li>In <a href="/scrivi">Scrivi</a>, nel foglio del video, scegli «Musica sotto» e il volume. Poi «Salva e fai tutto».</li></ol>
-<p class="nota">La musica entra e esce piano, ricomincia se è corta e si abbassa quando la voce parla. Un brano usato da un video non ancora su YouTube non si elimina.</p></section>
+<li>In <a href="/scrivi">Scrivi</a>, nel foglio del video, scegli «Musica sotto» e sposta il cursore del volume. «Ascolta voce e musica» ti fa sentire l'effetto. Poi «Salva e fai tutto».</li></ol>
+<p class="nota">La musica entra e esce piano, ricomincia se è corta e si abbassa quando la voce parla. Vuoi sempre la stessa? In Musica, «Per tutti i prossimi video»: ogni video nuovo parte con quel brano e quel volume, e in «Scrivi» lo cambi o lo togli. Un brano usato da un video non ancora su YouTube non si elimina.</p></section>
 <section id="idee"><h2>Avere idee per i prossimi video</h2><p>In <a href="/numeri#consigli">Numeri</a>, «Consigli» mostra come vanno gli ultimi video, cosa esce su YouTube sugli stessi argomenti e qualche idea scritta dall'AI, se c'è una chiave che non costa. Si rifanno da soli una volta alla settimana. «Scrivi il copione» porta l'idea nel modulo: rileggila prima di usarla.</p></section>
 <section id="togliere"><h2>Togliere un video, subito</h2><ol class="istruzioni">
 <li>Apri il video in <a href="/progetti">Progetti sul PC</a>, poi «Togliere il video».</li>

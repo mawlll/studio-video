@@ -64,6 +64,13 @@ La prima pagina, **Canale**, dice «Il canale non è collegato» finché non col
 
 Puoi rilanciare il comando quando vuoi: non cancella e non sovrascrive video, password o impostazioni. Fallo dopo ogni aggiornamento del progetto.
 
+### Dalla pagina, il primo video
+
+1. In **Scrivi** racconta di cosa parla il video. Puoi aggiungere richieste: il tono, quante scene, una frase finale che invita a iscriversi. Quelle non seguite si leggono in cima al foglio, prima di salvare. Serve un servizio AI collegato; il copione si può anche scrivere a mano, in `progetti/<nome>/video.json`.
+2. Se vuoi una musica, caricala in **Musica** o direttamente nel foglio. Il volume si regola con un cursore e «Ascolta voce e musica» fa sentire l'effetto. «Usa per tutti i prossimi video» la mette da sola in ogni video nuovo; nel foglio si cambia o si toglie.
+3. Premi «Salva e fai tutto»: voce, immagini, montaggio e caricamento privato. Senza canale collegato si ferma prima del caricamento.
+4. Se compare **«Attenzione, scena vuota»**, per quella scena non si è trovata nessuna immagine adatta. «Riempi automaticamente» cerca ancora; «Riempi manualmente» prende una tua foto (jpg, png, webp) o un tuo video (mp4, mov, webm), fino a 90 MB. Quando le scene sono piene il lavoro riparte da solo.
+
 Le altre impostazioni si scrivono nel file `.env`: sono spiegate una per una in [.env.example](.env.example).
 
 ## Comandi
@@ -134,7 +141,7 @@ Il numero sono i secondi. La registrazione parte solo quando premi Invio.
 
 1. `avvia ferma`.
 2. Fai una copia intera della cartella da un'altra parte. Contiene le tue chiavi: cancellala quando sei tranquillo.
-3. Copia i file nuovi sopra i vecchi (o `git pull`) e rilancia `avvia`. Video, progetti, password e accesso al canale non si toccano.
+3. Copia i file nuovi sopra i vecchi (o `git pull`) e rilancia `avvia`. Video, progetti, password e accesso al canale non si toccano. Il rilancio serve: prepara le cartelle nuove e ricostruisce il programma. I contenitori riavviati a mano restano quelli vecchi.
 
 Per tornare indietro: `avvia ferma`, `docker compose -f compose.pannello.yml down`, poi rimetti dalla copia **solo il programma** e rilancia `avvia`. Non rimettere `coda/`, `uscite/`, `progetti/`, `conti/`, `segreti*` e `.env`: quelli di adesso sanno cosa è già stato caricato e pubblicato, quelli vecchi no.
 
@@ -155,6 +162,8 @@ Per tornare indietro: `avvia ferma`, `docker compose -f compose.pannello.yml dow
 | Errore di rete IPv6 alla prima accensione (Linux) | IPv6 è spento nel sistema: la pagina ne ha bisogno, solo dentro il computer. Va riacceso |
 | Costruzione non riuscita | Quasi sempre è la connessione o il disco pieno: rilancia; `avvia prova` controlla il resto |
 | La dashboard rifiuta il codice | Ogni codice vale una volta sola: aspetta il successivo. Controlla che l'ora del telefono sia automatica |
+| «Attenzione, scena vuota» | Nella pagina del video premi «Riempi automaticamente», oppure «Riempi manualmente» e scegli una tua foto o un tuo video |
+| Una foto dell'iPhone viene rifiutata (HEIC) | Impostazioni, Fotocamera, Formati, **Più compatibile**; per una foto già fatta basta mandarne uno screenshot |
 | Password dimenticata | `avvia password` |
 | Non riesco a scrivere in una cartella (Linux) | Lancia il comando `sudo chown ...` che il programma ti mostra |
 

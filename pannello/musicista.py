@@ -1,9 +1,10 @@
 """La libreria della musica, lato montatore: senza rete ne' segreti. Prende quello che la pagina lascia in coda/musica/, lo apre SOLO qui, lo rifa' da capo (AAC, volume pari, niente
 copertine ne' etichette) e lo mette in musica/<impronta>.m4a con accanto <impronta>.json. Gira in un filo suo: un brano non aspetta un montaggio.
-Richieste, elenco chiuso: <id>.json {"cosa": "aggiungi" | "nome" | "elimina", "titolo", "brano"}; per «aggiungi» il file e' <id>.audio, gia' intero quando arriva il json.
+Richieste, elenco chiuso: <id>.json {"cosa": "aggiungi" | "nome" | "elimina" | "predefinito" | "togli_predefinito", "titolo", "brano", "volume"}; per «aggiungi» il file e' <id>.audio, gia' intero quando arriva il json.
 Esiti in musica/esiti.json, gli ultimi trenta."""
 import hashlib, json, os, shutil, signal, subprocess, threading, time
 import canale_comune as cc
+import comune
 from avvisi import log
 from comune import ARRIVI, BRANO, BRANI_MASSIMO, MUSICA, MUSICA_MASSIMO, MUSICA_PESO, NOME, PROGETTI, RICHIESTA, USCITE, Rotto, apri, brani, leggi_json, pulisci, scrivi_json
 
@@ -15,11 +16,11 @@ class No(Exception):
     """Testo da mostrare."""
 
 
-def _lancia(argomenti, fd):
+def _lancia(argomenti, fd, tempo=None):
     """ffmpeg o ffprobe sul file gia' aperto. Fermato da solo, coi figli, se ci mette troppo."""
     p = subprocess.Popen(argomenti, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(fd,), start_new_session=True)
     try:
-        fuori = p.communicate(timeout=TEMPO)[0]
+        fuori = p.communicate(timeout=tempo or TEMPO)[0]
         return p.returncode, fuori
     except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGKILL); p.wait()
@@ -80,10 +81,13 @@ def usato(n):
 def esegui(qui, i, d):
     cosa, titolo, n = d.get("cosa"), d.get("titolo"), d.get("brano")
     titolo = pulisci(titolo, 80) if isinstance(titolo, str) else ""
-    if set(d) - {"cosa", "titolo", "brano"} or cosa not in ("aggiungi", "nome", "elimina"):
+    if set(d) - {"cosa", "titolo", "brano", "volume"} or cosa not in ("aggiungi", "nome", "elimina", "predefinito", "togli_predefinito"):
         raise No("Richiesta non valida.")
     if cosa == "aggiungi":
         return _aggiungi(qui, i, titolo)
+    if cosa == "togli_predefinito":
+        (MUSICA / "predefinito.json").unlink(missing_ok=True)
+        return "Tolto il brano predefinito: i prossimi video partono senza musica."
     b = brani().get(n) if isinstance(n, str) and BRANO.fullmatch(n) else None
     if not b:
         raise No("Questo brano non c'è più.")
@@ -92,10 +96,18 @@ def esegui(qui, i, d):
             raise No("Scrivi un titolo.")
         scrivi_json(MUSICA / f"{n}.json", {k: b[k] for k in ("secondi", "aggiunto")} | {"titolo": titolo}, 3)
         return f"Ora si chiama «{titolo}»."
+    if cosa == "predefinito":
+        if not comune.volume_del_cursore(d.get("volume")):
+            raise No("Volume non valido: ricarica la pagina.")
+        scrivi_json(MUSICA / "predefinito.json", {"brano": n, "volume": d["volume"], "titolo": b["titolo"]}, 3)
+        return f"«{b['titolo']}» è il brano di tutti i prossimi video."
     if u := usato(n):
         raise No(f"Lo usa «{u[0]}»{f' e altri {len(u) - 1}' if len(u) > 1 else ''}, non ancora su YouTube: prima scegli un'altra musica lì.")
+    era = comune.predefinito()
+    if era := era if era and era["brano"] == n else None:      # prima questo: ricaricare lo stesso file non lo rimette da solo
+        scrivi_json(MUSICA / "predefinito.json", era | {"brano": ""}, 3)
     (MUSICA / f"{n}.json").unlink(missing_ok=True); (MUSICA / f"{n}.m4a").unlink(missing_ok=True)
-    return f"«{b['titolo']}» eliminato."
+    return f"«{b['titolo']}» eliminato." + (" Era il predefinito: i prossimi video partono senza musica." if era else "")
 
 
 def giro():

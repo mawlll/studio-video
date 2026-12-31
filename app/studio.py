@@ -106,14 +106,14 @@ Format: Layer, Start, End, Style, Text
 """ + "".join(f"Dialogue: 0,{t(a)},{t(b)},S,{pulito(r)}\n" for a, b, r in srt), "utf-8")
 
 
-def consegna(tmp, out, d, desc, sec, muto):
+def consegna(tmp, out, d, desc, sec, muto, vuote=None):
     """Uscite tutte nuove o tutte vecchie: scheda.json via per prima e rimessa per ultima (senza, non si carica)."""
     if (out / "caricamento_in_corso").exists():
         raise Errore("caricamento su YouTube in corso o rimasto a meta' (caricamento_in_corso): non si rimonta adesso")
     (out / "scheda.json").unlink(missing_ok=True)
     for n in ("video.mp4", "miniatura.jpg", "sottotitoli.srt"):
         Path(tmp, n).replace(out / n)
-    scheda(out, d, desc, sec, muto)
+    scheda(out, d, desc, sec, muto, vuote)
     if (out / "caricato.json").exists():
         print("ATTENZIONE: su YouTube c'e' ancora la versione di prima")
 
@@ -299,11 +299,12 @@ def col_logo(n, sotto, W, H):
             f"{sotto}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[f];[f][l]overlay=x={round(x * W / 1080)}:y={round(y * H / 1920)},format=yuv420p[v]")
 
 
-def scheda(out, d, desc, sec, muto):
+def scheda(out, d, desc, sec, muto, vuote=None):
+    """vuote: le scene senza immagine cosi' come sono nel video; None = questo video non ha foto dietro le scene."""
     (out / "scheda.json").write_text(json.dumps({
         "titolo": d["titolo"], "descrizione": desc, "tag": d.get("tag", []), "categoria": str(d.get("categoria", "28")),
         "lingua": d.get("lingua", "it"), "per_bambini": bool(d.get("per_bambini", False)),
-        "secondi": sec, "muto": muto}, ensure_ascii=False, indent=1), "utf-8")
+        "secondi": sec, "muto": muto} | ({} if vuote is None else {"vuote": vuote}), ensure_ascii=False, indent=1), "utf-8")
 
 
 def monta(nome, muto=False):
@@ -452,7 +453,7 @@ def monta(nome, muto=False):
         ff(*ent, "-filter_complex", au, "-map", "[v]" if brucia or marchio else "0:v", "-map", "[a]",
            *(["-c:v", "libx264", "-preset", "medium", "-crf", "19", *COLORE] if brucia or marchio else ["-c:v", "copy"]),
            "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-t", tot / FPS, "-movflags", "+faststart", f"{tmp}/video.mp4")
-        consegna(tmp, out, d, desc, tot / FPS, muto)
+        consegna(tmp, out, d, desc, tot / FPS, muto, vivo.vuote() if vivo else None)
     for a in avvisi:
         print("ATTENZIONE:", a)
     print(f"fatto: uscite/{nome}/video.mp4  {W}x{H}  {tot/FPS:.1f}s")

@@ -30,14 +30,14 @@ from canale_comune import AZIONI_CANALE
 from catena import Catena, chiedi
 from comando import lancia, occupa, parti
 from corsia import Corsia
-from comune import (AZIONI, DAL_CESTINO, DA_SOLO, ESITI, FERMABILI, LETTURE, MONTAGGIO, NOME, OGNI, IDVIDEO, MODI, PUBBLICATO, RICHIESTA, RICHIESTE, SCADE, URGENTI, USCITE, Rotto, battito, blocco,
-                    elementi, immagini, leggi_json, presto, pubblicato, pulisci, scrivi_json, ultimo_incerto)
+from comune import (AZIONI, CON_VUOTE, DAL_CESTINO, DA_SOLO, ESITI, FERMABILI, LETTURE, MONTAGGIO, NOME, OGNI, IDVIDEO, MODI, PUBBLICATO, RICHIESTA, RICHIESTE, SCADE, URGENTI, USCITE, Rotto, battito, blocco,
+                    elementi, immagini, leggi_json, presto, pubblicato, pulisci, quali, scene_da_cambiare, scrivi_json, serve_si, ultimo_incerto)
 
 TEMPO = {"voce": 5400, "immagini": 2400, "monta": 5460, "carica": 4 * 3600, "completa": 1800, "pubblica": 300, "programma": 300, "telegram": 180, "privato": 90, "sostituisci": 300, "togli": 60, "stati": 60, "statistiche": 120, "consigli": 900}
 CORTE = {"pubblica", "programma", "sostituisci", "telegram", "canale_modifica", "canale_ripristina", *cestino.FA}
 TUTTE = AZIONI | LETTURE
 COMANDO = {
-    "immagini": lambda e: ["immagini.py", e["nome"], *(["--cambia", str(e["scena"])] if e.get("scena") else [])],
+    "immagini": lambda e: ["immagini.py", e["nome"], *(["--metti", str(e["scena"]), e["materiale"]] if e.get("materiale") else ["--cambia", str(e["scena"])] if e.get("scena") else ["--vuote"] if e.get("solo_vuote") else [])],
     "voce": lambda e: ["voce.py", e["nome"]],
     "carica": lambda e: ["youtube.py", "carica", e["nome"]],
     "completa": lambda e: ["youtube.py", "completa", e["nome"]],
@@ -294,10 +294,19 @@ def giudica(azione, chiave, codice, righe):
     if azione == "immagini" and codice == 0:
         avvisi, scelte = [r for r in righe if r.startswith("ATTENZIONE")], immagini(chiave)
         n, cieche = sum(v.get("tipo") in ("foto", "clip") for v in scelte.values()), sum(v.get("controllata") is False for v in scelte.values())
-        testo = f"Scene con foto o clip: {n} su {len(scelte)}, le altre con la grafica animata." if n < len(scelte) else "Tutte le scene hanno una foto o una clip."
+        doppie = sorted(i for i, v in scelte.items() if v.get("ripetuta"))
+        if vuote := e["vuote"] if e else []:
+            testo = f"Attenzione, scena vuota: {quali(vuote)}. Scene con foto o clip: {n} su {len(scelte)}."
+        elif e and n < len(e["scene_foto"]):             # le altre non sono ancora state cercate
+            testo = f"Scene con foto o clip: {n} su {len(e['scene_foto'])}."
+        else:
+            testo = "Tutte le scene hanno una foto o una clip."
+        testo += f" {'La scena' if len(doppie) == 1 else 'Le scene'} {', '.join(map(str, doppie))}: immagine ripetuta da un'altra, tagliata diversa. La puoi cambiare." if doppie else ""
         testo += f" Non controllate dall'AI: {cieche}." if cieche else ""
+        testo += " Una foto o un video tuoi non hanno più la loro scena nel copione nuovo: non li uso, il file resta sul PC." if any("non hanno più la loro scena" in r for r in avvisi) else ""
+        testo += f" Hai cambiato il testo dove c'è una cosa tua (scena {', '.join(map(str, e['da_confermare']))}): controlla che vada ancora bene." if e and e["da_confermare"] else ""
         if any("resta l'immagine di prima" in r for r in avvisi):
-            testo = "I siti delle immagini non rispondono: resta quella di prima. Riprova fra poco."
+            testo = "I siti delle immagini non rispondono: resta quella di prima. Riprova fra poco." if any("le fonti non rispondono" in r for r in avvisi) else "Non trovo altro di adatto: resta l'immagine di prima. Puoi metterne una tua."
         return "avvisi" if avvisi else "fatto", testo
     if azione in URGENTI:
         return {"privato": esito_privato, "togli": esito_togli}[azione](e, codice, righe)
@@ -307,6 +316,11 @@ def giudica(azione, chiave, codice, righe):
                          "pubblica": e["stato"] == "pubblico", "telegram": bool(e["telegram"])}[azione]
     if fatto:
         avvisi = [r for r in righe if r.startswith("ATTENZIONE")]
+        if azione == "monta" and not codice:
+            if e["vuote"]:
+                return "avvisi", f"Montato, ma attenzione, scena vuota: {quali(e['vuote'])}. Riempila prima di caricarlo." if len(e["vuote"]) == 1 else f"Montato, ma attenzione, scene vuote: {quali(e['vuote'])}. Riempile prima di caricarlo."
+            if cambi := re.findall(r"^ATTENZIONE: scena (\d{1,3}): .*, uso quella della scena (\d{1,3})\.", "\n".join(avvisi), re.M):
+                return "avvisi", "Montato. " + " ".join(f"La scena {a} aveva un'immagine che non si apre: ho usato quella della scena {b}." for a, b in cambi[:4]) + " Guardala prima di pubblicare."
         if codice or avvisi:
             return "avvisi", spiega(avvisi or righe, "Fatto, ma con qualcosa da guardare.")
         return "fatto", {"monta": "Montato.", "carica": "Caricato, privato.", "completa": "Copertina e sottotitoli a posto.",
@@ -314,6 +328,8 @@ def giudica(azione, chiave, codice, righe):
     niente = azione == "carica" and not os.path.lexists(USCITE / chiave / "caricamento_in_corso")     # l'invio non e' mai partito
     if azione in ("immagini", "monta", "completa") or niente or certo(codice, righe):
         ultima = next((r for r in reversed(righe) if CERTO.search(r)), "")
+        if ultima.startswith("ERRORE: materiale: "):     # la foto o il video caricati a mano: il motivo e' gia' scritto per chi legge
+            return "errore", pulisci(ultima[19:], 300)
         base = {"monta": "Il montaggio non è riuscito.", "immagini": "La ricerca delle immagini non è riuscita.", "carica": "Il caricamento non è riuscito."}.get(azione, "Non riuscito.")
         if azione in ("monta", "immagini"):
             base += detto(ultima)
@@ -600,16 +616,18 @@ def una(reg, i, d, uno):
     if azione_di(d) in AZIONI_CANALE:
         return reg.canale.prendi(f, i, d, reg, uno)
     azione, chiave, quando = d.get("azione"), d.get("oggetto"), d.get("quando")
-    scena, cambio = d.get("scena"), {k: d[k] for k in ("vecchio", "modo", "data") if k in d}
+    scena, cambio, materiale, vuote = d.get("scena"), {k: d[k] for k in ("vecchio", "modo", "data") if k in d}, d.get("materiale"), d.get("vuote")
     if azione == "sostituisci":
         buono = set(cambio) == {"vecchio", "modo"} and isinstance(cambio["vecchio"], str) and IDVIDEO.fullmatch(cambio["vecchio"]) and cambio["modo"] in MODI
     elif azione == "programma":
         buono = set(cambio) == {"data"} and isinstance(cambio["data"], str) and DATA.fullmatch(cambio["data"])
     else:
         buono = not cambio
+    buono = buono and ("vuote" not in d or vuote is True and azione in ("immagini", *CON_VUOTE) and not (azione == "immagini" and scena)) and (
+        "materiale" not in d or azione == "immagini" and scena and isinstance(materiale, str) and RICHIESTA.fullmatch(materiale))
     if not buono:
         azione = None                                    # richiesta di forma sbagliata
-    forma = set(d) - {"scena", "vecchio", "modo", "data"} == {"azione", "oggetto", "quando", "guardato"} and ("scena" not in d or azione == "immagini" and type(scena) is int and 1 <= scena <= 999) and isinstance(azione, str) and isinstance(chiave, str) and type(quando) in (int, float)
+    forma = set(d) - {"scena", "vecchio", "modo", "data", "materiale", "vuote"} == {"azione", "oggetto", "quando", "guardato"} and ("scena" not in d or azione == "immagini" and type(scena) is int and 1 <= scena <= 999) and isinstance(azione, str) and isinstance(chiave, str) and type(quando) in (int, float)
     lettura = forma and azione in LETTURE and chiave == ""
     giusta = lettura or forma and azione in AZIONI and all(NOME.fullmatch(x) for x in chiave.split(".")) and chiave.count(".") <= 1
     spento = False
@@ -617,7 +635,9 @@ def una(reg, i, d, uno):
         spento = not montatore_pronto(reg)
     e, esito = {"titolo": "", "nome": "", "chiave": ""} if lettura else (comune.cestino() if azione in DAL_CESTINO else elementi()).get(chiave) if giusta else None, None
     if e and scena:
-        e = e | {"scena": scena} if scena in dict(e["sfondi"]) else None
+        e = e | {"scena": scena, "materiale": materiale} if scena in scene_da_cambiare(e) else None
+    elif e and azione == "immagini" and (vuote or e["id"]):
+        e = e | {"solo_vuote": True}
     if e and azione == "sostituisci":
         e = e | cambio | {"giro": i} if e["id"] != cambio["vecchio"] and conosciuto(e, cambio["vecchio"]) else None
     elif e and cambio:
@@ -631,7 +651,7 @@ def una(reg, i, d, uno):
         nuova = False
     # dietro un lavoro lungo si puo' aspettare ore: «Fai tutto» e i suoi passi non scadono, se chiesti a questo operaio e non prima di una riaccensione
     aspettata = giusta and quando >= ACCESO and (azione == "tutto" or azione in DA_SOLO and reg.catena.sua(chiave, i))
-    fresca = giusta and quando <= time.time() + 60 and (aspettata or time.time() - SCADE <= quando)       # confronto diretto: regge anche numeri enormi
+    fresca = giusta and quando <= time.time() + 60 and (aspettata or time.time() - (86400 if materiale and quando >= ACCESO else SCADE) <= quando)       # confronto diretto: regge anche numeri enormi
     if not e:
         perche = "Richiesta non valida."
         azione, chiave = (azione, chiave) if giusta else ("", "")
@@ -644,6 +664,8 @@ def una(reg, i, d, uno):
     else:
         perche = blocco(azione, e) or (SPENTO if spento else "Fra i file di questo video c'è un collegamento: va guardato dal PC."
                                        if azione in ("carica", "completa", "pubblica", "programma", "sostituisci") and collegamenti(chiave) else None)
+        if not perche and serve_si(azione, e, cambio) and vuote is not True:
+            perche = f"Attenzione, scena vuota: {quali(e['vuote'])}. Riempila, o conferma che va bene così." if e["vuote"] else "Su YouTube c'è ancora la versione con la scena vuota: conferma che va bene così."
         if any(azione in CONTRO.get(v["azione"], ()) and v["oggetto"] == chiave and v["id"] > i and v["stato"] != "rifiutata" for v in reg.voci):
             perche = ANNULLATA[azione == "tutto"]        # senno' lo rimetterebbe fuori
         if azione == "sostituisci" and cambio["modo"] == "cancella" and not perche and not posto_per_cancellare(cambio["vecchio"], i):
@@ -670,7 +692,7 @@ def una(reg, i, d, uno):
         if azione == "tutto" and not perche:
             perche = reg.catena.avvia(chiave, quando)
             esito = "fatto", "Partito: voce, immagini, montaggio e caricamento privato."
-        v = reg.nuova(id=i, azione=azione, oggetto=chiave, titolo=e["titolo"][:200] if e else "", **({"scena": scena} if e and scena else {}), **(cambio if e else {}),
+        v = reg.nuova(id=i, azione=azione, oggetto=chiave, titolo=e["titolo"][:200] if e else "", **({"scena": scena} if e and scena else {}), **({"materiale": True} if e and materiale else {}), **(cambio if e else {}),
                       **({"stato": "rifiutata", "testo": perche} if perche else {"stato": esito[0], "testo": esito[1]} if esito else
                          {"punti": TUTTE[azione][1], "caricamenti": TUTTE[azione][2]}))
     except OSError:

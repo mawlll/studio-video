@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from avvisi import log, prepara
 from comando import lancia, occupa
-import musicista
+import fotografo, musicista
 from comune import MONTAGGIO, NOME, RICHIESTA, Rotto, leggi_json, scrivi_json
 
 LAVORO, ESITO, TEMPO = MONTAGGIO / "lavoro.json", MONTAGGIO / "esito.json", 5400
@@ -94,6 +94,7 @@ def main():
     if d and d.get("finito") is not True and isinstance(fatto, str):
         consegna(fatto)                                  # era a meta' quando ci si e' spenti: non riparte da solo
     musicista.avvia(fine)
+    fotografo.avvia(fine)
     log.info("montatore pronto, processori %d" % len(os.sched_getaffinity(0)))
     while not fine.is_set():
         batti()

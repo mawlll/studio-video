@@ -792,7 +792,7 @@ def fuori(io=__file__):
             else:
                 pezzi[x] = parte(x, PAGINA if x in ("pagine", "pagina", "conto") else STUDIO, "--network", "none")
         for nome, p in pezzi.items():
-            o = p.communicate(timeout=240)[0]
+            o = p.communicate(timeout=int(os.environ.get("TEMPO", 480)))[0]
             u = re.fullmatch(r"(\d+)/(\d+) verdi", o.strip().splitlines()[-1] if o.strip() else "")
             print(f"{nome}: {u[0] if u else 'NON FINITO'}")
             if p.returncode or not u:
