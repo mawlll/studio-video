@@ -50,7 +50,7 @@ COMUNI = {"tipo", "voce", "audio", "secondi", "capitolo"}
 CHIAVI = {"titolo": {"titolo", "sotto", "figura", "cerca", "cerca_it"}, "elenco": {"titolo", "punti", "figura", "quando", "cerca", "cerca_it"}, "codice": {"titolo", "codice", "figura"},
           "clip": {"file", "scritta", "da", "a", "velocita", "copri"}, "immagine": {"file", "scritta", "copri"}, "battuta": {"da"}}
 TESTATA = {"formato", "lingua", "titolo", "descrizione", "tag", "categoria", "colore", "voce", "musica", "volume_musica", "miniatura",
-           "sottotitoli_video", "per_bambini", "scene", "sopra", "volume_originale", "fermo", "stile", "movimento", "logo", "immagini", "titolo_video"}
+           "sottotitoli_video", "per_bambini", "scene", "sopra", "volume_originale", "fermo", "stile", "movimento", "logo", "immagini", "titolo_video", "invito"}
 
 
 LIBRERIA = re.compile(r"libreria:[0-9a-f]{16}")          # musica scelta dalla libreria della dashboard, non un file del progetto
@@ -184,7 +184,7 @@ def leggi(nome):
             _testo(x, f"miniatura {k}", 200)
         if "file" in d["miniatura"]:
             immagine(interno(base, d["miniatura"]["file"]))
-    for k in ("movimento", "per_bambini", "sottotitoli_video", "logo", "immagini", "titolo_video"):
+    for k in ("movimento", "per_bambini", "sottotitoli_video", "logo", "immagini", "titolo_video", "invito"):
         if not isinstance(d.get(k, False), bool):
             raise Errore(f"{k}: true oppure false")
     if d.get("stile") and interno(base, d["stile"]).suffix.lower() != ".css":

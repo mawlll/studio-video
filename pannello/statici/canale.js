@@ -121,6 +121,7 @@
       try { localStorage.setItem(chiave, serie({ testi, ora: Date.now(), via: scritto.dataset.bozza, titolo: testi.titolo || (testi.argomento || "").slice(0, 60), ...(mandata ? { mandata } : {}) })); } catch { }
     };
     const b = leggi(chiave);
+    if (b && "invito" in prima && !("invito" in b.testi)) b.testi = Object.assign(Object.fromEntries(Object.keys(prima).filter(k => k === "invito" || k in b.testi).map(k => [k, prima[k]])), b.testi);      // bozza di prima che ci fosse la casella: resta accesa
     if ("rimesso" in scritto.dataset) salva();
     else if (b && serie(b.testi) !== serie(prima)) {
       const stessi = serie(Object.keys(b.testi)) === serie(Object.keys(prima)), q = el("div", "", { className: "bozza" });

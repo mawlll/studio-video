@@ -356,12 +356,14 @@ main>.totali+.video{margin-top:24px}
 .grafico text{font:400 13px Testo,sans-serif;fill:var(--spento)}
 .grafico .tacca{text-anchor:end;font-variant-numeric:tabular-nums}
 .grafico .sotto{text-anchor:middle}
+.grafico .sotto.bordo{text-anchor:end}
 .grafico text.cima{text-anchor:middle;font-weight:600;fill:var(--nero)}
 .grafico .riga{stroke:#e9e7e0}
 .grafico .asse{stroke:#bdb9ad}
 .colonna{fill:var(--barra)}
-/* la coda: non e' un giorno */
+/* giorni stimati */
 .colonna.conto{fill:var(--vuoto);stroke:var(--barra);stroke-width:1.5;stroke-dasharray:3 2}
+.graffa{fill:none;stroke:var(--spento)}
 .uscita{fill:var(--blu)}
 .tocca{fill:transparent}
 .voce.scelta .tocca{fill:rgb(27 26 23/.06)}

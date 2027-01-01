@@ -12,7 +12,7 @@ from comune import AZIONI_AI, ESITI, ESITI_AI, IDCHIAVE, PESO_AI, RICHIESTA, RIC
 AMBIENTE = ("SEGRETI", "COLLEGAMENTI", "TG_FILE", "OLLAMA_URL", "OLLAMA_MODELLO", "LOCALI", "FUSO", "TG_CANALE", "TETTO_MASSIMO_GIORNO", "TETTO_MASSIMO_MESE",
             "GEMINI_API_KEY", "GEMINI_API_KEY_PAGAMENTO", "GEMINI_TETTO_GIORNO", "CLAUDE_CODA", "GEMINI_CODA", "CODEX_CODA")
 CAMPI = {"aggiungi": {"servizio", "nome", "tipo", "busta", "tetto_giorno", "tetto_mese", "predefinita", "voce"}, "modifica": {"nome", "tipo", "tetto_giorno", "tetto_mese", "predefinita", "voce"},
-         "scollega": set(), "prova": set(), "modelli": set(), "scrivi": {"id", "modello", "compito", "dati"}, "salva": {"nome", "video", "base", "sopra", "parti"}, "fonte": {"fonte", "accesa"}}
+         "scollega": set(), "prova": set(), "modelli": set(), "scrivi": {"id", "modello", "compito", "dati"}, "salva": {"nome", "video", "base", "sopra", "invito", "parti"}, "fonte": {"fonte", "accesa"}}
 TEMPO, TEMPO_TESTI = 120, 3000                           # testi: due richieste lente, fino a 15 minuti l'una
 TIENI, TIENI_TESTI, OGNI = 300, 40, 300
 QUADRO = ESITI / "collegamenti.json"

@@ -534,9 +534,10 @@ chiavi.fonte("openverse", True)
 
 # ---- AI: il campo nuovo ----
 S = {"detto": "parola " * 24, "forma": "titolo", "scritta": "A", "testi": ["b"], "vista": "moka pot, <script>, coffee cup, quattro", "vista_it": "caffettiera"}
+FIN = S | {"detto": "Metti mi piace e iscriviti al canale: la tua moka ti aspetta.", "scritta": "Iscriviti"}      # l'invito finale e' di serie
 sistema, _, schema, _, fatto = ai._copione({"argomento": "la moka", "formato": "short", "secondi": 40})
-r, difetti, _ = fatto({"titolo": "A", "descrizione": "B", "tag": ["c"], "scene": [S] * 4}); ok(f"«cerca» dall'AI {r['video']['scene'][0].get('cerca')}", not difetti and r["video"]["scene"][0]["cerca"].startswith("moka pot, ") and "<" not in r["video"]["scene"][0]["cerca"] and r["video"]["scene"][0]["cerca_it"] == "caffettiera")
-x = {"titolo": "A", "descrizione": "B", "tag": ["c"] * 3, "scene": [{k: v for k, v in S.items() if "vista" not in k} for _ in range(4)]}
+r, difetti, _ = fatto({"titolo": "A", "descrizione": "B", "tag": ["c"], "scene": [S] * 4 + [FIN]}); ok(f"«cerca» dall'AI {r['video']['scene'][0].get('cerca')}", not difetti and r["video"]["scene"][0]["cerca"].startswith("moka pot, ") and "<" not in r["video"]["scene"][0]["cerca"] and r["video"]["scene"][0]["cerca_it"] == "caffettiera")
+x = {"titolo": "A", "descrizione": "B", "tag": ["c"] * 3, "scene": [{k: v for k, v in s.items() if "vista" not in k} for s in [S] * 4 + [FIN]]}
 ok("un modello che lo dimentica va bene lo stesso", not ai._forma(x, schema) and not fatto(x)[1] and "cerca" not in fatto(x)[0]["video"]["scene"][0])
 bozza.salva("dalla_bozza", {"titolo": "A", "formato": "short", "scene": [{"tipo": "titolo", "titolo": "A", "voce": "b", "cerca": "moka pot", "cerca_it": ""}]}); ok("si salva da «Scrivi»", json.loads((T / "p/dalla_bozza/video.json").read_text())["scene"][0]["cerca"] == "moka pot")
 

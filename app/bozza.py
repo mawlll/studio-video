@@ -1,9 +1,10 @@
 """Salva un testo scritto nella dashboard come progetti/<nome>/video.json. Lo lancia l'operaio, una riga JSON in uscita come ai.py.
 
-  python bozza.py < {"nome", "video", "base"?, "sopra"?}
+  python bozza.py < {"nome", "video", "base"?, "sopra"?, "invito"?}
       video   titolo, descrizione, tag, lingua, formato, scene: solo testi; titolo_video: si' o no; musica: solo della libreria, "" = nessuna. Niente percorsi, niente stili: quelli restano del progetto di partenza
       base    progetto da cui si parte: scene uguali per numero e tipo, cambiano solo i testi
       sopra   true = l'utente ha confermato di sostituire «nome»; il file di prima resta accanto, con data e ora nel nome
+      invito  true = se in fondo manca «iscriviti e metti mi piace», si aggiunge una scena; false = video senza; assente = non si tocca niente
 
 Mai i file del progetto (riprese, musica): qui non si aprono, li controlla il montaggio, che non ha rete ne' segreti."""
 import json, os, re, shutil, sys
@@ -85,6 +86,72 @@ def _controlla(d):
         raise Fermo("dati", "Non si può salvare così: " + difetti[0])
 
 
+def _rinnova(s, d, lingua):
+    """Il testo fisso dell'invito, messo dal programma, col titolo di adesso e nella lingua di adesso. True = era rimasto indietro. Un testo scritto da una persona o dall'AI non si tocca."""
+    di, (lunga, breve, scritta, sotto), prima = ai._argomento(d), ai.testi_invito(lingua), dict(s)
+    for l, b, t, u in ai.INVITI.values():
+        uguale = lambda modello, x: re.fullmatch(re.escape(modello).replace(re.escape("{}"), "(.+)"), x or "", re.S)
+        for q in range(3):
+            if uguale(l[q], s.get("voce")):
+                s["voce"] = lunga[q].format(di) if di else breve[q]
+            if s.get("titolo") == t[q]:
+                s["titolo"] = scritta[q]
+        if uguale(u, s.get("sotto")):
+            s["sotto"] = sotto.format(di) if di else ""
+    return s != prima
+
+
+def finale(d, invito, casa, prima=None):
+    """La casella «Invito finale» della pagina. Avvisi da mostrare; mai una modifica che non si dica. prima = il progetto di partenza."""
+    scene, lingua = d["scene"], d.get("lingua") or "it"
+    if type(invito) is not bool or d.get("sopra") or any(s.get("audio") for s in scene):      # il video ha gia' il suo audio: niente voce sopra
+        return []
+    if not invito:
+        d["invito"] = False                              # si ricorda: la casella resta spenta anche la prossima volta
+        u, avvisi = scene[-1], []
+        if len(scene) > 1 and ai.solo_invito(u, d):
+            scene.pop()
+            avvisi = [f"Invito finale spento: ho tolto l'ultima scena, che era solo quello. Diceva: «{u.get('voce') or ai.scritto(u)}»"]
+        if restano := [str(i) for i, s in enumerate(scene, 1) if any(ai.invita(s))]:
+            avvisi.append(f"La casella «Invito finale» è spenta, ma {'nella scena' if len(restano) == 1 else 'nelle scene'} {', '.join(restano)} si invita ancora a iscriversi o a mettere mi piace. Tolgo da solo soltanto un'ultima scena che dice quello e basta: se non lo vuoi, cancella tu la frase.")
+        return avvisi
+    d.pop("invito", None)
+    if not any((s.get("voce") or "").strip() for s in scene):
+        return ["Questo video non ha voce: l'invito finale non l'ho aggiunto."]
+    dura = lambda: sum(len((s.get("voce") or "").split()) for s in scene) / ai.AL_SECONDO
+    if c := next((i for i in range(len(scene), max(0, len(scene) - 2), -1) if any(ai.invito_di(scene[i - 1], lingua))), None):
+        s, avvisi = scene[c - 1], []
+        di, era = ai._argomento(d), ai._argomento(prima or {})
+        if ai.testi_invito(lingua) and _rinnova(s, d, lingua):
+            if d.get("formato") == "short" and dura() > 180:
+                s["voce"] = ai.testi_invito(lingua)[1][0]
+            avvisi.append(f"L'invito finale c'era già, nella scena {c}, ma col titolo o la lingua di prima: l'ho aggiornato. Adesso dice: «{s.get('voce') or ''}»")
+        else:
+            solo = {(True, False): " Chiede solo di iscriversi: se vuoi anche il mi piace, scrivilo lì.", (False, True): " Chiede solo il mi piace: se vuoi anche l'iscrizione, scrivila lì."}.get(ai.invito_di(s, lingua), "")
+            avvisi.append(f"L'invito finale c'era già, nella scena {c}: l'ho lasciato com'è.{solo}")
+        detto = f"{s.get('voce') or ''} {ai.scritto(s)}"
+        citati = [x for x in re.findall(r"(?:v[ií]d[eé]o|piaciuto|enjoy|gustado|gefallen)\s*[«“„]\s*([^»”“]+?)\s*[»”“]", detto, re.I) + ([era] if era and era in detto else []) if di and x.lower() not in (di.lower(), str(d.get("titolo")).lower()) and x.lower() not in di.lower()]
+        if citati:
+            avvisi.append(f"Attenzione: l'invito nomina «{citati[0]}», ma adesso il titolo è «{d.get('titolo')}». Correggilo nella scena {c}.")
+        if c < len(scene):                               # dopo l'invito ce n'e' un'altra: il video non chiude piu' con quello
+            if prima is None and ai.solo_invito(s, d):   # progetto nuovo: nessuna immagine gia' scelta per numero di scena
+                scene.append(scene.pop(c - 1))
+                avvisi.append(f"Dopo l'invito c'era un'altra scena: l'ho spostato in fondo, adesso è la scena {len(scene)}.")
+            else:
+                avvisi.append(f"L'invito non è più in fondo: dopo c'è la scena {len(scene)}. Per chiudere con l'invito, scambia i testi delle scene {c} e {len(scene)}.")
+        return avvisi
+    if not ai.testi_invito(lingua):
+        return ["In questa lingua non so scrivere l'invito finale: se manca, aggiungilo tu nell'ultima scena."]
+    durava = dura()
+    ai.chiudi(scene, lingua, d, corto=d.get("formato") == "short")
+    if d.get("formato") == "short" and durava <= 180 < dura():
+        raise Fermo("dati", "Con l'invito finale lo Short passa i 3 minuti, e YouTube non lo tratta più come Short: accorcia una scena, o spegni «Invito finale».")
+    if not any(scene[-1].get(k) for k in ("cerca", "cerca_it")) and sfondi.attivo(casa, d):      # niente parole da copiare: l'argomento del video, mai «iscriviti»
+        if x := sfondi.elenco((d.get("tag") or [""])[0]) or sfondi.elenco(" ".join(sfondi.parole(d.get("titolo") or "")[:3])):
+            scene[-1]["cerca" if lingua.startswith("en") else "cerca_it"] = x[0]
+    return [f"Ho aggiunto l'invito finale, scena {len(scene)}: «{scene[-1]['voce']}» Per cambiarla tocca «Continua a correggere»."]
+
+
 def _porta_immagini(da, a):
     """Una versione nuova parte con le immagini gia' scelte, comprese quelle caricate a mano: senza, il materiale di chi fa il video resterebbe nel progetto vecchio. Il passo delle immagini
     riguarda solo le scene cambiate. Se non riesce non e' un guaio: si cercano da capo."""
@@ -107,7 +174,7 @@ def _porta_immagini(da, a):
         shutil.rmtree(a / f".{sfondi.CARTELLA}.part", ignore_errors=True)
 
 
-def salva(nome, video, base=None, sopra=False):
+def salva(nome, video, base=None, sopra=False, invito=None):
     if not isinstance(nome, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,60}", nome):
         raise Fermo("dati", "Nome del progetto: lettere minuscole senza accenti, numeri, _ e -, senza spazi.")
     prima = None
@@ -122,6 +189,7 @@ def salva(nome, video, base=None, sopra=False):
     d, avvisi = unisci(prima, video)
     if base not in (None, nome) and _file(d):
         raise Fermo("file", "Questo progetto usa riprese, musica o immagini sue: il testo si può salvare solo dentro lo stesso progetto.")
+    avvisi += finale(d, invito, progetto.cartella(base or nome), prima)
     _controlla(d)
     casa, u = progetto.PROGETTI / nome, progetto.USCITE / nome
     if casa.is_symlink() or any(os.path.lexists(u / x) for x in ("caricato.json", "caricamento_in_corso")):
@@ -157,9 +225,9 @@ def salva(nome, video, base=None, sopra=False):
 def main():
     try:
         d = json.loads(sys.stdin.buffer.read(400_001))
-        if not isinstance(d, dict) or set(d) - {"nome", "video", "base", "sopra"}:
+        if not isinstance(d, dict) or set(d) - {"nome", "video", "base", "sopra", "invito"}:
             raise ValueError
-        r = {"ok": True} | salva(d.get("nome"), d.get("video"), d.get("base"), d.get("sopra", False))
+        r = {"ok": True} | salva(d.get("nome"), d.get("video"), d.get("base"), d.get("sopra", False), d.get("invito"))
     except Fermo as e:
         r = {"ok": False, "tipo": e.tipo, "errore": str(e)}
     except (ValueError, RecursionError):

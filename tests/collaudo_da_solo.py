@@ -58,7 +58,8 @@ if a != ["stati"] and io not in ("statistiche", "consigli", "canale"):
 if io == "studio":
     if modo == "rotto": print("scena 1/2: 1.0s", flush=True); time.sleep(1.5); sys.exit("ERRORE: scena 2: figura mancante foto.png")
     tieni("inizio")
-    for s in range(4): time.sleep({"lento": 3.5}.get(modo, .05)); s == 2 and tieni("scena"); print(f"scena {s + 1}/4: 1.0s", flush=True)
+    n = max(4, len(json.loads((Path(os.environ.get("PROGETTI", "/progetti")) / a[1] / "video.json").read_text("utf-8"))["scene"]))      # quattro, piu' l'invito finale quando c'e'
+    for s in range(n): time.sleep({"lento": 3.5}.get(modo, .05)); s == 2 and tieni("scena"); print(f"scena {s + 1}/{n}: 1.0s", flush=True)
     tieni("unisco")
     time.sleep({"lento": 5}.get(modo, 0))
     o = U / a[1]; o.mkdir(exist_ok=True); vero = U / "modello.mp4"
@@ -666,16 +667,16 @@ def occhi():
             # Scrivi: prima di toccare si capisce, poi parte
             modo("gemini", "molto lenta"); modo("immagini", "lento cieche"); modo("studio", "lento"); modo("youtube", "lento"); tieni("voce", "immagini", "scena", "unisco", "carica", "copertina")
             pg.goto(casa + "/scrivi/progetto/altro"); nome = f"moka_{w}"; pg.fill("[name=nome]", nome); pg.fill("[name=titolo]", f"Come si prepara il caffè {w}"); vedi("0_scrivi")
-            pg.click("button:text('Salva e fai tutto')"); pg.wait_for_selector("h1:text('Salvato')"); vedi("1_salvato"); pg.click("text=Guarda a che punto sono")
-            frase("Sto facendo la voce"); pg.evaluate("window.segno = 1"); vedi("2_voce"); frase("2 di 4"); nella_barra("Voce 2 di 4")
+            pg.click("button:text('Salva e fai tutto')"); pg.wait_for_selector("h1:text('Salvato')"); vedi("1_salvato"); ok(f"{w} l'invito finale parte con «Salva e fai tutto», e si legge", f"«Se il video «Come si prepara il caffè {w}» ti è piaciuto, iscriviti al canale e metti mi piace.»" in pg.inner_text("main")); pg.click("text=Guarda a che punto sono")
+            frase("Sto facendo la voce"); pg.evaluate("window.segno = 1"); vedi("2_voce"); frase("2 di 5"); nella_barra("Voce 2 di 5")      # le quattro scene del testo piu' l'invito finale, che da «Scrivi» si aggiunge di serie
             LENTO and pg.wait_for_function("() => performance.now() > 21500"); appese = []; pg.route("**/stato.json", lambda r: r.continue_() if appese else appese.append(r)); [appese or pg.wait_for_timeout(500) for _ in range(60)]; a = pg.inner_text(".frase"); lascia("voce"); ok(f"{w} una richiesta resta appesa", len(appese) == 1)
             pg.wait_for_function("x => document.querySelector('.frase').innerText !== x", arg=a, timeout=PAZIENZA); ok(f"{w} la frase va avanti senza toccare {a} {pg.inner_text('.frase')}", True)
             frase("Sto cercando le immagini: "); nella_barra(r"Immagini \d+%"); vedi("2b_immagini"); ok(f"{w} quattro tratti", pg.locator(".ora .tratti progress").count() == 4); lascia("immagini")
-            frase("scena 3 di 4"); ok(f"{w} dalla voce al montaggio senza ricaricare la pagina", pg.evaluate("window.segno") == 1); pg.unroute("**/stato.json"); vedi("3_montaggio"); pg.goto(casa + "/progetti"); vedi("3b_progetti"); s = pg.locator(f'[data-barra="{nome}"]'); a = s.inner_text(); ok(f"{w} scheda al lavoro, con la barra {a!r}", "ontaggio" in a); pg.go_back(); pg.wait_for_load_state("load"); pg.evaluate("window.segno = 2"); nella_barra("scena 3 di 4"); lascia("scena"); nella_barra("unisco le scene"); lascia("unisco")
+            frase("scena 3 di 5"); ok(f"{w} dalla voce al montaggio senza ricaricare la pagina", pg.evaluate("window.segno") == 1); pg.unroute("**/stato.json"); vedi("3_montaggio"); pg.goto(casa + "/progetti"); vedi("3b_progetti"); s = pg.locator(f'[data-barra="{nome}"]'); a = s.inner_text(); ok(f"{w} scheda al lavoro, con la barra {a!r}", "ontaggio" in a); pg.go_back(); pg.wait_for_load_state("load"); pg.evaluate("window.segno = 2"); nella_barra("scena 3 di 5"); lascia("scena"); nella_barra("unisco le scene"); lascia("unisco")
             frase("Sto caricando"); nella_barra(r"Caricamento \d+%"); vedi("4_caricamento"); lascia("carica"); nella_barra("copertina e sottotitoli"); lascia("copertina"); frase("Pronto da guardare"); ok(f"{w} fino alla fine senza ricaricare", pg.evaluate("window.segno") == 2); b = json.loads(pg.evaluate("sessionStorage.barre")); detti = " | ".join(x[2].replace("\n", " ") for x in b)
             ok(f"{w} barra: non torna mai indietro {[x[0] for x in b]}", len(b) > 6 and all(x[0] <= y[0] for x, y in zip(b, b[1:])) and (n_ := [x[1] for x in b if x[1] >= 0]) == sorted(n_))
-            ok(f"{w} barra: i passi veri {detti}", all(re.search(x, detti) for x in ("Voce [234] di 4", r"Immagini \d+%", r"scena [234] di 4", "unisco le scene", r"Caricamento \d+%", "copertina e sottotitoli")))
-            pg.evaluate("document.querySelectorAll('img').forEach(i=>i.loading='eager')"); pg.wait_for_timeout(500); ok(f"{w} non controllate: detto accanto a «Pubblica»", "Guarda le immagini: marchi e volti" in pg.inner_text(".ora") and pg.locator("#immagini img").count() == 4 and not pg.locator("#immagini button").count())
+            ok(f"{w} barra: i passi veri {detti}", all(re.search(x, detti) for x in ("Voce [2345] di 5", r"Immagini \d+%", r"scena [2345] di 5", "unisco le scene", r"Caricamento \d+%", "copertina e sottotitoli")))
+            pg.evaluate("document.querySelectorAll('img').forEach(i=>i.loading='eager')"); pg.wait_for_timeout(500); ok(f"{w} non controllate: detto accanto a «Pubblica»", "Guarda le immagini: marchi e volti" in pg.inner_text(".ora") and pg.locator("#immagini img").count() == 5 and not pg.locator("#immagini button").count())
             vedi("5_pronto"); ok(f"{w} arrivato da solo: privato", json.loads((t / f"uscite/{nome}/caricato.json").read_text())["stato"] == "private" and pg.locator(".ora button").inner_text() == "Pubblica")
             pg.click(".mano summary"); pg.reload(); ok(f"{w} «Fai a mano» aperto resta aperto", pg.locator(".mano[open]").count() == 1 and pg.evaluate("getComputedStyle(document.querySelector('.mano li'),'::before').content") == "none"); vedi("5b_a_mano")
             # il video scritto da chi usa il programma: scritto prima, non finito

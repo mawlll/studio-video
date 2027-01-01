@@ -17,7 +17,8 @@ PORTA = 8099
 PIX = "12345678-" + "fa17c0de" * 3
 TRACCE += ("fa17c0de",)
 SCENE = [{"detto": "parola " * 24, "forma": x, "scritta": f"Il cielo {i}", "testi": ["Uno", "Due"]} for i, x in enumerate(("titolo", "elenco", "titolo", "elenco"))]
-COPIONE = {"titolo": "Perche' il cielo e' blu", "descrizione": "La luce e l'aria.", "tag": ["cielo", "luce", "aria"], "scene": SCENE}
+FINE = {"detto": "Se ti è piaciuto metti mi piace e iscriviti al canale.", "forma": "titolo", "scritta": "Iscriviti al canale", "testi": ["Il cielo ti aspetta: lascia un mi piace"]}      # l'invito finale di serie
+COPIONE = {"titolo": "Perche' il cielo e' blu", "descrizione": "La luce e l'aria.", "tag": ["cielo", "luce", "aria"], "scene": SCENE + [FINE]}
 visti = []                                               # (servizio, metodo, strada, header, corpo) arrivati ai finti
 
 
@@ -180,6 +181,50 @@ def motori():
     ok("progetto con file suoi in un'altra cartella: no", salva("suoi_en", base="suoi")["tipo"] == "file")
     r = salva("suoi", V | {"scene": [V["scene"][0], V["scene"][1] | {"voce": "Prima tutto, poi niente."}]}, base="suoi", sopra=True)
     ok("musica tenuta, tempi vecchi tolti e detto", r["ok"] and leggi("suoi")["musica"] == "m.mp3" and "quando" not in leggi("suoi")["scene"][1] and any("a tempo" in x for x in r["avvisi"]))
+    # la casella «Invito finale»
+    dice = lambda cosa, v, visto="": ok(cosa if v else f"{cosa} | {visto}", v)
+    voci_ = lambda n: [s.get("voce") for s in leggi(n)["scene"]]
+    prime, FISSA = [s["voce"] for s in V["scene"]], "Se il video «Il cielo» ti è piaciuto, iscriviti al canale e metti mi piace."
+    con = lambda *z, **k: V | {"scene": [V["scene"][0] | {"cerca": "blue sky", "cerca_it": "cielo"}, V["scene"][1], *z]} | k
+    r = salva("inv", con(), invito=True); u = leggi("inv")["scene"][-1]
+    dice("casella accesa e invito che manca: una scena in fondo, le altre uguali, e lo dice", voci_("inv") == [*prime, FISSA] and u == {"tipo": "titolo", "titolo": "Iscriviti e metti mi piace", "sotto": "Ti è piaciuto «Il cielo»?", "voce": FISSA, "cerca": "blue sky", "cerca_it": "cielo"} and "invito" not in leggi("inv") and any("scena 3" in y and FISSA in y for y in r["avvisi"]) and progetto.leggi("inv"), (r, u))
+    r = salva("inv", leggi("inv"), base="inv", sopra=True, invito=True); dice("salvato di nuovo: mai doppio, e lo dice", voci_("inv") == [*prime, FISSA] and any("c'era già" in y for y in r["avvisi"]), r)
+    r = salva("inv", leggi("inv"), base="inv", sopra=True, invito=False); dice("casella spenta: la scena dell'invito va via, si ricorda, e lo dice", voci_("inv") == prime and leggi("inv")["invito"] is False and any("ho tolto" in y for y in r["avvisi"]) and progetto.leggi("inv"), r)
+    b_ = {k: y for k, y in leggi("inv").items() if k != "invito"}
+    r = salva("inv", b_, base="inv", sopra=True, invito=False); dice("spenta e gia' senza: niente da dire", voci_("inv") == prime and not any("nvito" in y for y in r["avvisi"]), r)
+    r = salva("inv", b_, base="inv", sopra=True); dice("senza la casella (pagina aperta da prima): non si tocca niente", voci_("inv") == prime and leggi("inv")["invito"] is False)
+    r = salva("inv", b_, base="inv", sopra=True, invito=True); dice("riaccesa: torna", voci_("inv") == [*prime, FISSA] and "invito" not in leggi("inv"))
+    r = salva("moka", {"formato": "short", "lingua": "it", "titolo": "Come pulire la moka", "tag": ["moka"], "scene": [{"tipo": "titolo", "titolo": "Il filtro della moka", "voce": "Sciacqua il filtro.", "cerca": "moka pot", "cerca_it": "moka"}, {"tipo": "titolo", "titolo": "Asciuga", "voce": "Asciuga bene.", "cerca": "kitchen towel", "cerca_it": "canovaccio"}]}, invito=True); u = leggi("moka")["scene"][-1]
+    dice("invito del video che si salva: il suo titolo, e l'immagine della scena piu' attinente", "«Come pulire la moka»" in u["voce"] and "«Come pulire la moka»" in u["sotto"] and (u["cerca"], u["cerca_it"]) == ("moka pot", "moka") and any("Continua a correggere" in y for y in r["avvisi"]), u)
+    r = salva("meta", con({"tipo": "titolo", "titolo": "Ciao", "voce": "Iscriviti al canale."}), invito=True); dice("scritto a mano a meta': resta il suo, e dice cosa manca", voci_("meta")[-1] == "Iscriviti al canale." and any("se vuoi anche il mi piace" in y for y in r["avvisi"]), r)
+    mano = {"tipo": "titolo", "titolo": "Ciao", "voce": "Lasciate un bel like e iscrivetevi, ci vediamo domenica."}
+    r = salva("mano", con(mano), invito=True); dice("invito scritto a mano: resta il suo", voci_("mano") == [*prime, mano["voce"]], r)
+    r = salva("mano2", con(mano, V["scene"][0]), invito=True); dice("scritto a mano nella penultima: non se ne aggiunge uno accanto", len(voci_("mano2")) == 4, r)
+    r = salva("misto", con(mano | {"voce": "Iscriviti al canale. " + "parola " * 40}), invito=False); dice("spenta, ma l'ultima scena dice anche altro: resta, e lo dice", len(voci_("misto")) == 3 and any("scena 3 si invita ancora" in y for y in r["avvisi"]), r)
+    lava = {"tipo": "titolo", "titolo": "Lava la moka", "voce": "Ricorda di lavare bene la moka con acqua calda. Iscriviti al canale."}
+    for n_, z in (("lava", lava), ("elenco", {"tipo": "elenco", "titolo": "Riassunto", "punti": ["Acqua fresca", "Fuoco basso", "Iscriviti"], "voce": "Acqua fresca, fuoco basso, e iscriviti al canale."})):
+        r = salva(n_, con(z), invito=False); dice(f"spenta, {n_}: nessuna frase persa, e non dice di aver tolto", voci_(n_) == [*prime, z["voce"]] and not any("ho tolto" in y for y in r["avvisi"]) and any("scena 3 si invita ancora" in y for y in r["avvisi"]), r)
+    for n_, z in enumerate(("Metti il pollice sul filo e tira.", "Premi il pollice sulla pasta per vedere se è pronta.", "Lascia il pollice fermo sul manico.")):
+        r = salva(f"dito{n_}", con({"tipo": "titolo", "titolo": "Ecco", "voce": z}), invito=False); dice(f"spenta, non e' un invito: {z}", voci_(f"dito{n_}") == [*prime, z] and not r["avvisi"], r)
+    r = salva("tolto", con({"tipo": "titolo", "titolo": "Iscriviti e metti mi piace", "voce": FISSA}), invito=False); dice("spenta, solo l'invito: va via, e il testo tolto si legge", voci_("tolto") == prime and any(FISSA in y for y in r["avvisi"]), r)
+    for n_, z in enumerate(("Un like e un'iscrizione mi aiutano tantissimo!", "Ricordati l'iscrizione al canale e il like.", "Mi raccomando: like e iscrizione.", "Ci farebbe piacere un tuo mi piace e la tua iscrizione.", "L'iscrizione è gratuita e un mi piace aiuta il canale.")):
+        r = salva(f"nomi{n_}", con({"tipo": "titolo", "titolo": "Ciao", "voce": z}), invito=True); dice(f"a mano, detto coi nomi, mai doppio: {z}", voci_(f"nomi{n_}") == [*prime, z] and "Chiede solo" not in r["avvisi"][0], r)
+    salva("tit", con(), invito=True); v_ = leggi("tit") | {"titolo": "Il mare"}; r = salva("tit", v_, base="tit", sopra=True, invito=True); u = leggi("tit")["scene"][-1]
+    dice("titolo cambiato dopo: l'invito del programma cita quello nuovo, a voce e a schermo, e lo dice", u["voce"] == FISSA.replace("Il cielo", "Il mare") and u["sotto"] == "Ti è piaciuto «Il mare»?" and any("l'ho aggiornato" in y and "Il mare" in y for y in r["avvisi"]), (r, u))
+    r = salva("tit2", v_, invito=True); dice("lo stesso in un foglio nuovo, mai salvato prima", "«Il mare»" in voci_("tit2")[-1] and any("l'ho aggiornato" in y for y in r["avvisi"]), r)
+    suo = {"tipo": "titolo", "titolo": "Ciao", "voce": "Ti è piaciuto «Il cielo»? Allora iscriviti e metti mi piace, dai."}
+    r = salva("tit3", con(suo, titolo="Il mare"), invito=True); dice("testo scritto da una persona col titolo vecchio: resta, e avvisa", voci_("tit3")[-1] == suo["voce"] and any("nomina «Il cielo»" in y for y in r["avvisi"]), r)
+    r = salva("sposta", con({"tipo": "titolo", "titolo": "Iscriviti", "voce": FISSA}, {"tipo": "titolo", "titolo": "Dopo", "voce": "Una scena in più scritta dopo."}), invito=True); dice("scena scritta dopo l'invito: l'invito torna in fondo, e lo dice", voci_("sposta") == [*prime, "Una scena in più scritta dopo.", FISSA] and any("spostato in fondo" in y for y in r["avvisi"]), r)
+    r = salva("sposta", leggi("sposta") | {"scene": leggi("sposta")["scene"]}, base="sposta", sopra=True, invito=True); dice("risalvato: niente da spostare", not any("spostato" in y or "non è più in fondo" in y for y in r["avvisi"]), r)
+    d = leggi("sposta"); d["scene"] = [*d["scene"][:2], d["scene"][3], d["scene"][2]]; (t / "progetti/sposta/video.json").write_text(json.dumps(d)); r = salva("sposta", d, base="sposta", sopra=True, invito=True); dice("progetto gia' salvato, con le immagini scelte per numero: non si sposta, si dice come fare", voci_("sposta")[2] == FISSA and any("scambia i testi delle scene 3 e 4" in y for y in r["avvisi"]), r)
+    salva("inglese", con(lingua="en"), invito=True); dice("nella lingua del video", voci_("inglese")[-1] == "If you enjoyed the video “Il cielo”, subscribe to the channel and leave a like.")
+    r = salva("ceco", con(lingua="cs"), invito=True); dice("lingua senza testo fisso: niente, e lo dice", voci_("ceco") == prime and any("In questa lingua" in y for y in r["avvisi"]), r)
+    r = salva("senzavoce", V | {"scene": [y | {"voce": ""} for y in V["scene"]]}, invito=True); dice("scene mute: nessuna voce sopra, e lo dice", len(leggi("senzavoce")["scene"]) == 2 and any("non ha voce" in y for y in r["avvisi"]), r)
+    lungo_ = lambda n: V | {"scene": [{"tipo": "titolo", "titolo": "A", "voce": "parola " * n}]}
+    r = salva("tre", lungo_(425), invito=True); dice("Short quasi a tre minuti: invito corto", voci_("tre")[-1] == "Iscriviti e metti mi piace.", r)
+    r = salva("tre2", lungo_(430), invito=True); dice("Short che con l'invito passa i tre minuti: non si salva, e dice cosa fare", not r["ok"] and "3 minuti" in r["errore"] and not (t / "progetti/tre2").exists() and salva("tre2", lungo_(430), invito=False)["ok"], r)
+    d = {"formato": "short", "titolo": "P", "scene": [{"tipo": "titolo", "titolo": "A", "voce": "Testo.", "audio": "a.wav"}]}; (t / "progetti/podcast").mkdir(); (t / "progetti/podcast/video.json").write_text(json.dumps(d)); (t / "progetti/podcast/a.wav").write_bytes(b"x")
+    r = salva("podcast", {"titolo": "P2", "formato": "short", "scene": [{"tipo": "titolo", "titolo": "A", "voce": "Testo."}]}, base="podcast", sopra=True, invito=True); dice("video con l'audio suo: niente scena in piu'", r["ok"] and len(voci_("podcast")) == 1 and not any("nvito" in y for y in r["avvisi"]), r)
     ok("nessuna chiave in chiaro su disco", not chiaro(t))
     esito()
 
@@ -253,6 +298,7 @@ def corsia():
         # salva
         V = {"titolo": "Il cielo", "descrizione": "", "tag": [], "lingua": "it", "formato": "short", "scene": [{"tipo": "titolo", "titolo": "Cielo", "sotto": "", "voce": "Ciao."}]}
         i = chiedi("salva", {"nome": "nato", "video": V, "base": None, "sopra": False}); ok("salva", voce(i)["stato"] == "fatto" and leggi(t / "progetti/nato/video.json")["titolo"] == "Il cielo")
+        i = chiedi("salva", {"nome": "invitato", "video": V, "base": None, "sopra": False, "invito": True}); ok("salva con l'invito: arriva fino al file", voce(i)["stato"] == "fatto" and "iscriviti" in leggi(t / "progetti/invitato/video.json")["scene"][-1]["voce"])
         i = chiedi("salva", {"nome": "nato", "video": V, "base": None, "sopra": False}); ok("salva sopra: no", voce(i)["stato"] == "errore" and leggi(esiti / f"ai/{i}.json")["risposta"]["tipo"] == "esiste")
         # ucciso a meta': segnata interrotta, non riparte
         i = chiedi("scrivi", {"id": ID, "compito": "copione", "dati": D | {"argomento": "LENTO due"}}); voce(i, False); aspetta(lambda: any("LENTO due" in json.dumps(x[4]) for x in visti)); prima = len([x for x in visti if x[1] == "POST"])
@@ -522,6 +568,8 @@ def pagine():
     r = fine(i, "scrivi", d["dati"], base | {"risultato": {"video": V}})
     ok("risultato: foglio, avviso di rileggere, testo innocuo", r[0] == 200 and "Rileggi tutto prima di usarlo" in r[2] and "<script>x" not in r[2] and "<img src=x" not in r[2] and "Controlla &lt;i&gt;" in r[2] and 'name="s2_punti"' in r[2])
     ok("menu: un risultato di Scrivi sta sotto Scrivi", re.search(r'<a href="/scrivi"[^>]*aria-current', r[2]) and not re.search(r'<a href="/collegamenti"[^>]*aria-current', r[2]))
+    ok("copione nuovo: casella dell'invito accesa, prima dei bottoni", 0 < r[2].find('name="invito" value="si" checked') < r[2].find('value="salva">Salva e fai tutto'))
+    r2 = fine(i, "scrivi", {"id": A, "compito": "copione", "dati": {}}, base | {"risultato": {"video": V, "secondi_stimati": 1, "invito": False}}); ok("chi l'ha vietato nelle note: casella spenta, e si legge in cima", 'name="invito" value="si">' in r2[2] and 0 < r2[2].find("Niente invito finale, come hai chiesto") < r2[2].find('id="foglio"'))
     ok("nome proposto: nuovo e pulito", 'name="nome" value="un_cielo_textarea_script_x"' in r[2])
     F = {"gettone": g, "base": "", "file": "", "formato": "short", "lingua": "it", "titolo": "Il cielo", "descrizione": "D", "tag": "a, b", "nome": "cielo", "chi": A, "s1_tipo": "titolo", "s1_titolo": "Cielo", "s1_sotto": "", "s1_voce": "Ciao.", "s2_tipo": "elenco", "s2_titolo": "E", "s2_punti": "Uno\r\nDue", "s2_voce": "Uno, due."}
     foglio = lambda **k: s.chiedi("/scrivi/foglio", F | k, b=b)
@@ -529,6 +577,13 @@ def pagine():
     ok("salva: progetto nuovo, e parte da solo", r[0] == 303 and d["parti"] is True and d["nome"] == "cielo" and d["sopra"] is False and d["video"]["scene"][1]["punti"] == ["Uno", "Due"] and d["video"]["tag"] == ["a", "b"]); [x.unlink() for x in quante()]
     r = foglio(cosa="salva_solo", titolo_video="no"); ok("titolo a schermo: la scelta arriva al salvataggio", json.loads(quante()[0].read_text())["dati"]["video"].get("titolo_video") is False); [x.unlink() for x in quante()]
     r = foglio(cosa="salva_solo", titolo_video="<b>"); ok("titolo a schermo: valore strano, come se non ci fosse", "titolo_video" not in json.loads(quante()[0].read_text())["dati"]["video"]); [x.unlink() for x in quante()]
+    CAS = lambda x: (m := re.search(r'<input type="checkbox" name="invito" value="si"( checked)?>', x)) and bool(m[1])
+    for k, atteso in (({}, None), ({"invito_qui": "si"}, False), ({"invito_qui": "si", "invito": "si"}, True)):
+        r = foglio(cosa="salva_solo", **k); ok(f"invito finale: la casella arriva al salvataggio {atteso}", json.loads(quante()[0].read_text())["dati"]["invito"] is atteso); [x.unlink() for x in quante()]
+    r = foglio(cosa="salva", nome="nuovo", invito_qui="si"); ok("casella spenta, pagina che torna indietro: resta spenta", r[0] == 409 and CAS(r[2]) is False)
+    for d_, atteso in ((V, True), (V | {"invito": False}, False), (V | {"scene": [V["scene"][0] | {"audio": "a.wav"}]}, None)):
+        (t / "progetti/mio").mkdir(exist_ok=True); (t / "progetti/mio/video.json").write_text(json.dumps(d_)); r = s.chiedi("/scrivi/progetto/mio", b=b); ok(f"progetto aperto: casella {atteso}", r[0] == 200 and CAS(r[2]) is atteso and ("Se in fondo manca" in r[2].replace("se in", "Se in")) is (atteso is not None))
+    (t / "progetti/mio/video.json").unlink(); (t / "progetti/mio").rmdir()
     r = foglio(cosa="salva_solo"); ok("salva soltanto: non parte", r[0] == 303 and json.loads(quante()[0].read_text())["dati"]["parti"] is False); [x.unlink() for x in quante()]
     r = foglio(cosa="salva", nome="nuovo"); ok("salva su uno esistente: chiede, in cima e col bottone li'", r[0] == 409 and 0 < r[2].find('name="sopra" value="nuovo"') < r[2].find('id="foglio"') and r[2].count('name="sopra"') == 1 and not quante())
     (t / "progetti/mio").mkdir(); (t / "progetti/mio/video.json").write_text(json.dumps(V | {"titolo": "Mio"})); r = s.chiedi("/scrivi/progetto/mio", b=b); ok("si corregge un progetto non ancora su YouTube: resta il suo nome", r[0] == 200 and '<select name="titolo_video"><option value="si" selected>' in r[2] and 'name="nome" value="mio"' in r[2])
@@ -739,13 +794,26 @@ def occhi():
             pg.click(".bozza button"); pg.goto(casa_ + "/"); ok(f"{w} buttata: non torna", not pg.inner_text("[data-fogli]").strip()); pg.goto(casa_ + "/scrivi"); ok(f"{w} e il modulo e' vuoto", pg.input_value("[name=argomento]") == "")
             pg.fill("[name=argomento]", "Perche' il cielo e' blu"); pg.select_option("[name=chi]", index=pg.evaluate(f"[...document.querySelector('[name=chi]').options].findIndex(o=>o.text.startsWith('Mia chiave {w}'))")); vedi("scrivi")
             pg.click("button:text('Scrivi il copione')"); pg.wait_for_selector("[data-foglio]"); ok(f"{w} avviso di rileggere", "Rileggi tutto" in pg.inner_text("main")); vedi("foglio")
-            nome = f"cielo_{w}"
+            nome = f"cielo_{w}"; cas = pg.get_by_label("Invito finale: iscriviti e metti mi piace")
+            ok(f"{w} invito finale: accesa di serie", cas.is_checked())
+            pg.fill("[name=s5_voce]", "Ci vediamo domani."); pg.fill("[name=s5_titolo]", "A domani"); pg.fill("[name=s5_sotto]", "")
+            cas.scroll_into_view_if_needed(); pg.set_viewport_size({"width": 390 if w < 500 else w, "height": h}); foto and pg.screenshot(path=foto / f"{w}_casella_invito.png"); pg.set_viewport_size({"width": w, "height": h})
+            pg.evaluate("k=>{const b=JSON.parse(localStorage.getItem(k));delete b.testi.invito;localStorage.setItem(k,JSON.stringify(b))}", (pg.wait_for_timeout(500), "foglio:" + pg.get_attribute("#foglio", "data-bozza"))[1]); pg.reload()
+            ok(f"{w} bozza di prima della casella: il testo torna, la casella resta accesa", pg.input_value("[name=s5_voce]") == "Ci vediamo domani." and cas.is_checked())
+            cas.uncheck(); pg.wait_for_timeout(500); pg.reload(); ok(f"{w} casella spenta: la bozza lo ricorda", not cas.is_checked()); cas.check()
             pg.fill("[name=titolo]", f"Il cielo corretto {w}"); pg.fill("[name=nome]", "faro"); pg.click("button:text('Salva soltanto'):visible")
             pg.wait_for_selector("[name=sopra]"); ok(f"{w} sopra uno esistente: chiede, e tiene le correzioni", pg.input_value("[name=titolo]") == f"Il cielo corretto {w}" and json.loads((t / "progetti/faro/video.json").read_text())["titolo"] == "Il faro"); vedi("sostituire")
             pg.fill("[name=nome]", nome); pg.click("button:text('Salva soltanto'):visible"); pg.wait_for_selector("h1:text('Salvato')"); vedi("salvato")
+            d = json.loads((t / f"progetti/{nome}/video.json").read_text("utf-8")); ok(f"{w} invito tolto a mano e casella accesa: torna in fondo, e la pagina lo dice", len(d["scene"]) == 6 and "iscriviti" in d["scene"][5]["voce"] and d["scene"][4]["voce"] == "Ci vediamo domani." and "Ho aggiunto l'invito finale, scena 6" in pg.inner_text("main"))
             ok(f"{w} salvato: nessuna bozza resta", pg.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('foglio:')).length") == 0)
             ok(f"{w} progetto su disco, corretto a mano", json.loads((t / f"progetti/{nome}/video.json").read_text("utf-8"))["titolo"] == f"Il cielo corretto {w}")
             pg.click("a:text('Apri il video')"); ok(f"{w} compare fra i video", f"Il cielo corretto {w}" in pg.inner_text("main"))
+            def di_nuovo(n_, **campi):                     # una versione nuova dello stesso progetto, dal foglio
+                pg.goto(casa_ + f"/scrivi/progetto/{nome}"); pg.fill("[name=nome]", n_); [pg.fill(f"[name={k}]", x) for k, x in campi.items()]
+                spenta = "s6_voce" in campi and cas.uncheck() is None; pg.click("button:text('Salva soltanto'):visible"); pg.wait_for_selector("h1:text('Salvato')"); vedi("salvato_spenta" if spenta else "salvato_titolo")
+                return json.loads((t / f"progetti/{n_}/video.json").read_text("utf-8"))["scene"], pg.inner_text("main")
+            u, x = di_nuovo(f"titolo_{w}", titolo="Il mare di notte"); ok(f"{w} titolo cambiato: l'invito cita quello nuovo, e la pagina lo dice", "«Il mare di notte»" in u[5]["voce"] and "«Il mare di notte»" in u[5]["sotto"] and "l'ho aggiornato" in x)
+            u, x = di_nuovo(f"lava_{w}", s6_titolo="Lava la moka", s6_sotto="", s6_voce="Ricorda di lavare bene la moka con acqua calda. Iscriviti al canale."); ok(f"{w} casella spenta, l'ultima scena dice anche altro: resta intera, e la pagina non dice di averla tolta", len(u) == 6 and "acqua calda" in u[5]["voce"] and "ho tolto" not in x and "nella scena 6 si invita ancora" in x)
             pg.goto(casa_ + f"/scrivi/progetto/{nome}"); pg.click("button:text('Traduci tutto')"); pg.wait_for_url("**/ai/**"); pg.wait_for_selector("[data-foglio]"); ok(f"{w} tradotto, con un nome nuovo {pg.input_value('[name=nome]')} {pg.input_value('[name=titolo]')} {pg.inner_text('.prima,.allarme')[:200]}", pg.input_value("[name=nome]") == nome + "_en" and pg.input_value("[name=titolo]").startswith("Text"))
             if giro:                                     # togli: due passi e la password
                 pg.goto(casa_ + "/collegamenti"); pg.click("text=Mia chiave 1280"); pg.click("button:text('Togli questa chiave')"); vedi("togli")

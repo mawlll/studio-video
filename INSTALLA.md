@@ -66,7 +66,7 @@ Puoi rilanciare il comando quando vuoi: non cancella e non sovrascrive video, pa
 
 ### Dalla pagina, il primo video
 
-1. In **Scrivi** racconta di cosa parla il video. Puoi aggiungere richieste: il tono, quante scene, una frase finale che invita a iscriversi. Quelle non seguite si leggono in cima al foglio, prima di salvare. Serve un servizio AI collegato; il copione si può anche scrivere a mano, in `progetti/<nome>/video.json`.
+1. In **Scrivi** racconta di cosa parla il video. Puoi aggiungere richieste: il tono, quante scene, cosa dire o non dire. Ogni video nuovo chiude con pochi secondi che invitano a iscriversi e mettere mi piace: per non averli, spegni la casella «Invito finale». Quelle non seguite si leggono in cima al foglio, prima di salvare. Serve un servizio AI collegato; il copione si può anche scrivere a mano, in `progetti/<nome>/video.json`.
 2. Se vuoi una musica, caricala in **Musica** o direttamente nel foglio. Il volume si regola con un cursore e «Ascolta voce e musica» fa sentire l'effetto. «Usa per tutti i prossimi video» la mette da sola in ogni video nuovo; nel foglio si cambia o si toglie.
 3. Premi «Salva e fai tutto»: voce, immagini, montaggio e caricamento privato. Senza canale collegato si ferma prima del caricamento.
 4. Se compare **«Attenzione, scena vuota»**, per quella scena non si è trovata nessuna immagine adatta. «Riempi automaticamente» cerca ancora; «Riempi manualmente» prende una tua foto (jpg, png, webp) o un tuo video (mp4, mov, webm), fino a 90 MB. Quando le scene sono piene il lavoro riparte da solo.

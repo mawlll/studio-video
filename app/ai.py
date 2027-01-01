@@ -584,7 +584,7 @@ METTERE = (r"aggiung(?:i|ere|iamo)|metti(?:ci)?|mettere|metta|inserisci|inserire
            r"acaba|cierra|finis|termine[rz]?|schlie(?:ß|ss)e|beende")
 _NOME = r"(?:con\s+|pi[uù]\s+)?(?:un\s+|l['’]|una\s+|gli\s+|an?\s+)?(?:invito|inviti|call to action|cta|richiesta|appello)"
 COMANDO = re.compile(rf"{_SEP}(?P<prima>{_PRIMA})(?:(?P<chiede>{CHIEDERE})(?!\w)|(?P<nome>{_NOME})\b|(?P<mette>{METTERE})(?!\w))|\bcon\s+(?P<nome2>(?:un\s+)?(?:invito|call to action))\b", re.I)
-_ALTRO = (r"(?!\s+(?:al|allo|alla|ai|agli|alle|in|nel|nella|a|ad|to|for|à|en)\s+(?!(?:(?:mi[oe]i?|nostr\w+|tu[oe]i?|vostr\w+|quest\w+|propri\w+|my|our|your|this|the|la|mon|notre|mi|nuestro)\s+)*(?:canal\w*|channel|youtube|pagina|fine|finale|termine|chiusura|conclusione|fondo|end|start|beginning|final|fin|cha[iî]ne|kanal)\b))"
+_ALTRO = (r"(?!\s+(?:al|allo|alla|ai|agli|alle|in|nel|nella|a|ad|to|for|à|en)\s+(?!(?:(?:mi[oe]i?|nostr\w+|tu[oe]i?|vostr\w+|quest\w+|propri\w+|my|our|your|this|the|la|mon|notre|mi|nuestro)\s+)*(?:canal\w*|channel|youtube|pagina|fine|finale|termine|chiusura|conclusione|fondo|end|start|beginning|final|fin|cha[iî]ne|kanal|\w+\s+scen[ae]|scen[ae]|met[àa])\b))"
           r"(?!\s+(?:all|dell|nell)['’](?!inizio|ultim|apertura))")                 # iscriversi al corso, alla gara: non e' il canale
 _LIKE = r"likes?\b(?!\s+(?:an?(?!\s+(?:fine|chi|quest\w+|tutti|noi|metà|fondo)\b)|it|in(?!\s+(?:fondo|chiusura|apertura)\b)|when|you|we|to)\b)(?!\s+(?:the|this|that|these|those)\b(?!\s+(?:video|short|clip|channel|tutorial)))"
 MENZIONI = (re.compile(rf"\b(?:iscriver(?:si|ti|vi)|iscriv(?:iti|etevi|ano)|iscrizion[ei](?=\s+al\s+(?:\w+\s+)?canal|\s*(?:$|[.,;:!»\"”)]|(?:e|o|and)\s+(?:di\s+|a\s+)?(?:un\s+|i\s+|dei\s+)?(?:likes?|mi piace)\b|(?:alla|a) fine\b|finale\b|in chiusura\b))|abbona(?:rsi|ti|tevi|rvi|rti)|"
@@ -597,12 +597,32 @@ DIRETTO = re.compile(rf"{_SEP}(?P<prima>{_PRIMA})[«\"“]?(?:(?:ricorda(?:ti|te
 FUORVIA = re.compile(r"\b(?:come|perch[eé]['’]?|quando|youtuber|influencer|storia|how|why|when)\b", re.I)
 RACCONTA = re.compile(r"^\W*(?:(?:guida|tutorial|video|spiega\w*|racconta\w*)\W+)?(?:come|perch[eé]['’]?|cosa|quando|chi|quanto|(?:la |una )?(?:storia|vita)|how|why|what|when|who)\b", re.I)      # frase che racconta, non che ordina
 NO = re.compile(r"\b(?:non|mai|senza|niente|nessun\w*|no|né|evita\w*|togli\w*|don['’]?t|not|never|without|sin|sans|ohne)\b(?!\s+(?:dimentic|scord|forget|ti dimentic|è|sei|sono|hai|ha|hanno|l['’]ha\w*|lo|ancora))", re.I)
-VIETA = re.compile(rf"{_SEP}{_PRIMA}(?:non|mai|evita\w*|don['’]?t|never|do not)\b|\b(?:senza|niente|nessun\w*|né|without|no)\b", re.I)
+VIETA = re.compile(rf"{_SEP}{_PRIMA}(?:non|mai|evita\w*|don['’]?t|never|do not)\b|\b(?:senza|niente|nessun\w*|né|without|no|sin|sans|pas|ohne|kein\w*|nicht|sem|não)\b", re.I)
 STACCO = re.compile(r"[,:;.(\n]|\s(?:ma|però|but)\s", re.I)
 FINALE = re.compile(r"\b(?:fine|finale|infine|fondo|chiusura|termine|ultim[ao]|conclu\w+|chiud\w+|termin\w+|finisc\w+|end|ending|last|close|finish|final|fin|ende|fim|cierra|acaba)\b", re.I)
-ALTROVE = re.compile(r"\b(?:inizi\w*|cominci\w*|apri|apertura|prima scena|metà|mezzo|start|begin\w*|middle|open|principio|d[ée]but|anfang)\b", re.I)
+ALTROVE = re.compile(r"\b(?:(?:second|terz|quart|quint|sest|settim|ottav|non|decim)a scena|scena (?:numero )?\d+|(?:second|third|fourth|fifth) scene|scene \d+|inizi\w*|cominci\w*|apri|apertura|prima scena|metà|mezzo|start|begin\w*|middle|open|principio|d[ée]but|anfang)\b", re.I)
 DUE_CAPI = re.compile(r"\binizio\s+(?:e|che|ed)\s+(?:poi\s+|anche\s+)?(?:(?:al)?la\s+)?(?:fine|chiusura|finale)\b|\bfine e (?:al)?l['’]inizio\b|\b(?:start|beginning) and (?:at )?(?:the )?end\b", re.I)
 ALTRUI = re.compile(r"articol|\bcomment[oi]?\b|\btesto\b(?! a schermo)|\bpost\b|e-?mail|\bmail\b|recension|trascri|notizi|\bbrano\b|lettera|\barticle|\breview|\bscrive\b|\bdice\b|\bdiceva|citazion|poesia|canzone|parole di", re.I)
+# l'invito finale c'e' di serie: qui solo quello che lo toglie, tutto o in parte
+_NOME_INVITO = r"\b(?:invit[oi]|call to action|cta|llamada a la acci[oó]n|appel à l['’]action)\b"
+SENZA_INVITO = re.compile(rf"(?:(?P<capo>{_SEP}{_PRIMA}(?:senza|niente|nessun\w*|evita\w*|togli\w*|non|no|without|don['’]?t|do not|never|sin|sans|pas|ohne|kein\w*|sem))|\b(?:senza|niente|no|without|sin|sans|ohne|sem))\b(?![^.,;:!?\n]{{0,30}}(?:dimentic|scord|forget|manc))[^.,;:!?\n]{{0,30}}?{_NOME_INVITO}"
+                          r"(?!\s+(?:(?:a|ad|al|allo|alla|ai|agli|alle|per|di|to|for|in|nel|nella)\s++|all['’])(?!iscri|abbon|mett|lasc|likes?\b|mi piace|subscri|fine|final|chiusura|fondo))(?P<fine>\s+(?:final\w*|(?:alla|a) fine|in (?:fondo|chiusura)|at the end|al final)\b)?", re.I)
+SOLO_LI = re.compile(r"\b(?:solo|soltanto|only)\s+(?:al(?:la|l['’])?|in|nel(?:la|l['’])?|a|at)\s*(?:the\s+)?(?:inizio|apertura|prima scena|met[àa]|start|beginning|(?:second|terz|quart|quint|sest|settim|ottav|non|decim)a scena|scena (?:numero )?\d+|(?:second|third|fourth|fifth) scene|scene \d+)\b|\b(?:non (?:anche )?(?:alla|in|nel)|not at the) (?:fine|chiusura|fondo|finale|end)\b", re.I)
+SOLO_UNO = (re.compile(rf"\b(?:solo|soltanto|solamente|unicamente|only|just|seulement|nur|apenas)\b(?!\s+{_POSTO})[^.,;:!?\n]{{0,45}}$", re.I), re.compile(r"^[^.,;:!?\n]{0,30}\b(?:e basta|soltanto|and nothing else)\b", re.I))      # «chiedi solo un like»
+# «finisci senza inviti», «questa volta niente invito», «invito: no»: un ordine anche quando la negazione non apre la frase
+SENZA_ORDINE = re.compile(rf"{_SEP}{_PRIMA}(?:(?:(?:per\s+)?(?:questa volta|stavolta|questo (?:giro|video|short)|qui|oggi)|this time|for this (?:one|video)|esta vez|cette fois|diesmal|dieses mal|desta vez)[\s,:]+|"
+                          rf"(?:(?:{METTERE}|lascial[oa]|lascia|fall[oa]|fammi|voglio|vorrei|deve (?:finire|chiudere)|finisce)\s+)?(?:(?:il|un|questo|lo|the|this|el|la|das)\s+)?(?:(?:video|short|copione|tutorial|filmato|finale|vídeo|vidéo)\s+)?)"
+                          rf"(?:senza|niente|nessun|no|without|sin|sans|ohne|kein\w*|sem)\s+(?:(?:alcun|nessun|il|l['’]|un|una|any|an?)\s*)?{_NOME_INVITO}(?!\s+(?:(?:a|ad|al|alla|per|di|to|for)\s++|all['’])(?!iscri|abbon|mett|lasc|likes?\b|mi piace|subscri|fine))(?=\s*(?:$|[.,;:!)\n]|(?:e|ma|and|but|per favore|grazie|please|final\w*|all[ae]|a|in|at|al|to|stavolta|questa)\b))|"
+                          rf"{_SEP}{_PRIMA}(?:(?:questa volta|stavolta|this time)[\s,:]+)?(?:basta\s+(?:con\s+gli\s+)?inviti|(?:lascia(?:mo)? (?:stare|perdere)|salta|ometti|elimina|leva|evita|skip|omit)\s+(?:l['’]|gli\s+|the\s+)?{_NOME_INVITO})(?=\s*(?:$|[.,;:!)\n]|final\w*|a|alla|in|at)\b|\s*(?:$|[.,;:!)\n]))|"
+                          r"\binvit[oi](?:\s+final\w+)?\s*[:,]?\s*(?:no|spento|da togliere)\b(?=\s*(?:$|[.,;!\n]))|"
+                          r"\binvit[oi](?:\s+final\w+)?\s+non\s+(?:l[oi]\s+)?(?:voglio|vogliamo|serve|servono|mettere|mi\s+interessa)\b(?=\s*(?:$|[.,;:!)\n]))|"
+                          rf"\bnon\s+(?:deve\s+|devi\s+)?(?:finire|finisca|chiudere|chiuda)\s+con\s+(?:l['’]|un\s+|gli\s+)?{_NOME_INVITO}", re.I)
+_LI = r"(?:second|terz|quart|quint|sest|settim|ottav|non|decim)a scena|scena (?:numero )?\d+|(?:second|third|fourth|fifth) scene|scene \d+"
+# «solo iscriviti», «alla fine solo mi piace»: il verbo dell'invito senza un comando davanti
+SOLO_DETTO = re.compile(rf"{_SEP}(?P<prima>{_PRIMA})(?:solo|soltanto|solamente|unicamente|only|just|seulement|nur|apenas)\s+(?:(?:mett|lasci)\w*\s+|leave\s+)?(?:(?:l['’]|un\s+)?invito\s+ad?\s+(?:mettere\s+|lasciare\s+)?)?(?:(?:un|il|i|a|the|dei)\s+|l['’])?(?=(?P<cosa>\w))", re.I)
+DOPO_SOLO = re.compile(rf"\s*(?:$|[.,;:!?\n)»\"”]|(?:al|sul|to the|to my)\s+(?:\w+\s+)?(?:canale|video|channel)|{_POSTO}|e basta|per favore|grazie|please|(?:e|o|and)\s)", re.I)
+INVITO_LI = re.compile(rf"(?:{_SEP}{_PRIMA}|\b(?:{METTERE}|voglio|vorrei)\s+)(?:l['’]|un\s+|the\s+|a\s+)?{_NOME_INVITO}\s+(?P<solo>(?:solo|soltanto|only)\s+)?(?:al(?:la|l['’])?|nel(?:la|l['’])?|in|at|a)\s*(?:the\s+)?(?:{_LI}|inizio|apertura|prima scena|met[àa]|start|beginning)\b", re.I)
+ORDINALI = {"second": 2, "terz": 3, "third": 3, "quart": 4, "fourth": 4, "quint": 5, "fifth": 5, "sest": 6, "settim": 7, "ottav": 8, "non": 9, "decim": 10, "prim": 1}
 INCOLLATO = re.compile(r"\b(?:articolo|commento|recensione|notizia|brano|testo|post|e-?mail|mail|trascrizione|article|comment|review|transcript)\b[^.:\n]{0,40}:(?!\s*\x00).*?(?=\n\s*\n|\Z)", re.I | re.S)
 
 
@@ -768,14 +788,252 @@ def _ordini(testo):
     return False
 
 
+# il pollice di YouTube, non quello che si appoggia sulla pasta
+_CHIUSO = r"(?=\s*(?:$|[.,;:!?)»\n]|(?:e|ed|et|und|y|and|se)\s|(?:a|al|sul|sotto il|per il|to|on|au|sous)\s+(?:\w+\s+)?(?:v[ií]d[eé]o|canale|short|channel|cha[iî]ne)))"
+_POLLICE = (rf"(?:\b(?:mett|lasci|clicc|premi|schiacci|tocc|dai\b|dat[ei])\w*\s+(?:qui\s+)?(?:un|dei|sul)\s+(?:bel\s+)?pollic[ei](?:\s+(?:in\s+(?:su|alto)|alzat[oi]))?{_CHIUSO}|\b(?:clicc|premi|schiacci|tocc)\w*\s+il\s+pollice\s+(?:in\s+(?:su|alto)|alzato){_CHIUSO}|"
+            rf"(?:^|[.,;:!?(«]\s*|\b(?:un|e)\s+)pollic[ei]\s+in\s+(?:su|alto){_CHIUSO}|\bthumbs[ -]?up\b|\ba thumb up\b|\bpulgar(?:es)?\s+(?:hacia\s+)?arriba\b|\bpouces?\s+(?:bleus?|en l['’]air|levés?|vers le haut)\b|\bdaumen\s+(?:hoch|nach oben|da)\b|"
+            rf"\b(?:un|des|einen|deinen)\s+(?:pouces?|daumen|pulgar){_CHIUSO}|\bjoinha\b)")
+
+
 def _inviti_detti(x, lingua, stretto=False):
     """(iscriversi, mi piace) chiesti davvero in un testo del modello. «Looks like magic», «iscrizioni romane», «wenn dir das gefällt» non lo sono. stretto = solo l'invito diretto."""
     uno = (r"iscriv(?:iti|etevi|erti|ervi|iamoci)|abbona(?:ti|tevi)\b|\bsubscribe\b|suscr[ií]b|abonnez|abonne-toi|abonnier(?:e|t)\b|inscreva" + ("" if stretto else
-           r"|iscriv(?:ersi|ono|ano)|\biscritt[oaie]\b(?!\s+(?:su|sul\w*|nel\w*|a|al(?!\s+(?:\w+\s+)?canale)\w*)\b)|iscrizione(?=\s+al\s+(?:\w+\s+)?canale|\W*$)|abbona(?:rsi|rti|rvi)|\bsubscri(?:bing|ption)|suscrip|abonn|inscrev|inscri[tç]"))
-    due = r"thumbs?[ -]?up|pollic[ei]\b|\bpouces?\b|\bpulgar|\bdaumen\b|\bme gusta\b|\bgostei\b|\bjoinha\b|\bcurt(?:a|am|ir)\b(?=\s+(?:o|e|este|esse)\b|\s*[,.!])|j['’]aime\b(?!\s+(?:ce|la|les?|bien|beaucoup))|gef[aä]llt[ -]mir|(?<!non )\bmi piace\b"
+           r"|iscriv(?:ersi|ono|ano)|\biscritt[oaie]\b(?!\s+(?:su|sul\w*|nel\w*|a|al(?!\s+(?:\w+\s+)?canale)\w*)\b)|iscrizione(?=\s+al\s+(?:\w+\s+)?canale|\W*$)|abbona(?:rsi|rti|rvi)|\bsubscri(?:bing|ption)|suscrip|abonn|inscrev|subscrev|inscri[tç]"))
+    due = _POLLICE + r"|\bme gusta\b|\bgostei\b|\bcurt(?:a|am|ir)\b(?=\s+(?:o|e|este|esse)\b|\s*[,.!])|j['’]aime\b(?!\s+(?:ce|la|les?|bien|beaucoup))|gef[aä]llt[ -]mir|(?<!non )\bmi piace\b"
     due += (r"|\b(?:leav|drop|giv|hit|smash|tap|press|click)\w*\b[^.!?]{0,25}\blikes?\b(?!\s+(?:an?|this|that)\b)|\blikes?\b,?\s+(?:and|&|or|,)[^.!?]{0,25}\b(?:subscri|share|comment)|\bsubscribe\s+(?:and|&|or)\s+(?:\w+\s+)?like\b(?!\s+an?\b)|\blike button"
-            r"|(?:^|[.!?,;:]\s*|\b(?:please|and|to|then)\s+)like\s+(?:this|the|our|my)\s+(?:video|short|clip|channel|tutorial)") if lingua.split("-")[0] == "en" else r"|\blike[snr]?\b|\bliken\b"
+            r"|(?:^|[.!?,;:]\s*|\b(?:please|and|to|then)\s+)like\s+(?:this|the|our|my)\s+(?:video|short|clip|channel|tutorial)") if lingua.split("-")[0] == "en" else r"|\blike[snr]?\b|\bliken\b|\b(?:deix|p[oõ]e|d[aáê])\w*\s+(?:um|o teu|o seu)\s+gosto\b"
     return bool(re.search(uno, x, re.I)), bool(re.search(due, x, re.I))
+
+
+# ---- invito finale: di serie in ogni video. Se non lo scrive il modello, o chi corregge a mano, lo mette il codice ----
+# lingua -> (voce, voce breve, scritta, riga sotto): le prime tre per tutti e due, solo iscriversi, solo mi piace. {} = il titolo del video fra virgolette: corretto con qualunque titolo, niente articoli o accordi indovinati
+_voci = lambda frase, *fine: tuple(frase + x for x in fine)
+INVITI = {"it": (_voci("Se il video «{}» ti è piaciuto, ", "iscriviti al canale e metti mi piace.", "iscriviti al canale.", "metti mi piace."),
+                 ("Se ti è piaciuto, metti mi piace e iscriviti al canale.", "Iscriviti al canale.", "Metti mi piace al video."), ("Iscriviti e metti mi piace", "Iscriviti al canale", "Metti mi piace"), "Ti è piaciuto «{}»?"),
+          "en": (_voci("If you enjoyed the video “{}”, ", "subscribe to the channel and leave a like.", "subscribe to the channel.", "leave a like."),
+                 ("If you enjoyed it, leave a like and subscribe to the channel.", "Subscribe to the channel.", "Leave a like on the video."), ("Subscribe and leave a like", "Subscribe to the channel", "Leave a like"), "Did you enjoy “{}”?"),
+          "es": (_voci("Si te ha gustado el vídeo «{}», ", "suscríbete al canal y dale a me gusta.", "suscríbete al canal.", "dale a me gusta."),
+                 ("Si te ha gustado, dale a me gusta y suscríbete al canal.", "Suscríbete al canal.", "Dale a me gusta."), ("Suscríbete y dale a me gusta", "Suscríbete al canal", "Dale a me gusta"), "¿Te ha gustado «{}»?"),
+          "fr": (_voci("Si la vidéo « {} » vous a plu, ", "abonnez-vous à la chaîne et mettez un j'aime.", "abonnez-vous à la chaîne.", "mettez un j'aime."),
+                 ("Si la vidéo vous a plu, mettez un j'aime et abonnez-vous à la chaîne.", "Abonnez-vous à la chaîne.", "Mettez un j'aime à la vidéo."), ("Abonnez-vous et mettez un j'aime", "Abonnez-vous à la chaîne", "Mettez un j'aime"), "« {} » vous a plu ?"),
+          "de": (_voci("Wenn dir das Video „{}“ gefallen hat, ", "abonniere den Kanal und gib einen Daumen hoch.", "abonniere den Kanal.", "gib einen Daumen hoch."),
+                 ("Wenn es dir gefallen hat, gib einen Daumen hoch und abonniere den Kanal.", "Abonniere den Kanal.", "Gib dem Video einen Daumen hoch."), ("Abonniere und Daumen hoch", "Abonniere den Kanal", "Daumen hoch"), "Hat dir „{}“ gefallen?"),
+          "pt": (_voci("Se gostaste do vídeo «{}», ", "subscreve o canal e deixa um gosto.", "subscreve o canal.", "deixa um gosto."),
+                 ("Se gostaste, deixa um gosto e subscreve o canal.", "Subscreve o canal.", "Deixa um gosto no vídeo."), ("Subscreve e deixa um gosto", "Subscreve o canal", "Deixa um gosto"), "Gostaste de «{}»?"),
+          "pt-BR": (_voci("Se você gostou do vídeo “{}”, ", "inscreva-se no canal e deixe seu like.", "inscreva-se no canal.", "deixe seu like."),
+                    ("Se você gostou, deixe seu like e se inscreva no canal.", "Inscreva-se no canal.", "Deixe seu like no vídeo."), ("Inscreva-se e deixe seu like", "Inscreva-se no canal", "Deixe seu like"), "Gostou de “{}”?")}
+# parole di qualunque invito: da sole non dicono di che video si parla. Senza accenti, l'inizio basta
+GENERICHE = re.compile(r"(?:comment(?:o|i|a|ate|are|s|aires?|arios?)?$|campanell|notific|perder(?:e|ti|vi|telo|velo)?$|scriv(?:i|imi|ete|etemi|ere)$|attiv(?:a|ate|are)$|condivid|shar(?:e|ing)$|miss$|nulla$|pens(?:i|a|ate|ato)$|video|canal|channel|chaine|kanal|youtub|iscri|abbon|subscri|suscri|abonn|inscrev|subscrev|piac|like|gust|gost|aime|gefall|daumen|enjoy|prossim|next|proxim|prochain|nachst|mett|lasci|leav|grazi|thank|graci|merci|dank|obrigad|"
+                       r"aspett|vedia|rived|prest|final|fine$|fin$|end$|ciao|vist|guard|watch|util|help|aiut|consigl|tip|trucc|guid|tutorial|idea|idee|nuov|new|altr|more|semplic|facil|easy|bell|scen|contenut|content|perche|why|"
+                       r"(?:der|die|das|den|dem|des|ein|eine|einen|ist|sind|und|mit|von|wenn|dir|dich|hat|war|warum|wie|was|fur|auf|aus|nicht|bis|zum|zur|mal|auch|dein|deine|ihr|wir|por|las|los|una|para|como|esta|este|hasta|mas|"
+                       r"pour|pourquoi|comment|les|est|vous|une|dans|avec|sur|plus|nous|votre|bientot|porque|voce|uma|dos|das|nos|ate|see|time|let|one|all|here)$)")      # quelle corte delle altre lingue, che sfondi.VUOTE non ha
+_MESI = (r"gennaio|febbraio|aprile|giugno|luglio|settembre|ottobre|novembre|dicembre|(?:\d{1,2}°?|primo|\w+(?:due|tre|tré|quattro|cinque|sei|sette|otto|nove|dieci|dici|enti|uno|enta)|due|tre|sei|a|in|di|entro|da|dal|per)\s+(?:marzo|maggio|agosto)|"
+         r"january|february|april|june|july|august|september|october|november|december|(?:in|on|by|until|from)\s+(?:march|may)|(?-i:March|May)\s+\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?-i:March|May)|"
+         r"enero|febrero|abril|mayo|junio|julio|septiembre|octubre|noviembre|diciembre|janvier|février|avril|juin|juillet|août|septembre|octobre|novembre|décembre|(?:en|\d{1,2})\s+mars|januar|februar|märz|juni|juli|oktober|dezember|(?:im|\d{1,2}\.?)\s+(?:mai|august)|"
+         r"janeiro|fevereiro|março|maio|junho|julho|setembro|outubro|novembro|dezembro")
+# dopo «nel prossimo video»: saluti e inviti vanno bene, qualunque altra cosa racconta un video che nessuno ha promesso
+_SALUTI = (r"(?:e|ed|o|se|su|sul|sulla|sullo|sui|sulle|di|del|della|ciao|grazie|ci\s+(?:ved|ritrov|risent|sent)\w+|(?:ti|vi)\s+(?:aspett|salut)\w+|sarà\s+(?:ancora|più|anche|bell|miglior)\w*|metti|lascia|iscriv\w+|and|or|if|on|about|thanks|see|we['’]ll see you|i['’]ll see|like|subscribe|leave|"
+           r"y|nos|te\s+esper\w+|suscr\w+|dale|et|on\s+se|abonne\w+|mettez|sur|und|sehen|wir\s+sehen|abonnier\w+|a\s+gente|te\s+vejo|inscrev\w+|subscrev\w+|deix\w+|sobre)\b")
+PROMESSE = re.compile(rf"\b(?:{_MESI})\b|\b(?:prossim[oa]\s+(?:video|short|episodio|puntata|tutorial)|next\s+(?:video|short|episode)|próxim[oa]\s+(?:v[ií]deo|episodio)|prochaine\s+vid[ée]o|nächste[ns]?\s+video)(?:\s*[:,]\s*|\s+)(?!{_SALUTI})\w+|"
+                      r"\b(?:esc(?:e|ono)|uscir(?:à|anno)|arriv(?:a|ano|erà|eranno)|in arrivo|pubblic(?:o|hiamo|herò|heremo)|prepar(?:o|iamo|ando)|sta per (?:uscire|arrivare))\s+(?:\w+\s+){0,3}?(?:video|episodi\w*|puntat\w+|tutorial)\b|\b(?:video|puntata|episodio)\s+(?:\w+\s+){0,4}?(?:in arrivo|uscir(?:à|anno)|arriverà)\b|"
+                      r"\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b|\b(?:tra|fra)\s+(?:\w+\s+){1,2}(?:or[ae]|giorn[oi]|settiman[ae]|mes[ei])\b|\b(?:settimana|mese|anno) prossim[oa]\b|\b(?:stasera|weekend|alle (?:ore )?\d{1,2}|tonight|next (?:month|year)|in \w+ (?:days|weeks))\b|"
+                      r"\b(?:domani|dopodomani|(?:lune|marte|mercole|giove|vener)d[iì]|sabato|domenica|(?:prossima|questa|ogni) settimana|(?:un|in|il) premio|(?:un|in|il) regalo|vinc(?:i|ere|ete)|estrazione|giveaway|sconto|gratis|"
+                      r"tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:next|this|every) week|prizes?|win|free|gift|mañana|la semana que viene|sorteo|demain|la semaine prochaine|cadeau|(?-i:morgen)|nächste woche|gewinn\w*|geschenk|amanhã|semana que vem|sorteio|"
+                      r"v[ií]d[eé]os?\s+(?:(?:nuov[oi]|new|nuevo|nouvelle)\s+)?(?:ogni|every|each|cada|chaque|jed\w+|tod[ao]s?))\b", re.I)
+_VERO = re.compile(r"\b(?:iscri|abbon|subscri)\w+[^.!?,]{0,15}\s(?:è|is)\s+(?:gratis|free)|\b(?:quando|when)\s+(?:esc|arriv|pubblic|a new|new)[^.!?]*", re.I)      # queste non promettono niente
+ESEMPIO = re.compile(r"\btend[ae]\b(?!\s+(?:a|ad)\b)|camping tent|campsite|picchett", re.I)      # l'esempio nelle istruzioni: in un altro video e' copiato
+_ALTRA_COSA = (r"(?!\s+(?:al|allo|alla|ai|agli|alle|a|ad|à|al|a la|to (?:the|our|a|my|this))\s+(?!(?:\w+\s+){0,2}(?:canal\w*|channel|youtube|pagina|cha[iî]ne|kanal)\b)(?!presto|domani|breve|fine|la prossima)(?-i:[a-zà-ù])"
+               r"|\s+all['’](?!inizio))")      # «iscriviti al corso», «alla newsletter»: non e' il canale. Con la maiuscola puo' essere il suo nome
+ISCRIVITI = re.compile(rf"(?:\biscriv(?:iti|etevi|erti|ervi|iamoci)|\babbona(?:ti|tevi)|\bsubscribe|\bsuscr[ií]b\w+|\babonnez(?:-vous)?|\babonne-toi|\babonnier(?:e|t)|\binscreva\w*(?:-se)?|\bsubscrev[ae]\w*)(?![\w-]){_ALTRA_COSA}", re.I)
+_PIACE = r"(?:mi piace|likes?|me gusta|j['’]aime|gostei)"
+# «metti il sale come mi piace», «põe sal a gosto»: niente a che fare col video
+METTI_LIKE = re.compile(rf"\b(?:mett|lasci|clicc|premi|schiacci|tocc|dai\b|dat[ei]|leav|drop|giv|hit|smash|tap|press|click|dale|dadle|denle|dej[ae]|pon|puls|laisse|lâche|appuy|cliqu|donne[zr]?|gib|gebt|lass|drück|klick|deix|dê|dá|põe|ponha)\w*(?:\s+(?!(?:che|come|quanto|quello|cosa|dove|non|que|como|comme|wie|as|what|looks?|tastes?)\b)[^\s.!?]+){{0,4}}?[\s-]+(?:[ld]['’]|un['’])?{_PIACE}\b(?!\s+(?:an?|this|that|di|il|la|le|lo|i|gli)\b(?!\s+(?:video|canale|short)))|"
+                        r"\blikes?\s+(?:and|&|e|y|et|und)\s+(?:subscri|iscriv|suscr|abonn|inscrev|subscrev)|(?:^|[.!?,;:]\s*|\b(?:and|then|please)\s+)like\s+(?:this|the|our|my)\s+(?:video|short|clip|channel)|\blike[zt]\b|\bcurt[ae]\s+(?:o|este|esse)\s+v[ií]deo|"
+                        rf"\b(?:deix|p[oõ]e|d[aáê])\w*\s+(?:um|o teu|o seu)\s+gosto\b|{_POLLICE}", re.I)
+# lo stesso invito detto coi nomi: «un like e un'iscrizione mi aiutano», «ricorda l'iscrizione al canale», «il tuo mi piace»
+NOME_ISCRITTO = re.compile(r"\b(?:iscrizione|abbonamento|subscription|suscripci[oó]n|abonnement|abo|subscrição|inscrição)\b(?!\s+(?:al|alla|alle|ai|a|to|an|à|au|en|in|per|del|di)\b(?!\s+(?:\w+\s+)?(?:canal\w*|channel|cha[iî]ne|kanal)\b))", re.I)
+NOME_LIKE = re.compile(r"(?:^|[.,;:!?«(]\s*|\b(?:un|il|tuo|vostro|bel|piccolo|semplice|e|ed|col|con|del|o|a|an|your|and|y|et|und|ein|e um|um|tu)\s+)(?:likes?|mi piace|me gusta|j['’]aime|un j['’]aime|gosto)\b", re.I)
+ISCRITTO_AL_CANALE = re.compile(r"\b(?:iscrizione|abbonamento)\s+al\s+(?:\w+\s+)?canale\b|\b(?:aspett|rived|veder|vogli)\w*\s+(?:\w+\s+){0,2}iscritt[oaie]\b", re.I)
+TUO_LIKE = re.compile(r"\b(?:un|(?:il |un )?(?:tuo|vostro))\s+(?:(?:bel|piccolo|semplice|solo)\s+)?(?:like|mi piace)\b", re.I)
+
+
+def scritto(s):
+    return " ".join([s.get("titolo") or "", s.get("sotto") or "", s.get("scritta") or "", *(s.get("punti") or [])])
+
+
+def invita(s):
+    """(iscriversi, mi piace) chiesti a chi guarda in una scena, a voce o a schermo: solo inviti diretti."""
+    x = f"{s.get('voce') or ''}. {scritto(s)}"
+    insieme = any(NOME_ISCRITTO.search(y) and NOME_LIKE.search(y) for y in re.split(r"[.!?\n]+", x))
+    return insieme or bool(ISCRIVITI.search(x) or ISCRITTO_AL_CANALE.search(x)), insieme or bool(METTI_LIKE.search(x) or TUO_LIKE.search(x))
+
+
+def invito_di(s, lingua):
+    """Come `invita`, piu' largo: quello che il controllo del copione accetta come invito deve valere anche per chi decide se aggiungerne uno. Se no sono due."""
+    x = f"{s.get('voce') or ''}. {scritto(s)}"
+    return (True, True) if all(_inviti_detti(x, lingua)) else invita(s)
+
+
+CONGEDO = re.compile(r"ci (?:ved|ritrov|sent|risent)\w+|(?:ti|vi) aspett|aspetta\b|a presto|all?a? prossim|al prossim|grazie|\bciao|arrivederci|^\W*buon|piaciut|prossim\w+ \w+ (?:sarà|verrà)|see you|thank|enjoy|until next|goodbye|hasta|gracias|gustado|nos vemos|à bient|merci|\bplu\b|prochain|gefallen|danke|bis zum|bis bald|tschüs|obrigad|gostaste|gostou|gosta|até ", re.I)
+# quello che si dice intorno a un invito: con GENERICHE, le parole che non sono contenuto del video
+INTORNO = re.compile(r"(?:aver$|verra$|visione$|attenzione$|insieme$|megli|miglior|perfett|buon|ricord|aiut|davver|tant|cuore?$|campanell|notific|raccont|gratuit|gratis|bast|clic|segu|cresc|sosten|support|ringraz|sempr|pollic|benvenut|presto|dimentic|scord|ritrov|raccomand|favor|restar|rimaner|"
+                     r"channel|thumb|remember|forget|you$|see$|did$|dale$|dej|olvid|recuerd|abonnez|plu$|oubli|pouce|gib|hoch|kanal|danke|deix|dein|seu$|teu$|voce|ate$|canal)")
+LAVORO = re.compile(r"\b(?:us[aoi]|usare|usate|fai|fare|fate|fatto|meno|dev\w+|puoi|mai|senza|niente|non(?!\s+(?:ti |vi )?(?:dimentic|scord|perder)))\b", re.I)
+
+
+def solo_invito(s, d):
+    """In una scena c'e' solo l'invito (con i saluti e il nome del video), e toglierla non perde niente? Nel dubbio no."""
+    tema = _tema(d)
+    for x in (s.get("voce"), s.get("titolo"), s.get("sotto"), *(s.get("punti") or [])):
+        for y in re.split(r"[.!?;:\n]+", re.sub(r"«[^»]*»|“[^”]*”|„[^“]*“", " ", x or "")):
+            if re.search(r"\w", y) and (LAVORO.search(y) or not any(invita({"voce": y})) and not CONGEDO.search(y) or any(not (GENERICHE.match(p) or INTORNO.match(p) or _in_tema(p, tema) and tema) for p in sfondi.parole(y))):
+                return False
+    return s["tipo"] in ("titolo", "elenco") and not s.get("figura") and any(invita(s))
+
+
+# parole che dicono in che lingua e' scritto un invito. Quelle comuni a due lingue non ci sono
+_LINGUE = {"it": (r"iscriv\w*|iscrizion\w*|abbona\w*", r"mett\w+|lasci\w*|piaciut\w*|piace|il|della?|prossim\w+|così|grazie|questo|canale"), "en": (r"subscrib\w*|subscription", r"the|you|your|leave|enjoyed|liked|and|this|next|thanks|for|channel"),
+           "es": (r"suscr[ií]\w*", r"dale|deja|gusta\w*|gustado|el|próxim[oa]|gracias|y"), "fr": (r"abonne(?:z|ment|r|-toi)?", r"mettez|laissez|vous|cette|chaîne|et|aime|prochaine?|merci|les"),
+           "de": (r"abonnier\w*|abo", r"und|der|das|dir|den|kanal|gefallen|daumen|nächst\w*|danke|wenn"), "pt": (r"subscrev\w*|inscrev\w*|inscri[çc]\w*", r"gost\w+|deix\w+|você|o|próxim[oa]|obrigad\w*|um")}
+_LINGUE = {k: [re.compile(rf"(?<![\w'’])(?:{x})(?!\w)", re.I) for x in v] for k, v in _LINGUE.items()}
+
+
+def altra_lingua(x, lingua):
+    """Un pezzo d'invito e' scritto in un'altra delle lingue che si sanno? «Like» da solo e i titoli fra virgolette non contano."""
+    x = re.sub(r"«[^»]*»|“[^”]*”|„[^“]*“", " ", x)
+    conta = {k: 2 * bool(a.search(x)) + len({m[0].lower() for m in b.finditer(x)}) for k, (a, b) in _LINGUE.items()}
+    sua = conta.pop(lingua.split("-")[0], None)
+    return sua is not None and (max(conta.values()) >= 2 + 3 * bool(sua) + sua - bool(sua))
+
+
+def testi_invito(lingua):
+    return INVITI.get(lingua) or INVITI.get(lingua.split("-")[0])
+
+
+def _argomento(d):
+    """Di che video si parla, da mettere fra virgolette: il titolo; se e' lungo il primo pezzo, se no i primi tag. "" = non si sa."""
+    pulito = lambda x: re.sub(r"(?<=\w) +(?=[?!.,;:])" if re.search(r"[«»“”„\"]\s*[?!.,;:]", x) else r"(?!)", "", " ".join(re.sub(r"[{}<>|*_]|#\w+", " ", re.sub(r"[«»“”„\"]", "", "".join(c for c in x if unicodedata.category(c) != "So"))).split())).strip(" .,;:!-–—…")
+    titolo = d.get("titolo") if isinstance(d.get("titolo"), str) else ""
+    tag = [y for x in d.get("tag") or [] if isinstance(x, str) and (y := pulito(x.lstrip("#")))]
+    buono = lambda x, n=70: len(x) <= n and bool(re.search(r"\w{2}", x)) and not any(invita({"voce": x}))
+    intero, pezzo = pulito(titolo), pulito(re.split(r"\s[-–—|]\s|[|:(?!.]\s*", titolo)[0])
+    # un titolo lungo che non si puo' tagliare resta intero: i tag fra virgolette sembrerebbero un titolo che non esiste
+    return next((x for x, n in ((intero, 70), (pezzo if len(pezzo.split()) > 1 else "", 70), (intero, 100), (", ".join(tag[:2]), 70), *((x, 70) for x in tag[:1])) if buono(x, n)), "")
+
+
+_DUE = set("al ai da di do ci ce ti te mi me si se su lo la le li il in un ne ma io tu no ed ad od va fa ho ha so sa sì né là lì dà of to on at by is it as be go he if my or up us we an am el de en es ya yo ni él du et au ou je on ta vu où zu im er ab um ob wo ja os as ao em eu na às há sé só dê uh ok vi vs".split())
+
+
+def _brevi(x):
+    """Gli argomenti di due lettere: «tè», «TV», «PC». Le particelle no; «AI» e «IT» solo scritte maiuscole."""
+    tutte = re.findall(r"(?<![^\W_])[^\W_]{2}(?![^\W_])", unicodedata.normalize("NFC", x))
+    return {p.lower() if p.lower() not in _DUE else p for p in tutte if p.lower() not in _DUE or p.isupper() and not x.isupper()}
+
+
+def _tema(d, scene=()):
+    """Le parole che dicono di che cosa parla il video: titolo, tag, e quello che si vede nelle scene."""
+    testi = [d.get("titolo"), *(d.get("tag") or []), *(x for s in scene for x in (scritto(s), s.get("cerca"), s.get("cerca_it")))]
+    return {p for x in testi if isinstance(x, str) for p in (*sfondi.parole(x), *_brevi(x)) if not GENERICHE.match(p)}
+
+
+def _in_tema(x, tema):
+    """Un testo nomina una di quelle parole? Tenda e tende, moka e moke: la stessa. Senza parole da confrontare non si giudica."""
+    def stessa(a, b):
+        corta, lunga = sorted((a, b), key=len)
+        n = max(3, min(len(corta), 6) - 1)
+        return corta[:n] == lunga[:n] and (len(lunga) - len(corta) < 4 or len(corta) > 4 and lunga.startswith(corta))      # «campi» non e' «campanella»
+    return not tema or bool(_brevi(x) & tema) or any(stessa(a, b) for a in sfondi.parole(x) if not GENERICHE.match(a) for b in tema if len(b) > 2)
+
+
+def _uniscine(scene, tenute=1):
+    """Due scene vicine in una, senza perdere parole della voce: le piu' corte, mai le ultime `tenute`. L'indice della prima, None se nessuna coppia ci sta."""
+    buone = [(len(a["voce"]) + len(b["voce"]), i) for i, (a, b) in enumerate(zip(scene, scene[1:len(scene) - tenute])) if "codice" not in (a["tipo"], b["tipo"]) and len(a["voce"]) + len(b["voce"]) < 700]
+    if not buone:
+        return None
+    i = min(buone)[1]
+    scene[i]["voce"] += " " + scene.pop(i + 1)["voce"]
+    return i
+
+
+def _sfondo(scene, i, d, rifai=False):
+    """Sfondo dell'invito: mai marchi e mai vuoto, al peggio quello della scena che piu' parla del video. rifai = quello che c'e' non c'entra col video."""
+    s, altre, tema = scene[i], [z for z in scene[:i] + scene[i + 1:] if z.get("cerca") or z.get("cerca_it")], _tema(d)
+    vale = lambda z: (not FORTI.search(f"{z.get('cerca')} {z.get('cerca_it')}"), sum(_in_tema(f"{scritto(z)} {z.get('cerca') or ''} {z.get('cerca_it') or ''}", {p}) for p in tema), sum(_in_tema(z.get("voce") or "", {p}) for p in tema))
+    meglio = max(altre, key=vale, default={})
+    for k in ("cerca", "cerca_it"):
+        veri = {m[0].lower() for z in altre for m in DEBOLI.finditer(z.get(k) or "")}       # il bottone di chi insegna a cucire bottoni e' un oggetto vero
+        buone = [x for x in (s.get(k) or "").split(", ") if x and not rifai and not FORTI.search(x) and all(m[0].lower() in veri for m in DEBOLI.finditer(x))]
+        if x := ", ".join(buone) or meglio.get(k):
+            s[k] = x
+
+
+def _completa(s, lingua, d, vuole):
+    """In una scena che c'e' gia': solo quello che manca dell'invito, in fondo."""
+    lunga, breve, scritta, _ = testi_invito(lingua)
+    quale = lambda x: 0 if all(x) else 1 if x[0] else 2
+    if any(manca := [v and not c for v, c in zip(vuole, invito_di({"voce": s["voce"]}, lingua))]):
+        prima, di = s["voce"].rstrip(), _argomento(d)
+        s["voce"] = f"{prima}{'' if prima[-1:] in '.!?…' else '.'} {breve[quale(manca)]}" if prima else lunga[quale(manca)].format(di) if di else breve[quale(manca)]
+    if not any(invito_di(s | {"voce": ""}, lingua)) and s["tipo"] in ("titolo", "elenco"):
+        if s["tipo"] == "elenco":
+            s["punti"] = [*s["punti"][:5], scritta[quale(vuole)]]
+        else:
+            s["sotto"] = f"{s['sotto']} · {scritta[quale(vuole)]}" if s.get("sotto") and len(s["sotto"]) < 85 else scritta[quale(vuole)]
+
+
+def _nomina(scene, lingua, d, vuole):
+    """L'invito in fondo non dice di che video si parla: la riga sotto lo dice. Una scena che ha anche altro resta com'e'."""
+    s, di = scene[-1], _argomento(d)
+    if di and s["tipo"] in ("titolo", "elenco") and len(s["voce"].split()) <= 30 and not _in_tema(f"{scritto(s)} {s['voce']}", _tema(d, scene[:-1])):
+        s.pop("punti", None)
+        s |= {"tipo": "titolo", "titolo": testi_invito(lingua)[2][0 if all(vuole) else 1 if vuole[0] else 2], "sotto": testi_invito(lingua)[3].format(di)}
+
+
+def chiudi(scene, lingua, d, vuole=(True, True), massimo=None, corto=False, sposta=True):
+    """L'invito in fondo, nella lingua del video e col suo argomento: una scena sua. Se l'ultima invita gia' si completa quella; se lo fa la penultima passa in fondo.
+    d = titolo e tag. massimo = scene chieste, invito compreso."""
+    lunga, breve, scritta, sotto = testi_invito(lingua)
+    if any(invito_di(scene[-1], lingua)):
+        _completa(scene[-1], lingua, d, vuole)
+    elif sposta and len(scene) > 1 and any(invito_di(scene[-2], lingua)):
+        scene.append(scene.pop(-2))
+        _completa(scene[-1], lingua, d, vuole)
+    else:
+        q, di = 0 if all(vuole) else 1 if vuole[0] else 2, _argomento(d)
+        voce = lunga[q].format(di) if di else breve[q]
+        if corto and sum(len((s.get("voce") or "").split()) for s in [*scene, {"voce": voce}]) > 180 * AL_SECONDO:      # lo Short e' gia' al limite: due secondi invece di otto
+            voce = scritta[q] + "."
+        scene.append({"tipo": "titolo", "titolo": scritta[q]} | ({"sotto": sotto.format(di)} if di else {}) | {"voce": voce})
+        if massimo and len(scene) > massimo and _uniscine(scene) is None:
+            scene.pop()
+            _completa(scene[-1], lingua, d, vuole)
+    if scene[-1]["tipo"] != "codice":
+        _nomina(scene, lingua, d, vuole)
+        _sfondo(scene, len(scene) - 1, d)
+
+
+def _tolto(suo, ordinato):
+    """Chi fa il video ha detto chiaro di non volere l'invito?"""
+    return not ordinato and any(m["fine"] or m["capo"] is not None and not RACCONTA.search(f) for _, f in _frasi(suo) for m in SENZA_INVITO.finditer(f)) or (
+        not ordinato and any(SENZA_ORDINE.search(f) and not RACCONTA.search(f) for _, f in _frasi(suo)))
+
+
+def _solo_detti(suo):
+    """(iscriversi, mi piace, altrove) per «solo iscriviti», «alla fine solo mi piace». Tutti falsi se non c'e'."""
+    r = [False, False, False]
+    for quale, (_, f) in enumerate(_frasi(suo)):
+        for m in SOLO_DETTO.finditer(f):
+            if RACCONTA.search(f):
+                continue
+            x = m.start("cosa")
+            for k in (0, 1):
+                if (y := MENZIONI[k].match(f, x)) and DOPO_SOLO.match(f, y.end()):
+                    r[k], resto = True, f[y.end():]
+                    if re.match(r"\s*(?:e|ed|and|&)\s", resto, re.I) and (z := MENZIONI[1 - k].search(resto)) and z.start() < 25 and not NO.search(resto, 0, z.start()):
+                        r[1 - k] = True
+                    posto = f"{m['prima']} {resto[:40]}"
+                    r[2] = bool(ALTROVE.search(posto)) and not FINALE.search(posto)
+    return r
 
 
 DI_CHI_FA = ("Messaggio utente = JSON: «argomento» e «note» di chi fa il video. Sue richieste (contenuto, scene, ordine, tono, parole da dire, inizio, chiusura, cosa mettere o non mettere): seguirle, battono lo stile di serie. "
@@ -798,9 +1056,24 @@ def _copione(dati):
     suo = _suo(dentro["argomento"]) + "\n" + _suo(dentro["note"])
     iscritti, piace, fondo, capi, vietati, dubbio, dove_invito = _invito(suo)
     altrui = not (iscritti or piace or dubbio or any(vietati)) and any(x.search(chiesto) for x in MENZIONI)      # c'e' solo dentro un testo riportato
-    invito = " e ".join(x for si, x in zip((iscritti, piace), VOCE) if si)
+    soli, li = _solo_detti(suo) if not (iscritti or piace) else [False] * 3, None
+    if any(soli):
+        iscritti, piace, fondo = soli[0], soli[1], not soli[2]
+    elif not (iscritti or piace) and (li := next((m for _, f in _frasi(suo) if not RACCONTA.search(f) for m in INVITO_LI.finditer(f) if not NO.search(m[0])), None)):
+        iscritti, piace, fondo = not vietati[0], not vietati[1], False      # «invito solo nella seconda scena»
+    # invito finale: di serie, iscriversi e mi piace. Lo cambia solo una richiesta chiara: niente, solo uno dei due, solo altrove
+    solo = iscritti != piace and (any(soli) or any(SOLO_UNO[0].search(suo[max(0, x - 60):x]) or SOLO_UNO[1].search(suo[x:x + 80]) for x in dove_invito))
+    ordinato, vuole = iscritti or piace, tuple(not no and (si or not solo) for si, no in zip((iscritti, piace), vietati))
+    altrove = ordinato and not fondo
+    fondo = any(vuole) and not _tolto(suo, ordinato) and not (altrove and SOLO_LI.search(suo))
+    vuole = vuole if fondo else (iscritti, piace)
+    # parla dell'invito con un «solo» o un «non» e il codice non ha capito cosa vuole: l'invito c'e', ma si dice
+    incerto = fondo and not ordinato and not any(vietati) and any(q and not RACCONTA.search(f) and re.search(rf"{_NOME_INVITO}|\blikes?\b|\b(?:mett\w+|un|il|i|dei) mi piace\b|{MENZIONI[0].pattern}", f, re.I) and re.search(rf"(?<!un )\b(?:solo|soltanto|only)\b(?!\s+(?:un\s+invito|{_POSTO}))|{NO.pattern}", f, re.I) for q, (_, f) in enumerate(_frasi(suo)))
+    dove_chiesto = re.search(rf"\b(?:{_LI})\b", (li[0] if li else suo) if altrove else "", re.I)
+    dove_chiesto = dove_chiesto and (int(n[0]) if (n := re.search(r"\d+", dove_chiesto[0])) else next(v for k, v in ORDINALI.items() if k in dove_chiesto[0].lower()))
+    chiesto_li, invito = (" e ".join(x for si, x in zip(y, VOCE) if si) for y in ((iscritti, piace), vuole))
     almeno, massimo, altre, dove_altre = _quante(suo)
-    altre -= any(a <= x < b for a, b in dove_altre for x in dove_invito)      # «aggiungi una scena che inviti a iscriversi»: e' quella dell'invito
+    altre -= not (altrove and fondo) and any(a <= x < b for a, b in dove_altre for x in dove_invito)      # «aggiungi una scena che inviti a iscriversi»: e' quella dell'invito
     parole, tetto, prima = round(secondi * AL_SECONDO), 14 if corto else 60, []
     normali = min(14, max(3, round(secondi / 9))) if corto else max(4, round(secondi / 14))
     if almeno or massimo:                       # numero detto: quello e' il totale, invito compreso; quelle in piu' si sommano
@@ -819,20 +1092,25 @@ def _copione(dati):
             prima.append(f"Richiesta non seguita: {altre} scene in più. In questo formato ce ne stanno {ci_stanno}.")
             altre = ci_stanno
         scene = normali + altre + bool(invito)
-        parole = min(parole + 18 * bool(invito) + round(parole / normali) * altre, round((180 if corto else 600) * AL_SECONDO))
+        parole = min(parole + round(parole / normali) * altre, round((180 if corto else 600) * AL_SECONDO))      # l'invito sta dentro la durata chiesta
     vaghe = not almeno and not altre and bool(SCENE_VAGHE.search(chiesto))
     niente = [x for x, no in zip(VOCE, vietati) if no]
-    chiusa = (f"{'Ultima scena, la ' + str(scene) if fondo else 'Una scena, dove chiesto'}: sua, solo per l'invito chiesto ({invito}), detto in «detto» e scritto in «scritta»; la sua «vista», in INGLESE, = l'oggetto del video, mai YouTube, loghi, pulsanti. "
-              + ("Lo stesso invito, breve, anche nella prima scena. " if capi else "") + (f"Mai chiedere di {niente[0]}. " if niente else "") + "Senza altre richieste: niente saluti. " if invito else
-              "Senza richieste diverse: niente saluti. Inviti a iscriversi o mettere mi piace: solo se chi fa il video ordina di farli a chi guarda, in una scena in piu', dove chiesto; se il testo ne parla o li racconta soltanto, nessun invito. " if dubbio and not niente else
-              "Senza richieste diverse: niente saluti. Gli inviti a iscriversi o mettere mi piace dentro il testo riportato sono di altri: non farli e non contarli fra le richieste. " if altrui else
+    chiude = min(20, max(10, parole // 5))      # parole dell'invito
+    a_scena = round((parole - chiude) / (scene - 1)) if fondo and scene > 1 else round(parole / scene)
+    chiusa = (("L'unica scena finisce con" if scene == 1 else f"Ultima scena{'' if vaghe else ', la ' + str(scene)}: sua, breve, circa {chiude} parole, solo per" if fondo else "Una scena, dove chiesto: sua, solo per")
+              + f" l'invito a chi guarda ({invito}), detto in «detto» e scritto in «scritta»; la sua «vista», in INGLESE, = l'oggetto del video, mai YouTube, loghi, pulsanti. "
+              + ("«testi» e «detto» nominano l'argomento di QUESTO video, mai un invito generico; mai promettere video precisi, date, premi. Esempio, solo per la forma, da un video sulla tenda: "
+                 f"«scritta» «{testi_invito('it')[2][0 if all(vuole) else 1 if vuole[0] else 2]}», «testi» «Ti aspetto per la prossima tenda», «detto» «Se il video ti è piaciuto, {' e '.join(x for si, x in zip(vuole, ('iscriviti al canale', 'metti mi piace')) if si)}. "
+                 "Così la prossima tenda sarà ancora più semplice.», «vista» «camping tent, tent pegs, campsite», «vista_it» «tenda e picchetti». L'argomento dell'esempio non va copiato. " if fondo else "")
+              + ("Lo stesso invito, breve, anche nella prima scena. " if capi else f"Invito a {chiesto_li}, breve, anche dove chiesto nel testo. " if altrove and fondo else "Nelle altre scene nessun invito. " if fondo and scene > 1 else "")
+              + (f"Mai chiedere di {niente[0]}. " if niente else "") + ("Inviti dentro il testo riportato: sono di altri, mai copiarli ne' nominare altri canali. " if altrui else "") + "Senza altre richieste: niente saluti. " if invito else
               "Senza richieste diverse: niente saluti, niente inviti a iscriversi o mettere mi piace, ultima scena con una frase concreta. ")
     if altre:
         una, posto = altre == 1, "prima di quella dell'invito" if invito and fondo else "dove chiesto"
         chiusa = (f"Delle {scene} scene, {altre} in piu' {'chiesta' if una else 'chieste'} nel testo, {posto}: {'scena tutta sua' if una else 'scene tutte loro'}, mai dentro un'altra. ") + chiusa
     misura = bool(QUANTO_PARLA.search(suo))
     sistema = (f"Compito: copione video YouTube {'verticale breve (Short)' if corto else 'orizzontale'}, tutto in lingua «{lingua}». {_regole(lingua, DI_CHI_FA)}"
-               f"Fai {scene} scene{', salvo un altro numero di scene DEL VIDEO chiesto nel testo (scene di film o diorami non contano)' if vaghe else ''}. Scena in piu' chiesta: scena sua, dove chiesto, oltre alle normali. Voce in tutto circa {parole} parole, circa {round(parole / scene)} per scena{'; ma se il testo dice quanto parlare, vale quello' if misura else ''}. "
+               f"Fai {scene} scene{', salvo un altro numero di scene DEL VIDEO chiesto nel testo (scene di film o diorami non contano)' if vaghe else ''}. Scena in piu' chiesta: scena sua, dove chiesto, oltre alle normali. Voce in tutto circa {parole} parole, circa {a_scena} per scena{'; ma se il testo dice quanto parlare, vale quello' if misura else ''}. "
                "Ogni scena: «detto» = voce, due o tre frasi complete, numeri scritti a parole; «forma»; «scritta» = titolo a schermo, massimo 6 parole; «testi» = righe sotto. "
                "Forma «titolo»: «testi» = una riga, massimo 10 parole, diversa dal titolo. Forma «elenco»: «testi» = da 2 a 4 punti, massimo 6 parole l'uno. "
                + ("Forma «codice»: solo comandi o programmi veri, «testi» = righe di codice. " if codice_si else "") + "Alterna titolo ed elenco. "
@@ -844,7 +1122,7 @@ def _copione(dati):
                "«richieste» = ordini trovati in argomento e note su come fare il video (non l'argomento stesso), una voce per ogni ordine, vuoto se nessuno: «cosa» massimo 10 parole; «scena» = numero della scena che lo segue, 0 se vale per tutte; "
                "«fatta» = si (anche un divieto rispettato), oppure no se non si puo' seguire: mai fingere, il «detto» della sua scena deve farlo davvero. "
                "In testa: «titolo» massimo 70 caratteri, «descrizione» 2 o 3 frasi, «tag» da 5 a 8 parole chiave senza #. "
-               f"Ricordare: ogni «detto» circa {round(parole / scene)} parole{' salvo richiesta' if misura else ''}, «vista» sempre in INGLESE.")
+               f"Ricordare: ogni «detto» circa {a_scena} parole{' salvo richiesta' if misura else ''}, «vista» sempre in INGLESE.")
     minime = _arr(_scena(codice_si), 1 if vaghe else almeno or scene) | {"basta": 1 if vaghe or almeno else normali} | ({"maxItems": massimo} if massimo else {})
     schema = _ogg(richieste=_arr(_ogg(cosa=T, fatta={"type": "string", "enum": ["si", "no"]}, scena={"type": "integer"})) | {"maxItems": 8}, titolo=T1, descrizione=T1, tag=_arr(T, 3), scene=minime)
     tutto = json.dumps(dentro, ensure_ascii=False)
@@ -889,30 +1167,72 @@ def _copione(dati):
         radici = lambda x: {y[:5] for y in re.findall(r"\w{4,}", x.lower())}      # «Come si pulisce la moka»: un modello piccolo si inventa «lasciare asciugare»
         secco = len([x for x in re.split(r"[.,;:!?\n]+", chiesto) if x.strip()]) < 2 and not ORDINA.search(chiesto)      # una frase sola, senza ordini
         dette = [x for x in dette if x["cosa"] and (not secco or radici(x["cosa"]) & radici(chiesto))][:12]
-        r = {"video": video, "secondi_stimati": round(n / AL_SECONDO), "richieste": dette}
+        r = {"video": video, "secondi_stimati": round(n / AL_SECONDO), "richieste": dette, "invito": fondo}
         if difetti:
             return r, difetti, avvisi
-        if almeno and not almeno <= len(fuori) <= massimo + (almeno == massimo and bool(invito)):
+        so = bool(testi_invito(lingua))
+        if fondo and so and almeno and len(fuori) == massimo + 1 > 2 and all(_inviti_detti(fuori[-1]["voce"], lingua)[k] for k in (0, 1) if vuole[k]) and (i := _uniscine(fuori)) is not None:
+            for x in dette:                             # numero chiesto, invito compreso: il modello l'ha contato a parte
+                x["scena"] -= x["scena"] > i + 1
+            avvisi.append(f"Al massimo {massimo} scene, invito finale compreso: ne ho unite due nella scena {i + 1}. La voce non è cambiata.")
+        if almeno and not almeno <= len(fuori) <= massimo:
             difetti.append(Manca(f"scene: sono {len(fuori)}, ne sono state chieste {scene}", "Richiesta non seguita: numero di scene. Sono {}, ne avevi chieste {}.".format(
                 len(fuori), f"almeno {almeno}" if massimo == tetto > almeno else massimo if almeno in (1, massimo) else f"da {almeno} a {massimo}")))
         elif not almeno and altre and len(fuori) < scene:
             difetti.append(Manca(f"scene: sono {len(fuori)}, ne servono {scene}, con quelle in piu' chieste", f"Richiesta non seguita: scene in più. Sono {len(fuori)} in tutto, ne servivano {scene}."))
         elif vaghe and len(fuori) < normali and any(len(fuori) == (int(x) if x.isdigit() else NUMERI[x.lower()]) for x in re.findall(rf"\b({_N})\s+(?:\w+\s+)?scen", chiesto, re.I)) and not any(SOLO_SCENE.fullmatch(x["cosa"]) for x in dette):
-            avvisi.append(f"Il copione ha {len(fuori)} scene invece di {normali}: il modello ha preso per numero di scene quello scritto nel tuo testo.")
-        # invito: lo guarda il codice, sia quello ordinato, sia quello che il modello dice di aver messo
-        scritto = lambda s: " ".join([s["titolo"], s.get("sotto", ""), *s.get("punti", [])])
-        voci, so = [_inviti_detti(s["voce"], lingua) for s in fuori], lingua.split("-")[0] in ("it", "en", "es", "fr", "de", "pt")
-        if invito and not so:
-            avvisi.append(f"Hai chiesto l'invito a {invito}: in questa lingua non so controllarlo, guarda se c'è.")
+            avvisi.append(f"Il copione ha {len(fuori)} scene invece di {normali + bool(invito)}: il modello ha preso per numero di scene quello scritto nel tuo testo.")
+        # invito: lo guarda il codice, sia quello di serie o ordinato, sia quello che il modello dice di aver messo
+        voci, ripara, via = [_inviti_detti(s["voce"], lingua) for s in fuori], False, False
+        # un «niente inviti» detto con parole che il codice non conosce, e il modello l'ha capito: vale
+        divieto_capito = fondo and not ordinato and bool(NO.search(suo)) and any(NO.search(x["cosa"]) and (re.search(_NOME_INVITO, x["cosa"], re.I) or any(y.search(x["cosa"]) for y in MENZIONI)) for x in dette)
+        if divieto_capito and any(voci[-1]) and len(fuori) > max(almeno or 1, 1) and solo_invito(fuori[-1], video):      # lo dichiara tolto, ma l'ha scritto: via
+            fuori.pop(); voci.pop()
+            for x in dette:                             # la scena tolta non si cerca piu'
+                if x["scena"] > len(fuori):
+                    x["scena"] = 0
+            r["secondi_stimati"] = round(sum(len(s["voce"].split()) for s in fuori) / AL_SECONDO)
+        if divieto_capito:
+            r["invito"] = False
+            if any(voci[-1]):
+                difetti.append(Manca("ultima scena: chi fa il video non vuole l'invito finale. Togliere iscriversi e mi piace", "Richiesta non seguita: niente invito finale. Nell'ultima scena c'è ancora: toglilo tu."))
+        elif invito and not so:
+            avvisi.append(f"{'Hai chiesto' if ordinato else 'Di serie metto in fondo'} l'invito a {invito}: in questa lingua non so controllarlo, guarda se c'è.")
         elif invito:
-            zitti = " e ".join(x for k, x in enumerate(VOCE) if (iscritti, piace)[k] and not any(v[k] for v in (voci[-1:] if fondo else voci)))
-            if zitti or not any(any(_inviti_detti(scritto(s), lingua)) for s in (fuori[-1:] if fondo else fuori)):
-                difetti.append(Manca(f"{'ultima scena' if fondo else 'scene'}: manca l'invito a {zitti or invito}, da dire in «detto» e scrivere in «scritta»",
-                                     f"Richiesta non seguita: invito a {zitti or invito}{' alla fine' if fondo else ''}, {'detto a voce' if zitti else 'scritto a schermo'}."))
+            zitti = " e ".join(x for k, x in enumerate(VOCE) if vuole[k] and not any(v[k] for v in (voci[-1:] if fondo else voci)))
+            # l'invito al canale di chi ha scritto il testo riportato
+            suo_di_altri = fondo and altrui and any(x[1] in chiesto and x[1] not in suo for x in re.finditer(r"\b(?:[Cc]anale?|[Cc]hannel|[Cc]ha[iî]ne|[Kk]anal)\s+(?:di\s+|de\s+|von\s+)?([A-Z]\w+)", f"{fuori[-1]['voce']}. {scritto(fuori[-1])}"))
+            u, prime = fuori[-1], json.dumps([chiesto, video["titolo"], video["tag"], fuori[:-1]], ensure_ascii=False).lower()
+            detto, copiato = f"{scritto(u)} {u['voce']}", lambda x: ESEMPIO.search(x) and not ESEMPIO.search(prime)
+            falso = fondo and len(fuori) > 1 and any(voci[-1]) and bool(copiato(detto) or any(m[0].lower() not in prime for m in PROMESSE.finditer(_VERO.sub(" ", detto))))
+            straniero = fondo and len(fuori) > 1 and any(voci[-1]) and any(altra_lingua(x, lingua) for x in (u["voce"], scritto(u)))
+            generico = fondo and (falso or straniero or not _in_tema(detto, _tema(video, fuori[:-1])))
+            if fondo and len(fuori) > 1 and u["tipo"] != "codice" and (u.get("cerca") or u.get("cerca_it")) and (
+                    copiato(f"{u.get('cerca')} {u.get('cerca_it')}") or not _in_tema(f"{u.get('cerca') or ''} {u.get('cerca_it') or ''}", _tema(video, fuori[:-1]))):
+                _sfondo(fuori, len(fuori) - 1, video, True)      # un'immagine che non c'entra non vale un'altra domanda: si prende quella giusta
+            if suo_di_altri or zitti or generico or not any(any(_inviti_detti(scritto(s), lingua)) for s in (fuori[-1:] if fondo else fuori)):
+                ripara, muto = fondo, zitti or not any(any(_inviti_detti(scritto(s), lingua)) for s in (fuori[-1:] if fondo else fuori))
+                via = suo_di_altri or falso or straniero             # il testo dell'invito si rifa' tutto
+                di_che = "l'invito deve nominare l'argomento di questo video, in «testi» o in «detto»" + (", senza promesse di date, video precisi o premi" if falso else "") + (f", e va tutto in lingua «{lingua}»" if straniero else "")
+                difetti.append(Manca("ultima scena: invita al canale di un altro, preso dal testo riportato. Invito senza nomi" if suo_di_altri else f"ultima scena: {di_che}" if generico and not muto else
+                                     f"{'ultima scena' if fondo else 'scene'}: manca l'invito a {zitti or invito}, da dire in «detto» e scrivere in «scritta»" + (f"; {di_che}" if generico else ""),
+                                     "L'AI non aveva messo bene l'invito finale: l'ho sistemato io, nell'ultima scena. Rileggilo." if fondo else f"Richiesta non seguita: invito a {zitti or invito}, {'detto a voce' if zitti else 'scritto a schermo'}."))
+            if fondo and altrove and (zitti := " e ".join(x for k, x in enumerate(VOCE) if (iscritti, piace)[k] and not any(v[k] for v in voci[:-1]))):
+                difetti.append(Manca(f"scene: manca l'invito a {zitti} dove chiesto nel testo, oltre a quello finale", f"Richiesta non seguita: invito a {zitti} dove l'avevi chiesto. In fondo c'è."))
+            elif fondo and not capi and not altrove and len(fuori) > 1 and any(voci[-1]) and (ISCRIVITI.search(fuori[-2]["voce"]) or all(invita(fuori[-2]))):
+                ripara = True                           # due inviti uno dietro l'altro: resta l'ultimo
+                difetti.append(Manca(f"scena {len(fuori) - 1}: togliere l'invito, sta solo nell'ultima", "L'AI aveva messo due inviti uno dietro l'altro: ho lasciato l'ultimo."))
+            elif not fondo and altrove and any(map(any, voci)) and not (any(voci[dove_chiesto - 1]) if dove_chiesto and dove_chiesto <= len(voci) else any(map(any, voci[:-1]))):
+                difetti.append(Manca(f"scene: l'invito a {invito} va {'nella scena ' + str(dove_chiesto) if dove_chiesto else 'dove chiesto nel testo'}, non altrove", f"Richiesta non seguita: invito a {invito} dove l'avevi chiesto."))
             elif capi and not any(map(any, voci[:2])):
                 difetti.append(Manca(f"prima scena: manca l'invito a {invito}", f"Richiesta non seguita: invito a {invito} anche all'inizio."))
         if so and (fatti := [x for k, x in enumerate(VOCE) if vietati[k] and any(_inviti_detti(s["voce"] + ". " + scritto(s), lingua, True)[k] for s in fuori)]):
             difetti.append(Manca(f"inviti vietati da chi fa il video: togliere l'invito a {' e '.join(fatti)}", f"Richiesta non seguita: niente inviti a {' e '.join(fatti)}."))
+        # «solo iscriviti», «solo mi piace»: l'altro non va scritto. Se la scena e' di solo invito la rifa' il codice
+        if so and solo and fondo and fuori and (troppi := [x for k, x in enumerate(VOCE) if not vuole[k] and not vietati[k] and _inviti_detti(fuori[-1]["voce"] + ". " + scritto(fuori[-1]), lingua, True)[k]]):
+            difetti.append(Manca(f"ultima scena: chi fa il video vuole solo l'invito a {invito}. Togliere {' e '.join(troppi)}", f"Nell'ultima scena c'è anche l'invito a {' e '.join(troppi)}, che non avevi chiesto: guarda e correggi."))
+            if solo_invito(fuori[-1], video):
+                ripara = via = True
         if altre:                                       # le scene in piu': il numero e' contato qui sopra, che cosa dicono lo sa solo il modello
             pezzi = [suo[a:b].strip(" .,;:\n") for a, b in dove_altre]
             tema = radici(" ".join(pezzi)) - radici("aggiungi aggiungere inserisci metti scena scene scenes finale fine ultima nuova altra video invito invita iscriversi canale like")
@@ -924,21 +1244,16 @@ def _copione(dati):
                 difetti.append(Manca("scena in piu' chiesta: sta insieme all'invito finale, va in una scena sua, prima", "Richiesta non seguita: la scena in più che hai chiesto è finita insieme all'invito finale."))
         if sum(bool((m := IN_ITALIANO.search(s.get("cerca", ""))) and m[0] not in chiesto.lower()) for s in fuori) * 2 >= max(4, len(fuori)):
             avvisi.append("Le parole per cercare le immagini sembrano in italiano: in inglese si trova di più. Rileggile.")      # solo un avviso: non vale una seconda domanda
-        if so and altrui and any(any(_inviti_detti(s["voce"], lingua, True)) for s in fuori):
+        if so and altrui and any(any(_inviti_detti(s["voce"], lingua, True)) for s in (fuori[:-1] if fondo else fuori)):
             difetti.append(Manca("invito a iscriversi o mettere mi piace: è del testo riportato, non di chi fa il video. Toglierlo", "Il copione invita a iscriversi o a mettere mi piace: l'ha preso dal testo che hai riportato. Se non lo volevi, toglilo."))
-        for i, s in enumerate(fuori):                   # sfondo dell'invito: mai marchi e mai vuoto, al peggio quello di una scena vicina
-            if s["tipo"] != "codice" and (invito or dubbio) and any(voci[i]):
-                for k in ("cerca", "cerca_it"):
-                    vicine = [y for z in fuori[:i][::-1] + fuori[i + 1:] if (y := z.get(k))]
-                    veri = {m[0].lower() for y in vicine for m in DEBOLI.finditer(y)}       # il bottone di chi insegna a cucire bottoni e' un oggetto vero
-                    buone = [x for x in s.get(k, "").split(", ") if x and not FORTI.search(x) and all(m[0].lower() in veri for m in DEBOLI.finditer(x))]
-                    if x := ", ".join(buone) or next((y for y in vicine if not FORTI.search(y)), "") or next(iter(vicine), ""):
-                        s[k] = x
+        for i, s in enumerate(fuori):
+            if s["tipo"] != "codice" and (ordinato or dubbio or i == len(fuori) - 1) and any(voci[i]):
+                _sfondo(fuori, i, video)
         manca, no, tutti = [], [], [any(v[k] for v in voci) for k in (0, 1)]
         for j, x in enumerate(dette, 1):                # le richieste dette dal modello, senza credergli. Il suo testo non entra nelle istruzioni della seconda domanda: basta il numero
             quali = [k for k in (0, 1) if MENZIONI[k].search(x["cosa"])] if so and not FUORVIA.search(x["cosa"]) else []
             divieto, visto = bool(NO.search(x["cosa"])), all(tutti[k] for k in quali)
-            if quali and (any((iscritti, piace)[k] or vietati[k] for k in quali) or x["fatta"] == "no" and (altrui or visto != divieto)):
+            if quali and (any(vuole[k] or vietati[k] for k in quali) or x["fatta"] == "no" and (altrui or visto != divieto)):
                 continue                                # gia' guardato qui sopra, o nel testo c'e' davvero
             if x["fatta"] == "no":
                 no.append(f"Richiesta non seguita: {x['cosa']}")
@@ -948,10 +1263,27 @@ def _copione(dati):
                 manca.append(Manca(f"richieste, voce {j}: {y} scene date per fatte, ma sono {len(fuori)}", f"Richiesta non seguita: numero di scene. Sono {len(fuori)}, ne avevi chieste {y}."))
             elif quali and not divieto and not visto and re.search(r"invit|chied|ricord|esort|call to|iscriviti|subscri|\bask", x["cosa"], re.I):
                 manca.append(Manca(f"richieste, voce {j}: data per fatta, ma l'invito a chi guarda non c'è in nessun «detto»", f"Richiesta non seguita: {x['cosa']}"))
-        if dubbio == 2 and not any(tutti) and not any(MENZIONI[k].search(x["cosa"]) for x in dette for k in (0, 1)):
+        if incerto and r["invito"]:
+            avvisi.append("Nel tuo testo parli dell'invito a iscriversi o dei mi piace, ma non sono sicuro di aver capito: in fondo ho lasciato quello completo. Se non lo vuoi, spegni «Invito finale»; se ne vuoi solo una parte, correggi l'ultima scena.")
+        elif dubbio == 2 and not fondo and not any(tutti) and not any(MENZIONI[k].search(x["cosa"]) for x in dette for k in (0, 1)):
             avvisi.append("Nel tuo testo si parla di iscriversi o di mi piace: se volevi un invito a chi guarda, nel copione non c'è.")
         elif not dette and _ordini(suo):
             avvisi.append("Nel tuo testo sembra esserci una richiesta, ma il modello non ne ha riportata nessuna: controlla se l'ha seguita.")
+        if ripara:                                      # questo copione si da' solo se la seconda domanda non ne porta uno migliore
+            if len(fuori) > 1 and not capi and not altrove and any(voci[-1]) and (ISCRIVITI.search(fuori[-2]["voce"]) or all(invita(fuori[-2]))):
+                resto = " ".join(x for x in re.split(r"(?<=[.!?])\s+", fuori[-2]["voce"]) if not any(invita({"voce": x})))
+                if resto:
+                    fuori[-2]["voce"] = resto
+                elif len(fuori) > max(almeno or 1, 2):
+                    del fuori[-2]
+            if via and len(fuori) > 1:                  # si rifa' da capo; in una scena sola via solo quelle frasi
+                fuori.pop()
+            elif via:
+                fuori[-1]["voce"] = " ".join(y for y in re.split(r"(?<=[.!?])\s+", fuori[-1]["voce"]) if not any(invita({"voce": y})))
+            chiudi(fuori, lingua, video, vuole, massimo, corto, not altrove)
+            r["secondi_stimati"] = round(sum(len(s["voce"].split()) for s in fuori) / AL_SECONDO)
+        if corto and (y := r["secondi_stimati"]) > 180 * 1.05:      # 5% = l'errore di una stima a parole
+            difetti.append(Manca(f"voce: {n} parole, massimo {round(180 * AL_SECONDO)}", f"La voce dura circa {y} secondi: oltre i 3 minuti YouTube non lo tratta come Short. Accorciala."))
         return r, difetti + manca, avvisi + no
     return sistema, tutto, schema, 5000 if corto else 12000, fatto
 

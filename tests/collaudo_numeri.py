@@ -1,12 +1,16 @@
 """Numeri, grafici e aspetto, dal PC:  python tests/collaudo_numeri.py  (circa mezzo minuto; stesse variabili di collaudo_pannello.py: PAGINA, STUDIO,
-FOTO, PARTI). Quattro parti insieme, senza rete: «lettura» (googleapiclient vero, risposte finte), «pagina» (dati strani e vuoti), «giorni» (un canale finto letto giorno dopo giorno), «occhi» (Chromium, dati finti)."""
-import json, os, random, re, shutil, subprocess, sys, tempfile, time
+FOTO, PARTI; OGGI=aaaa-mm-gg per provare tutto come se fosse quel giorno). Quattro parti insieme, senza rete: «lettura» (googleapiclient vero, risposte finte), «pagina» (dati strani e vuoti), «giorni» (un canale finto letto giorno dopo giorno), «occhi» (Chromium, dati finti)."""
+import json, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collaudo_collegamenti as K
 from collaudo_pannello import PAGINA, PAROLA, STUDIO, accesso, ambiente, dati, esito, ok
 QUI = Path(__file__).resolve().parent
+OGGI = date.fromisoformat(os.environ["OGGI"]) if os.environ.get("OGGI") else date.today()
+# giorni finti in cui il grafico cambia forma (cambio d'anno e di mese, bisestile): provati sempre, qualunque giorno sia oggi
+CAMBI = [date.fromisoformat(x) for x in "2022-12-30 2022-12-31 2023-01-01 2023-01-02 2023-01-03 2023-01-04 2023-02-01 2023-03-01 2023-03-02 2023-03-03 2023-06-15 2024-01-01 2024-02-29".split()]
+GIORNI_VISTI = [date(2023, m, 2) for m in range(1, 13)] + [date.fromisoformat(x) for x in ("2022-12-31", "2023-01-01", "2023-01-03", "2024-01-01")]
 
 
 def numeri_finti(fine, giorni=700, seme=7):
@@ -29,15 +33,16 @@ def numeri_finti(fine, giorni=700, seme=7):
             "canale": {"visite": sum(x[1] for x in g) + 12, "video": len(ids), "iscritti": 100}, "ora": time.time() - 3700, "provato": time.time() - 3700, "guasto": None}
 
 
-def con_coda(d, pochi=False):
-    """Come d, con sette video usciti da quando Analytics si e' fermato (tre giorni fa) e i loro contatori. `pochi`: quasi nessuna visita gia' contata, 35 su 3.170."""
-    oggi, fino = date.today(), date.fromisoformat(d["fino"])
+def con_coda(d, pochi=False, uniti=False, oggi=OGGI):
+    """Come d, con sette video usciti da quando Analytics si e' fermato (tre giorni fa) e i loro contatori. `pochi`: quasi nessuna visita gia' contata, 35 su 3.170. Tre giorni stimati, o con `uniti` gli ultimi due insieme; con "prima" i primi due."""
+    fino = date.fromisoformat(d["fino"])
     nuovi = {f"NUOVO{k:06d}": (fino + timedelta(days=k // 2), n, x) for k, (n, x) in enumerate((("Un tavolo da due pallet", 1000), ("Affilare uno scalpello", 800), ("La cerniera che cigola", 600), ("Una scatola senza chiodi", 400), ("Stuccare un buco nel muro", 200), ("Il nodo che non si scioglie", 100), ("Un gancio con il filo di ferro", 50)))}
     g = [[a, v, m, s] if not pochi or a < (oggi - timedelta(days=30)).isoformat() else [a, {3: 20, 0: 15}.get(k, 0), {3: 8, 0: 3}.get(k, 0), 0] for k, (a, v, m, s) in ((((fino - date.fromisoformat(x[0])).days), x) for x in d["giorni"])]
+    q = [(fino + timedelta(days=k)).isoformat() for k in (1, 2, 3)]; stime = [[q[0], q[1], 2450], [q[2], q[2], 685]] if uniti == "prima" else [[q[0], q[0], 1000], [q[1], q[2], 2135]] if uniti else [[q[0], q[0], 1000], [q[1], q[1], 1450], [q[2], q[2], 685]]
     lista = [{"id": i, "titolo": t, "visite": n} for i, (_, t, n) in nuovi.items()]
     return d | {"giorni": g, "uscite": d["uscite"] + [[q.isoformat(), i] for i, (q, _, _) in nuovi.items()], "titoli": d["titoli"] | {i: t for i, (_, t, _) in nuovi.items()},
                 "video": {k: sorted(lista + v, key=lambda x: -x["visite"])[:10] for k, v in d["video"].items()},
-                "adesso": {"ora": time.time() - 600, "oggi": oggi.isoformat(), "soglia": (oggi - timedelta(days=27)).isoformat(), "coda": 3135, "vecchi": True, "video": {i: 150 for _, i in d["uscite"]} | {i: n for i, (_, _, n) in nuovi.items()}}}
+                "adesso": {"ora": time.time() - 600, "oggi": oggi.isoformat(), "soglia": (oggi - timedelta(days=27)).isoformat(), "coda": 3135, "stime": stime, "vecchi": True, "video": {i: 150 for _, i in d["uscite"]} | {i: n for i, (_, _, n) in nuovi.items()}}}
 
 
 def consigli_finti():
@@ -83,7 +88,7 @@ def lettura():
     base = (si(canale()), si(canale()), si({"items": [{"contentDetails": {"videoId": x}} for x in ("AAAAAAAAAA1", "AAAAAAAAAA2")]}), si(video))
     buone = (tab(G, [["2026-03-27", 3, 7.26, 2, 1], ["2026-03-28", 0, 0, 0, 1]]), tab(("video", "views"), [["AAAAAAAAAA1", 3], ["AAAAAAAAAA9", 0]]), tab(("video", "views"), [["AAAAAAAAAA9", 5]]), tab(("video", "views"), None))
     g, d, viste = fai(base, buone)
-    ok("senza contatori: niente coda, il pubblico resta con numero ignoto e non zero", d["adesso"] | {"ora": 0} == {"ora": 0, "oggi": "2026-03-31", "soglia": "2026-03-04", "coda": 0, "vecchi": False, "interi": False, "letti": 2, "video": {"AAAAAAAAAA1": None}, "tolti": {}} and time.time() - d["adesso"]["ora"] < 9)
+    ok("senza contatori: niente coda, il pubblico resta con numero ignoto e non zero", d["adesso"] | {"ora": 0} == {"ora": 0, "oggi": "2026-03-31", "soglia": "2026-03-04", "coda": 0, "stime": [[f"2026-03-{x}"] * 2 + [0] for x in (29, 30, 31)], "vecchi": False, "interi": False, "letti": 2, "video": {"AAAAAAAAAA1": None}, "tolti": {}} and time.time() - d["adesso"]["ora"] < 9)
     ok(f"letti: nessun guasto {g}", g is None and d["guasto"] is None and time.time() - d["ora"] < 9)
     ok("giorni: visite, minuti, iscritti netti", d["giorni"] == [["2026-03-27", 3, 7.3, 1], ["2026-03-28", 0, 0.0, -1]] and d["fino"] == "2026-03-28")
     ok("inizio e uscite nel giorno del Pacifico, come i giorni di YouTube", d["inizio"] == "2026-01-09" and d["uscite"] == [["2026-03-04", "AAAAAAAAAA1"]])
@@ -258,44 +263,105 @@ def pagina():
         ok(f"{periodo}: confronto col periodo prima", (f"{numeri.mila(prima)} nei" in x) if periodo == "28" else ("niente confronto" in x) if periodo == "12" else "dal " in x)
         usciti = sum(int(z or 0) for z in re.findall(r"</td><td>(\d*)</td></tr>", x)); ok(f"{periodo}: uscite segnate tutte {usciti}", usciti == sum(fine - date.fromisoformat(u) < timedelta(days=n) for u, _ in d["uscite"]))
     ok("di serie 12 mesi", 'periodo=12" aria-current=true' in vedi(d, "") and 'periodo=12" aria-current=true' in vedi(d, "<x>"))
-    # visite fino a oggi: la coda
-    v = lambda s: int(s.replace(".", "")) if s != "?" else None
-    cifra = lambda x: v(re.search(r"Visite</dt><dd><b>([\d.?]+)", x)[1])
-    tab_ = lambda x: [v(z) for z in re.findall(r"</th><td>([\d.?]+)</td><td>", x)]
-    oggi = date.today(); fino = oggi - timedelta(days=3); G_ = lambda g: g.isoformat()
-    tipo = {"inizio": G_(oggi - timedelta(days=600)), "fino": G_(fino), "ora": time.time() - 60, "provato": time.time() - 60, "guasto": None, "canale": {"visite": 8000, "video": 40, "iscritti": 100}, "titoli": {},
-            "giorni": [[G_(oggi - timedelta(days=200)), 6000, 900, 3], [G_(fino - timedelta(days=40)), 14, 5, 0], [G_(fino - timedelta(days=8)), 20, 8, 0], [G_(fino), 15, 3, 0]],
-            "uscite": [[G_(oggi - timedelta(days=200)), "VECCHIO0001"], *([G_(fino + timedelta(days=k // 2)), f"NUOVO{k:06d}"] for k in range(7))],
-            "video": {k: [{"id": "NUOVO000001", "titolo": "Nuovo", "visite": 1000}] for k in ("28", "12", "tutto")},
-            "adesso": {"ora": time.time() - 60, "oggi": G_(oggi), "soglia": G_(oggi - timedelta(days=27)), "coda": 3135, "vecchi": True, "video": {"VECCHIO0001": 5000, "NUOVO000001": 3150}}}
-    for periodo, atteso in (("28", 3170), ("12", 9184), ("tutto", 9184)):
-        x = canale(vedi(tipo, periodo)); r = tab_(x)
-        ok(f"coda {periodo}: cifra {cifra(x)} = tabella, la coda in una riga sua", cifra(x) == atteso == sum(r) and r[0] == 3135 and x.count('class="colonna conto"') == 3 and x.count("non ancora divise per giorno</small>") == 1)
-        ok(f"coda {periodo}: spiegata in legenda e testo, uscite di quei giorni segnate", "tutto insieme" in x and "mancano quelle dopo il" in x and re.search(r"divise per giorno</small></th><td>3.135</td><td>5</td>", x) and "numeri piccoli" not in x)
-        ok(f"coda {periodo}: minuti e iscritti col loro ultimo giorno", x.count(f"<span>fino al {numeri.gg(fino)}") == 2 and "100 iscritti" in x)
-    x = canale(vedi(tipo, "28")); ok("coda: il contatore in ritardo del canale non si usa, la somma dei video si'", "8.000" not in x and "8.150" in x and "14 nei 28 giorni prima" in x and "11 min" in x)
-    ok("Tutto piu' alto dei contatori: detto perche'", "video cancellati" in canale(vedi(tipo, "tutto")) and "video cancellati" not in x)
-    ok("pochi giorni di Analytics accanto a migliaia: colonna bassa, non sparita", all(float(a) - float(b) >= 1.9 for a, b in re.findall(r'class="colonna" d="M[\d.]+ (\d+)V([\d.]+)', re.sub(r"V([\d.]+)q0 -([\d.]+)", lambda m: f"V{float(m[1]) - float(m[2]):.1f}q", x))))
-    vecchio = {k: z for k, z in tipo.items() if k != "adesso"}
-    x = canale(vedi(vecchio, "28")); ok("file di prima, senza contatori: come ieri, col giorno in cui finisce", cifra(x) == 35 and "conto" not in re.sub(r"contat", "", x) and "Visite contate fino al" in x and len(tab_(x)) == 28 and "resta indietro" in x)
-    con = lambda **k: tipo | {"adesso": tipo["adesso"] | k}
-    x = canale(vedi(con(coda=0), "28")); ok("coda ignota: «?», mai zero, e il totale dice fin dove arriva", cifra(x) == 35 and tab_(x)[0] is None and "Visite contate fino al" in x and "colonna conto" not in x and "non ancora contate" in x)
-    x = canale(vedi(con(ora=time.time() - 3 * 86400) | {"guasto": "rete"}, "28")); ok("numeri di tre giorni fa: niente «a ora»", "a ora" not in re.sub("ancora", "", x) and "alle" in x and "3.170" in x)
-    ok("contatore non detto: si dice", "Di un video YouTube non dice" in canale(vedi(con(video={"NUOVO000001": 3150, "NUOVO000002": None}), "28")))
-    x = canale(vedi(tipo | {"fino": None, "giorni": [], "inizio": G_(oggi - timedelta(days=2))}, "28")); ok("canale nuovo: le visite ci sono, minuti e iscritti ignoti, nessun grafico", cifra(x) == 3135 and x.count("<b>?</b>") == 2 and "<svg" not in x and "Nuovo" in x)
-    x = canale(vedi(tipo | {"giorni": [[G_(oggi - timedelta(days=60)), 500, 9, 0]], "fino": G_(oggi - timedelta(days=60))}, "28")); ok("Analytics fermo da due mesi: solo la coda, nessun confronto inventato", cifra(x) == 3135 and tab_(x) == [3135] and "nei 28 giorni prima" not in re.sub(r"<span>fino.*?</span>", "", x) and "non ha ancora" not in x)
-    cent = [[G_(oggi - timedelta(days=k)), 200, 9, 0] for k in range(3, 120)]
-    x = canale(vedi(tipo | {"giorni": cent}, "28")); ok("aumento solo della coda: detto a parte, il confronto e' fra giorni contati", "5.600 fino al" in x and "5.600 nei 28 giorni prima<" in x and cifra(x) == 8735)
-    x = canale(vedi(con(interi=True, vecchi=False) | {"giorni": cent}, "28")); ok("coda di tutti: 28 giorni fino a oggi contro i 28 prima", cifra(x) == 25 * 200 + 3135 and "5.600 nei 28 giorni prima, +45%" in x and "mancano" not in x)
-    x = canale(vedi(con(coda=1), "28")); ok("una visita sola: al singolare, nel testo, nel fumetto e in tabella", "1 visita è arrivata" in x and "1 visita, non ancora divisa per giorno" in x and "non ancora divisa per giorno</small>" in x and "1 visite" not in x and "1 visita, non ancora divise" not in x)
-    x = canale(vedi(con(coda=0, interi=True, vecchi=False), "28")); ok("coda zero di tutti i video: e' uno zero vero", tab_(x)[0] == 0 and "non sono saliti" in x)
-    x = canale(vedi(con(coda=0), "tutto")); ok("coda zero coi vecchi ignoti: detto cosa manca", "mancano quelle dopo il" in x and "Visite contate fino al" in x)
-    for q in (9e11, -5, time.time() + 3 * 86400):
+    def code_(oggi, ok):
+        # visite fino a oggi: la coda
+        v = lambda s: int(s.replace(".", "")) if s != "?" else None
+        cifra = lambda x: v(re.search(r"Visite</dt><dd><b>([\d.?]+)", x)[1])
+        tab_ = lambda x: [v(z) for z in re.findall(r"</th><td>([\d.?]+)</td><td>", x)]
+        fino = oggi - timedelta(days=3); G_ = lambda g: g.isoformat()
+        vero = {"inizio": G_(oggi - timedelta(days=600)), "fino": G_(fino), "ora": time.time() - 60, "provato": time.time() - 60, "guasto": None, "canale": {"visite": 8000, "video": 40, "iscritti": 100}, "titoli": {},
+                "giorni": [[G_(oggi - timedelta(days=200)), 6000, 900, 3], [G_(fino - timedelta(days=40)), 14, 5, 0], [G_(fino - timedelta(days=8)), 20, 8, 0], [G_(fino), 15, 3, 0]],
+                "uscite": [[G_(oggi - timedelta(days=200)), "VECCHIO0001"], *([G_(fino + timedelta(days=k // 2)), f"NUOVO{k:06d}"] for k in range(7))],
+                "video": {k: [{"id": "NUOVO000001", "titolo": "Nuovo", "visite": 1000}] for k in ("28", "12", "tutto")},
+                "adesso": {"ora": time.time() - 60, "oggi": G_(oggi), "soglia": G_(oggi - timedelta(days=27)), "coda": 3135, "vecchi": True, "video": {"VECCHIO0001": 5000, "NUOVO000001": 3150}}}
+        for periodo, atteso in (("28", 3170), ("12", 9184), ("tutto", 9184)):
+            x = canale(vedi(vero, periodo)); r = tab_(x)
+            # in «Tutto» (colonne di un mese) i primi giorni del mese cambiano le cose: giorni uniti a cavallo di due mesi hanno una colonna loro, e un mese senza giorni contati e' tutto stima
+            in_parte = periodo == "12" or periodo == "tutto" and fino.month == oggi.month
+            insieme = periodo == "28" or periodo == "tutto" and fino.month != oggi.month
+            ok(f"coda {periodo}: cifra {cifra(x)} = tabella, nessuna riga doppia", cifra(x) == atteso == sum(r) and r[0] >= 3135 and (r[0] == 3135 or periodo != "28") and x.count('class="colonna conto"') == 3 and x.count("<small>") == 1 and ("in parte stima<" in x) == in_parte)
+            ok(f"coda {periodo}: spiegata in legenda e testo, uscite di quei giorni segnate", "Tratteggio: stima dai contatori dei video, dal" in x and ("insieme: le letture non bastano a separarli" in x) == insieme and "mancano quelle dopo il" in x and re.search(r"stima.*?</small></th><td>[\d.]+</td><td>[567]</td>", x) and "numeri piccoli" not in x)
+            ok(f"coda {periodo}: minuti e iscritti col loro ultimo giorno", x.count(f"<span>fino al {numeri.gg(fino)}") == 2 and "100 iscritti" in x)
+        x = canale(vedi(vero, "28")); ok("coda: il contatore in ritardo del canale non si usa, la somma dei video si'", "8.000" not in x and "8.150" in x and "14 nei 28 giorni prima" in x and "11 min" in x)
+        ok("Tutto piu' alto dei contatori: detto perche'", "video cancellati" in canale(vedi(vero, "tutto")) and "video cancellati" not in x)
+        ok("pochi giorni di Analytics accanto a migliaia: colonna bassa, non sparita", all(float(a) - float(b) >= 1.9 for a, b in re.findall(r'class="colonna" d="M[\d.]+ (\d+)V([\d.]+)', re.sub(r"V([\d.]+)q0 -([\d.]+)", lambda m: f"V{float(m[1]) - float(m[2]):.1f}q", x))))
+        vecchio = {k: z for k, z in vero.items() if k != "adesso"}
+        x = canale(vedi(vecchio, "28")); ok("file di prima, senza contatori: come ieri, col giorno in cui finisce", cifra(x) == 35 and "conto" not in re.sub(r"contat", "", x) and "Visite contate fino al" in x and len(tab_(x)) == 28 and "resta indietro" in x)
+        con = lambda **k: vero | {"adesso": vero["adesso"] | k}
         for periodo in ("28", "12", "tutto"):
-            ok(f"ora assurda {q:.0f}, {periodo}: come un file rotto", all("non sono ancora stati letti" in canale(vedi(z, periodo)) for z in (con(ora=q), tipo | {"ora": q})))
-    x = canale(vedi(tipo | {"giorni": [[a, 200 if b > -4 else 2000, 9, 0] for b, (a, *_) in enumerate(cent[::-1], -92)][:]} | {"adesso": tipo["adesso"] | {"coda": 5}}, "28")); ok("calo dei giorni contati: detto, perche' e' alla pari", re.search(r"5.600 fino al .*? 56.000 nei 28 giorni prima, −90%", x))
-    for nome, z in {"lista": [], "data": {"oggi": "x"}, "prima dell'ultimo giorno": {"oggi": "2020-01-01"}, "negativa": {"coda": -5}, "testo": {"coda": "9"}, "infinita": {"coda": 1e999}, "video": {"video": [1]}, "contatore": {"video": {"NUOVO000001": "x"}}, "anno 9999": {"oggi": "9999-12-31"}}.items():
-        x = canale(vedi(tipo | {"adesso": tipo["adesso"] | z if isinstance(z, dict) else [1]}, "28")); ok(f"contatori strani ({nome}): pagina in piedi, nessun numero", "non sono ancora stati letti" in x)
+            x = canale(vedi(con(coda=0), periodo)); ok(f"coda ignota, {periodo}: sotto il posto vuoto niente «stima»", "stima</text>" not in x and "graffa" not in x and "Tratteggio" not in x and "stima" not in " ".join(re.findall(r'aria-label="(Visite[^"]*)"', x)) and "non ancora contate" in x)
+            x = canale(vedi(con(coda=0, interi=True, vecchi=False, stime=[[G_(fino + timedelta(days=k))] * 2 + [0] for k in (1, 2, 3)]), periodo)); ok(f"stima tutta zero, {periodo}: niente tratteggio, niente legenda del tratteggio", "stima</text>" not in x and "graffa" not in x and "Tratteggio" not in x and "colonna conto" not in x and "non sono saliti" in x and " a ora. Il valore" in x and "non ancora contate" not in x)
+        x = canale(vedi(con(coda=0), "28")); ok("coda ignota: «?», mai zero, e il totale dice fin dove arriva", cifra(x) == 35 and tab_(x)[0] is None and "Visite contate fino al" in x and "colonna conto" not in x and "non ancora contate" in x)
+        x = canale(vedi(con(ora=time.time() - 3 * 86400) | {"guasto": "rete"}, "28")); ok("numeri di tre giorni fa: niente «a ora»", "a ora" not in re.sub("ancora", "", x) and "alle" in x and "3.170" in x)
+        ok("contatore non detto: si dice", "Di un video YouTube non dice" in canale(vedi(con(video={"NUOVO000001": 3150, "NUOVO000002": None}), "28")))
+        x = canale(vedi(vero | {"fino": None, "giorni": [], "inizio": G_(oggi - timedelta(days=2))}, "28")); ok("canale nuovo: le visite ci sono, minuti e iscritti ignoti, nessun grafico", cifra(x) == 3135 and x.count("<b>?</b>") == 2 and "<svg" not in x and "Nuovo" in x)
+        x = canale(vedi(vero | {"giorni": [[G_(oggi - timedelta(days=60)), 500, 9, 0]], "fino": G_(oggi - timedelta(days=60))}, "28")); ok("Analytics fermo da due mesi: solo la coda, nessun confronto inventato", cifra(x) == 3135 and tab_(x) == [3135] and "nei 28 giorni prima" not in re.sub(r"<span>fino.*?</span>", "", x) and "non ha ancora" not in x)
+        cent = [[G_(oggi - timedelta(days=k)), 200, 9, 0] for k in range(3, 120)]
+        x = canale(vedi(vero | {"giorni": cent}, "28")); ok("aumento solo della coda: detto a parte, il confronto e' fra giorni contati", "5.600 fino al" in x and "5.600 nei 28 giorni prima<" in x and cifra(x) == 8735)
+        x = canale(vedi(con(interi=True, vecchi=False) | {"giorni": cent}, "28")); ok("coda di tutti: 28 giorni fino a oggi contro i 28 prima", cifra(x) == 25 * 200 + 3135 and "5.600 nei 28 giorni prima, +45%" in x and "mancano" not in x)
+        x = canale(vedi(con(coda=1), "28")); ok("una visita sola: al singolare, nel testo, nel fumetto e in tabella", "1 visita è arrivata" in x and "non l'ha ancora divisa" in x and "1 visita, stima" in x and "stima</small>" in x and "1 visite" not in x and "nel grafico è una stima" in x)
+        x = canale(vedi(con(coda=1), "12")); ok("una sola visita stimata nella settimana: al singolare", "di cui 1 stimata" in x and "1 stimate" not in x)
+        aria = lambda x: re.search(r'aria-label="(Visite[^"]*)"', x)[1]
+        x = aria(canale(vedi(con(coda=1) | {"giorni": [[G_(fino), 8999, 9, 0]]}, "12"))); ok(f"chi ascolta: colonna quasi tutta contata, solo in parte stima {x[:110]}", "9.000, dal" in x and ", in parte stima. " in x)
+        x = aria(canale(vedi(vero, "28"))); ok("chi ascolta: colonna tutta stimata", "3.135, " in x and ", stima. " in x and "in parte" not in x)
+        for periodo, n in (("28", "i 28 giorni"), ("12", "i 12 mesi")):
+            x, y = (numeri.spiega(numeri.leggi(), periodo) for _ in (1, 2) if vedi(con(coda=3135 if _ == 1 else 0)))
+            ok(f"{periodo}: la frase non smentisce il grafico, che va avanti dopo l'ultimo giorno contato", "finiscono" not in x + y and x.endswith(f"nel totale ci sono {n} fino a lì e la stima dei giorni dopo.") and y.endswith(f"nel totale ci sono {n} fino a lì."))
+        x = canale(vedi(con(coda=0, interi=True, vecchi=False), "28")); ok("coda zero di tutti i video: e' uno zero vero", tab_(x)[0] == 0 and "non sono saliti" in x)
+        x = canale(vedi(con(coda=0), "tutto")); ok("coda zero coi vecchi ignoti: detto cosa manca", "mancano quelle dopo il" in x and "Visite contate fino al" in x)
+        # le stime, giorno per giorno
+        S3 = lambda *n: [[G_(fino + timedelta(days=k + 1)), G_(fino + timedelta(days=k + 1)), x] for k, x in enumerate(n)]
+        righe_ = lambda x: re.findall(r'<tr><th scope="row">(.*?)</th><td>([\d.?]+)</td>', x)
+        x = canale(vedi(con(stime=S3(1000, 1500, 635)), "28")); r = righe_(x); viva = datetime.now(numeri.ROMA).date() == oggi
+        ok(f"tre giorni stimati: una colonna l'uno, scritto «stima», oggi non finito {r[:3]}", [b for _, b in r[:3]] == ["635", "1.500", "1.000"] and all("<small>stima</small>" in a for a, _ in r[:3]) and (", oggi, finora<" if viva else ", finora<") in r[0][0]
+           and x.count('class="colonna conto"') == 9 and x.count('class="sotto">stima</text>') == 3 and cifra(x) == 3170 == sum(tab_(x)) and "insieme" not in x and "3135" not in x)
+        ok("la stima e' detta anche a chi ascolta", all("stima dai contatori" in a for a in re.findall(r'aria-label="(Visite[^"]*)"', x)) and x.count('data-valore="635 visite, stima') == 3)
+        due = [S3(1000)[0], [G_(oggi - timedelta(days=1)), G_(oggi), 2135]]
+        x = canale(vedi(con(stime=due), "28")); r = righe_(x); nome = numeri.tratto(oggi - timedelta(days=1), oggi)
+        ok(f"due giorni uniti: una colonna sola, col nome di tutti e due {r[:2]}", r[0][1] == "2.135" and r[0][0].startswith(nome) and x.count(f">{nome}</text>") == 3 and f"{nome.capitalize()} insieme: le letture non bastano" in x and len(r) == 30 and sum(tab_(x)) == 3170)
+        x = canale(vedi(con(stime=[[G_(fino + timedelta(days=1)), G_(fino + timedelta(days=2)), 2500], S3(0, 0, 635)[2]]), "28")); nome = numeri.tratto(fino + timedelta(days=1), fino + timedelta(days=2))
+        ok(f"giorni uniti prima di un altro: il grafico dice quali sono, a ogni larghezza {nome}", x.count(f'class="sotto">stima, {nome} insieme</text>') == 3)
+        mezzo = [("x", 9, None, [], "")] * 5 + [("x", 9, None, [], "", 9, "stima"), ("x", 0, None, [], "", 0, "non ancora contate", True), ("x", 9, "oggi", [], "", 9, "stima")]; k = numeri.colonne(mezzo, 328); ok("giorno che non si sa fra due stimati: fuori dalla graffa, «stima» una volta sola", k.count('class="graffa"') == 2 and k.count(">stima</text>") == 1)
+        larghe = [("x", 9, None, [], "")] * 9 + [("x", 9, f"2{k}-2{k + 1} dic", [], "", 9, "stima") for k in range(9)] + [("x", 9, "oggi", [], "", 9, "stima")]; ok("troppi giorni uniti per lo spazio: detto senza elenco", ">stima, alcuni giorni insieme</text>" in numeri.colonne(larghe, 328, 242))
+        ok("nomi dei giorni uniti", [numeri.tratto(date(2022, 12, a), b) for a, b in ((30, date(2022, 12, 31)), (31, date(2023, 1, 1)), (31, date(2022, 12, 31)))] == ["30-31 dic", "31 dic-1 gen", "31 dic"])
+        for nome, z in {"manca": None, "testo": "x", "coppie strane": [[1]], "somma sbagliata": S3(1, 2, 3), "negativa": S3(-5, 3135, 5), "giorno saltato": [S3(1000, 0, 0)[0], S3(0, 0, 2135)[2]], "non arriva a oggi": S3(1000, 2135), "virgola": S3(1000.5, 1500, 634.5), "vuota": [], "infinita": [[G_(oggi), G_(oggi), 1e999]], "anno 9999": [[G_(fino + timedelta(days=1)), "9999-12-31", 0], [G_(fino + timedelta(days=1)), G_(oggi), 3135]]}.items():
+            x = canale(vedi(con(stime=z), "28")); ok(f"stime rovinate ({nome}): totale uguale, i giorni in una colonna sola", cifra(x) == 3170 and tab_(x)[0] == 3135 and len(tab_(x)) == 29)
+        x = canale(vedi(con(stime=S3(3135, 0, 0)), "28")); ok("zero sui soli video che si sanno: «?», non zero", tab_(x)[:3] == [None, None, 3135])
+        x = canale(vedi(con(stime=S3(3135, 0, 0), interi=True, vecchi=False), "28")); ok("zero di tutti i video: e' zero", tab_(x)[:3] == [0, 0, 3135])
+        for periodo in ("12", "tutto"):
+            x = canale(vedi(con(stime=S3(1000, 1500, 635)), periodo)); r = tab_(x)
+            detta = "stima" if periodo == "tutto" and (fino + timedelta(days=1)).month != fino.month else "in parte stima"      # tre giorni tutti in un mese nuovo
+            ok(f"{periodo}: la stima sta nella sua settimana o mese, dichiarata", sum(r) == cifra(x) == 9184 and ("di cui" in x and "stimate, dal" in x if detta != "stima" else "visite, stima" in x) and "stimate&quot;" not in x and f'class="sotto">{detta}</text>' in x)
+        D_ = lambda m, g, a=2022: date(a, m, g); T3 = lambda *x: [(i, f, 1) for i, f in x]
+        p = lambda da, a, k, *x: numeri.pezzi(da, a, k, T3(*x))
+        r = p(D_(1, 5), D_(1, 2, 2023), "tutto", (D_(12, 30), D_(1, 1, 2023)), (D_(1, 2, 2023),) * 2)
+        ok(f"giorni uniti a cavallo di due mesi: una colonna loro, dicembre si ferma prima e gennaio comincia dopo {[x[2] for x in r[-3:]]}", [x[2] for x in r[-3:]] == ["dicembre 2022, fino al 29", "30 dic-1 gen 2023", "2 gen 2023"])
+        r = [p(D_(1, 5), a, "tutto", (D_(12, 31), D_(1, 1, 2023)), (D_(1, 2, 2023), a))[-1][2] for a in (D_(1, 3, 2023), D_(1, 31, 2023))]; ok(f"il mese che comincia dopo i giorni uniti ha un nome chiaro {r}", r == ["2-3 gen 2023", "gennaio 2023, dal 2"])
+        r = p(D_(1, 5), D_(1, 2, 2023), "tutto", *((g,) * 2 for g in (D_(12, 31), D_(1, 1, 2023), D_(1, 2, 2023)))); ok("giorni divisi a cavallo di due mesi: ognuno nel suo", [len(x[4]) for x in r[-3:]] == [0, 1, 2] and r[-2][2] == "dicembre 2022")
+        caso, male = random.Random(5), []
+        for _ in range(400):
+            a = D_(12, 1) + timedelta(days=caso.randrange(60)); da, k = a - timedelta(days=caso.choice((0, 3, 27, 366, 900, 4000))), caso.choice(("28", "12", "tutto")); z, u = a, []
+            while z >= da and len(u) < caso.randrange(1, 6):
+                i = max(da, z - timedelta(days=caso.choice((0, 0, 1, 2, 9)))); u.insert(0, (i, z, 1)); z = i - timedelta(days=1)
+            if k == "28" and (a - da).days > 40:
+                continue
+            r = numeri.pezzi(da, a, k, u)
+            if not (r[0][0] == da and r[-1][1] == a and all(x[0] <= x[1] for x in r) and all((q[0] - p_[1]).days == 1 for p_, q in zip(r, r[1:])) and [s for x in r for s in x[4]] == u):
+                male.append((da, a, k, u))
+        ok(f"a caso: ogni giorno in una colonna sola, ogni stima una volta {male[:1]}", not male)
+        class Notte(datetime):
+            now = classmethod(lambda c, z=None: datetime(oggi.year, oggi.month, oggi.day, 3, tzinfo=z) + timedelta(days=1))
+        numeri.datetime = Notte; x = canale(vedi(con(stime=S3(1000, 1500, 635)), "28")); numeri.datetime = datetime
+        ok("di notte in Italia e' gia' domani: si scrive la data e non «oggi»", f"{numeri.gg(oggi, True)}, finora<" in x and ", oggi" not in x and f">{numeri.gg(oggi)}</text>" in x)
+        for q in (9e11, -5, time.time() + 3 * 86400):
+            for periodo in ("28", "12", "tutto"):
+                ok(f"ora assurda {q:.0f}, {periodo}: come un file rotto", all("non sono ancora stati letti" in canale(vedi(z, periodo)) for z in (con(ora=q), vero | {"ora": q})))
+        x = canale(vedi(vero | {"giorni": [[a, 200 if b > -4 else 2000, 9, 0] for b, (a, *_) in enumerate(cent[::-1], -92)][:]} | {"adesso": vero["adesso"] | {"coda": 5}}, "28")); ok("calo dei giorni contati: detto, perche' e' alla pari", re.search(r"5.600 fino al .*? 56.000 nei 28 giorni prima, −90%", x))
+        for nome, z in {"lista": [], "data": {"oggi": "x"}, "prima dell'ultimo giorno": {"oggi": "2020-01-01"}, "negativa": {"coda": -5}, "testo": {"coda": "9"}, "infinita": {"coda": 1e999}, "video": {"video": [1]}, "contatore": {"video": {"NUOVO000001": "x"}}, "anno 9999": {"oggi": "9999-12-31"}}.items():
+            x = canale(vedi(vero | {"adesso": vero["adesso"] | z if isinstance(z, dict) else [1]}, "28")); ok(f"contatori strani ({nome}): pagina in piedi, nessun numero", "non sono ancora stati letti" in x)
+    code_(OGGI, ok)
+    for g in CAMBI:
+        code_(g, lambda nome, vale, g=g: ok(f"oggi {g}: {nome}", vale))
     pochi = d | {"giorni": [[a, 1 if k % 30 == 0 else 0, 1, 0] for k, (a, *_) in enumerate(d["giorni"])]}
     x = canale(vedi(pochi, "28")); ok("pochi numeri: lo dice, nessuna percentuale", "numeri piccoli" in x and "%" not in re.sub(r'<svg.*?</svg>', "", x))
     x = canale(vedi(d | {"giorni": [[a, 0, 0, 0] for a, *_ in d["giorni"]], "video": {}}, "28")); ok("zero visite: una frase, nessun grafico vuoto", "Nessuna visita dal" in x and "<svg" not in x and "I più visti" not in x)
@@ -378,9 +444,9 @@ def pagina():
 
 # ------------------------------------------------------------------ parte «giorni»
 class Mondo:
-    """Un canale finto coerente, letto un giorno dopo l'altro: v = {id: (uscito, visite(giorno))}, terzo = data che dice YouTube se diversa. Analytics indietro di `lag` giorni, contatori a ora."""
+    """Un canale finto coerente, letto un giorno dopo l'altro: v = {id: (uscito, visite(giorno))}, terzo = data che dice YouTube se diversa; esce = {id: ora di uscita}, senno' a mezzanotte. Analytics indietro di `lag` giorni, contatori a ora."""
     def __init__(self, nato, v, lag=3, ora=23.9999, via=None):
-        self.nato, self.v, self.lag, self.ora, self.via, self.sporco, self.chieste = nato, v, lag, ora, via or {}, {}, []
+        self.nato, self.v, self.lag, self.ora, self.via, self.sporco, self.stato, self.chieste, self.esce = nato, v, lag, ora, via or {}, {}, {}, [], {}
 
     def conta(self, i, a, b):
         n, f = self.v[i][:2]; a, b = max(a, n), min(b, self.via.get(i, date.max) - timedelta(days=1))
@@ -390,12 +456,12 @@ class Mondo:
         import numeri, statistiche
         from zoneinfo import ZoneInfo
         from types import SimpleNamespace as S
-        t = datetime(g.year, g.month, g.day, tzinfo=ZoneInfo("America/Los_Angeles")).timestamp() + self.ora * 3600
-        statistiche.time = S(time=lambda: t); R = lambda x: S(execute=lambda: x); quando = lambda q: f"{q}T20:00:00Z"
-        oggi = lambda i: round(self.v[i][1](g) * self.ora / 24) if g >= self.v[i][0] else 0
-        vivi = [i for i in self.v if self.v[i][0] <= g < self.via.get(i, date.max)]
+        t = datetime(g.year, g.month, g.day, tzinfo=ZoneInfo("America/Los_Angeles")).timestamp(); t += ((datetime(g.year, g.month, g.day, tzinfo=ZoneInfo("America/Los_Angeles")) + timedelta(days=1)).timestamp() - t) * self.ora / 24       # il giorno del cambio d'ora dura 23 o 25 ore
+        statistiche.time = S(time=lambda: t); R = lambda x: S(execute=lambda: x); quando = lambda q: q if "T" in str(q) else f"{q}T20:00:00Z"
+        da_ = lambda i: self.esce.get(i, 0) if g == self.v[i][0] else 0; oggi = lambda i: round(self.v[i][1](g) * (self.ora - da_(i)) / (24 - da_(i))) if g >= self.v[i][0] else 0
+        vivi = [i for i in self.v if self.v[i][0] <= g < self.via.get(i, date.max) and self.ora >= da_(i)]
         can = {"items": [{"id": "UCmio", "snippet": {"title": "x", "publishedAt": quando(self.nato)}, "statistics": {"viewCount": "0", "videoCount": str(len(vivi)), "subscriberCount": "1"}, "contentDetails": {"relatedPlaylists": {"uploads": "U"}}}]}
-        uno = lambda i: {"id": i, "snippet": {"title": i, "publishedAt": quando(self.v[i][-1] if len(self.v[i]) > 2 else self.v[i][0])}, "status": {"privacyStatus": "public"}, "statistics": {"viewCount": str(self.conta(i, date.min, g - timedelta(days=1)) + oggi(i) + self.sporco.get(i, 0))}}
+        uno = lambda i: {"id": i, "snippet": {"title": i, "publishedAt": (datetime(*self.v[i][0].timetuple()[:3], tzinfo=ZoneInfo("America/Los_Angeles")) + timedelta(hours=self.esce[i])).isoformat() if i in self.esce else quando(self.v[i][-1] if len(self.v[i]) > 2 else self.v[i][0])}, "status": {"privacyStatus": self.stato.get(i, "public")}, "statistics": {"viewCount": str(self.conta(i, date.min, g - timedelta(days=1)) + oggi(i) + self.sporco.get(i, 0))}}
         yt = S(channels=lambda: S(list=lambda **k: R(can)), playlistItems=lambda: S(list=lambda **k: R({"items": [{"contentDetails": {"videoId": i}} for i in vivi]}), list_next=lambda *a: None), videos=lambda: S(list=lambda id, **k: R({"items": [uno(i) for i in id.split(",")]})))
         self.chieste = []
 
@@ -416,6 +482,15 @@ class Mondo:
         self.accanto = {k: re.search(r"Visite</dt><dd><b>[\d.]+</b>(?:<span>(.*?)</span>)?", x)[1] for k, x in self.x.items()}
         # vale sempre: nessuno supera il totale, e il file resta piccolo
         assert all(sum(v.values()) <= n for v, n in zip(self.primi.values(), self.tot)) and len(self.d["storia"]) <= 12, (self.primi, self.tot)
+        assert sum(n for *_, n in self.d["adesso"]["stime"]) == self.d["adesso"]["coda"] and len(self.d["vicine"]) <= 24
+        return self
+
+    def stime(self):
+        return [(i[5:] if i == f_ else f"{i[5:]}/{f_[5:]}", n) for i, f_, n in self.d["adesso"]["stime"]]
+
+    def ore(self, g, ore):
+        for o in ore:
+            self.ora = o; self.leggi(g)
         return self
 
     def vero(self):
@@ -439,7 +514,7 @@ def giorni():
     m = Mondo(D(6, 1), {A: (D(12, 1), fisso(1000))}); r = giri(m, D(12, 28), 8)
     ok(f"video che passa i 28 giorni: ogni totale e' quello vero, mai in calo {[x[0] for x in r[:3]]}", all(a == b for a, b in r) and r[1][0] == [28000, 29000, 29000])
     m = Mondo(D(6, 1), {A: (D(12, 1), fisso(1000))}, ora=9); r = giri(m, D(12, 26), 9); ok("lo stesso letto alle 9 di mattina: mai in calo", all(x[0][2] < y[0][2] for x, y in zip(r, r[1:])))
-    m = Mondo(D(6, 1), {A: (D(12, 1), fisso(1000))}); giri(m, D(12, 29), 1); ok("prima lettura dopo i 28 giorni: coda ignota, e la pagina dice cosa manca", m.tot[2] == 26000 and "Dei video usciti prima del 2 dic mancano quelle dopo il 26 dic" in m.x["tutto"] and "finiscono lì" in m.x["28"])
+    m = Mondo(D(6, 1), {A: (D(12, 1), fisso(1000))}); giri(m, D(12, 29), 1); ok("prima lettura dopo i 28 giorni: coda ignota, e la pagina dice cosa manca", m.tot[2] == 26000 and "Dei video usciti prima del 2 dic mancano quelle dopo il 26 dic" in m.x["tutto"] and "nel totale ci sono i 28 giorni fino a lì" in m.x["28"])
     m = Mondo(D(6, 1), {A: (D(12, 1), fisso(1000))}); giri(m, D(12, 27), 1); x = [m.leggi(q).tot[2] for q in (D(12, 31), D(1, 9, 2023))]; ok(f"PC spento per giorni: si va in proporzione, il totale resta quello vero {x}", x == [31000, 40000])
     vecchio = {A: (D(1, 1, 2021), lambda g: 1100 if g >= D(12, 4) else 1000), B: (D(12, 20), fisso(20))}
     m = Mondo(D(1, 1, 2021), vecchio); giri(m, D(12, 31), 1)
@@ -468,6 +543,54 @@ def giorni():
         f.write_text(json.dumps(buono | {"storia": z})); m.leggi(D(12, 31)); ok(f"storia rovinata ({nome}): si riparte da capo, senza inventare", m.d["adesso"]["coda"] == 0 and m.d["adesso"]["vecchi"] and m.tot[0] == 2800)
     f.write_text(json.dumps(buono)); m = Mondo(D(2, 1, 2021), {B: (D(12, 20), fisso(10))}); m.leggi(D(12, 31)); ok("altro canale: i video di prima non diventano «cancellati»", not m.d["adesso"]["tolti"] and m.tot[0] == 120)
     m = Mondo(D(1, 1, 2021), uno, lag=60); giri(m, D(12, 20), 9); ok("Analytics fermo da due mesi: nei 28 giorni non entra la crescita di prima", m.tot[0] <= 2800 and m.d["adesso"]["vecchi"])
+
+    # le stime giorno per giorno: letture ogni ora, Analytics indietro di tre giorni
+    TUTTE, ESATTO = [x + .5 for x in range(24)], {A: (D(12, 1), lambda g: g.day * 240), B: (D(6, 1), lambda g: 24 * (40 - g.day)), "CCCCCCCCCC1": (D(12, 30), fisso(480))}
+    circa = lambda a, b: len(a) == len(b) and all(x[0] == y[0] and abs(x[1] - y[1]) <= 30 for x, y in zip(a, b))       # fra due letture si va in proporzione
+    di = lambda g: sum(v[1](g) for v in ESATTO.values() if v[0] <= g)
+    f.unlink(missing_ok=True); m = Mondo(D(6, 1), ESATTO)
+    for k in range(5):
+        m.ore(D(12, 26) + timedelta(days=k), TUTTE)
+    m.ore(D(12, 31), [9.5]); prima_ = json.loads(f.read_text())
+    ok(f"letture ogni ora: ogni giorno le sue visite, oggi quelle finora {m.stime()}", circa(m.stime(), [("12-29", di(D(12, 29))), ("12-30", di(D(12, 30))), ("12-31", round(di(D(12, 31)) * 9.5 / 24))]) and m.x["28"].count('class="colonna conto"') == 9)
+    m.lag = 2; m.ora = 10.5; m.leggi(D(12, 31)); x = [g for g in m.d["giorni"] if g[0] == "2022-12-29"]
+    ok(f"Analytics conta il 29: la sua stima sparisce, resta il dato vero {m.stime()}", x and x[0][1] == di(D(12, 29)) and circa(m.stime(), [("12-30", di(D(12, 30))), ("12-31", round(di(D(12, 31)) * 10.5 / 24))]) and m.tot[2] == sum(n for _, n, *_ in m.d["giorni"]) + m.d["adesso"]["coda"])
+    m.lag = 1; m.ora = 11.5; m.leggi(D(12, 31)); m.lag = 3; ok("e poi il 30", [a for a, _ in m.stime()] == ["12-31"])
+    for buco, (a, b), atteso in (("12 ore giuste", (18, 6), 3), ("12 ore e mezza", (18, 6.5), 2), ("una notte di 8 ore", (20, 4), 3)):
+        f.unlink(); m = Mondo(D(6, 1), ESATTO); [m.ore(D(12, x), TUTTE) for x in (27, 28, 29)]; m.ore(D(12, 30), [x for x in TUTTE if x < a] + [a]); m.ore(D(12, 31), [b, 12]); s = m.stime()
+        ok(f"PC spento, {buco}: {s}", len(s) == atteso and (s[1][0] == "12-30/12-31" if atteso == 2 else abs(s[1][1] - di(D(12, 30))) < 150) and abs(s[0][1] - di(D(12, 29))) <= 30)
+    f.unlink(); m = Mondo(D(6, 1), ESATTO); [m.ore(D(12, x), TUTTE) for x in (27, 28)]; m.ore(D(12, 31), [9, 10]); ok(f"PC spento due giorni: tutto insieme, niente zeri {m.stime()}", [a for a, _ in m.stime()] == ["12-29/12-31"] and m.stime()[0][1] == m.d["adesso"]["coda"] > 0)
+    f.unlink(); m = Mondo(D(6, 1), {A: (D(12, 31), fisso(960))}); m.ore(D(12, 31), [12]); ok(f"uscito oggi, una lettura sola: i giorni prima sono zero veri, le visite sono di oggi {m.stime()}", m.stime() == [("12-29", 0), ("12-30", 0), ("12-31", 480)])
+    f.unlink(); m = Mondo(D(6, 1), {A: (D(12, 31), fisso(960)), B: (D(12, 20), fisso(240))}); m.ore(D(12, 31), [12]); ok(f"uno uscito oggi e uno di prima, una lettura sola: insieme {m.stime()}", m.stime() == [("12-29/12-31", 1080)])
+    # uscito fra l'ultima lettura del giorno e la mezzanotte: prima dell'uscita valeva zero, non serve una lettura
+    for h, dopo_, atteso in ((23.2, [.5, 1.5], 3), (23.6, [.5, 1.5], 3), (23.9, [.5, 1.5], 3), (23.6, [11], 3), (23.6, [12], 2)):
+        f.unlink(); m = Mondo(D(6, 1), {"DDDDDDDDDD1": (D(12, 30), lambda g, h=h: round(60 * (24 - h)) if g == D(12, 30) else 1440)} | ESATTO); m.esce = {"DDDDDDDDDD1": h}; [m.ore(D(12, x), TUTTE) for x in (28, 29, 30)]; m.ore(D(12, 31), dopo_); s = m.stime()
+        ok(f"uscito alle {h}, letto alle {dopo_[0]} del giorno dopo: {s}", len(s) == atteso and (atteso == 2 or abs(s[1][1] - di(D(12, 30)) - 60 * (24 - h)) <= 30))
+    f.unlink(); m = Mondo(D(6, 1), {A: (D(12, 28), fisso(960)), B: (D(12, 20), fisso(240))}); [m.ore(D(12, x), TUTTE) for x in (28, 29, 30)]; m.ore(D(12, 31), [6]); s = m.stime()
+    m.v[A] = (*m.v[A], "2022-12-31T07:54:00Z"); m.ora = 6.01; m.leggi(D(12, 31)); ok(f"data di uscita cambiata dopo (era gia' visibile): la mezzanotte dopo viene dalle letture {m.stime()}", m.stime()[-1][0] == "12-31" and abs(m.stime()[-1][1] - s[-1][1]) <= 1)
+    # video tolto, e messo privato: le sue visite restano nei giorni in cui sono arrivate
+    f.unlink(); m = Mondo(D(6, 1), {A: (D(12, 28), fisso(960)), B: (D(12, 20), fisso(240))}, via={A: D(12, 31)}); [m.ore(D(12, x), TUTTE) for x in (28, 29, 30)]; m.ore(D(12, 31), [6, 12])
+    ok(f"video tolto il 31: le visite del 29 e del 30 restano li' {m.stime()}", m.stime() == [("12-29", 1200), ("12-30", 1180), ("12-31", 120)] and A in m.d["adesso"]["tolti"])
+    f.unlink(); m = Mondo(D(6, 1), {A: (D(12, 28), fisso(960)), B: (D(12, 20), fisso(240))}); [m.ore(D(12, x), TUTTE) for x in (28, 29, 30)]; m.stato = {A: "private"}; m.ore(D(12, 31), [6, 12])
+    ok(f"video messo privato il 31: contano ancora, nei loro giorni {m.stime()}", m.stime() == [("12-29", 1200), ("12-30", 1200), ("12-31", 600)] and A not in [i for _, i in m.d["uscite"]])
+    f.unlink(); m = Mondo(D(6, 1), {B: (D(12, 20), fisso(240))}); [m.ore(D(12, x), TUTTE) for x in (28, 29, 30)]; m.sporco = {B: -300}; m.ore(D(12, 31), [6, 12]); ok(f"YouTube toglie visite: nessun giorno sotto zero, somma giusta {m.stime()}", all(n >= 0 for _, n in m.stime()) and m.d["adesso"]["coda"] == 300)
+    # il cambio d'ora in California: 13 marzo 2022 (giorno di 23 ore) e 6 novembre 2022 (25)
+    for g in (D(3, 13), D(11, 6)):
+        f.unlink(); m = Mondo(D(1, 1), {A: (D(1, 1), lambda q: 960 + 24 * q.day)}); [m.ore(g + timedelta(days=k), TUTTE) for k in (-3, -2, -1, 0, 1)]; m.ore(g + timedelta(days=2), [5]); s, v = m.stime(), [960 + 24 * (g + timedelta(days=k)).day for k in (0, 1)]
+        ok(f"cambio d'ora del {g}: ogni giorno il suo {s}", [a for a, _ in s] == [(g + timedelta(days=k)).isoformat()[5:] for k in (0, 1, 2)] and all(abs(n - y) <= 30 for (_, n), y in zip(s, v)))
+    # sette giorni di ritardo e un'uscita al giorno: i giorni restano separati, il file piccolo
+    f.unlink(); m = Mondo(D(1, 1), {f"U{k:010d}": (D(12, 10) + timedelta(days=k), fisso(240)) for k in range(22)}, lag=8); [m.ore(D(12, 20) + timedelta(days=k), TUTTE) for k in range(12)]
+    ok(f"otto giorni di ritardo, un video al giorno: {len(m.stime())} giorni separati, {len(m.d['vicine'])} letture, {f.stat().st_size} byte", len(m.stime()) == 8 and len(m.d["vicine"]) <= 24 and len(m.d["storia"]) <= 12)
+    # un file di prima delle stime (tutto inventato)
+    vero_ = json.loads((QUI / "dati_numeri_vecchio.json").read_text("utf-8")); f.write_text(json.dumps(vero_)); numeri_, a = sys.modules["numeri"], vero_["adesso"]
+    numeri_.time = type("T", (), {"time": staticmethod(lambda: a["ora"] + 60)}); d = numeri_.leggi(); x = numeri_.canale(d, "28", "G", "")
+    ok("file di prima delle stime: 2.750 visite, 30-31 dic in una colonna sola", d.adesso.stime == [(D(12, 30), D(12, 31), 2750)] and ">30-31 dic</text>" in x and "2.750" in x and x.count('class="colonna conto"') == 3)
+    con_, senza_, ultimi_ = statistiche.ricordi(vero_, D(3, 8, 2021), a["ora"] + 3600)[::-1]; ok("dal file di prima si tiene l'ultima lettura: serve alla mezzanotte che viene", list(con_) == [a["ora"]] and len(ultimi_) == 3 and len(senza_) == 40)
+    m = Mondo(D(6, 1), ESATTO); f.unlink(); [m.ore(D(12, x), TUTTE) for x in (28, 29, 30)]; z = json.loads(f.read_text()); z["adesso"].pop("stime"); z.pop("vicine"); f.write_text(json.dumps(z)); m.ore(D(12, 31), [.5])
+    ok(f"passaggio dal file di prima: si separa la mezzanotte dopo l'ultima lettura, le altre no {m.stime()}", [a for a, _ in m.stime()] == ["12-29/12-30", "12-31"])
+    for nome, w in {"testo": "x", "coppie strane": [[1]], "contatore testo": [[1, {A: "9"}]], "infinito": [[1, {A: 1e999}]], "lista": [[1, [2]]], "numero": 5}.items():
+        f.write_text(json.dumps(prima_)); m = Mondo(D(6, 1), ESATTO); m.ore(D(12, 31), [10]); t0 = (m.tot, m.d["adesso"]["coda"], m.d["video"]); f.write_text(json.dumps(prima_ | {"vicine": w})); m.ore(D(12, 31), [10])
+        ok(f"letture vicine rovinate ({nome}): totali uguali, i giorni si riuniscono", t0 == (m.tot, m.d["adesso"]["coda"], m.d["video"]) and len(m.stime()) < 3)
     esito()
 
 
@@ -484,12 +607,18 @@ def servi():
         time.sleep(.1)
     a = os.environ | K.amb(t) | {"TITOLO": "Officina del sabato di prova", "OLLAMA_URL": "http://127.0.0.1:9"}
     subprocess.Popen([sys.executable, "/pannello/operaio.py"], env=a | {"ERRORI_LOG": f"{t}/coda/operaio.log"}); subprocess.Popen([sys.executable, "/pannello/montatore.py"], env=a | {"ERRORI_LOG": f"{t}/coda/montatore.log"})
+    (t / "date").mkdir(exist_ok=True); subprocess.run([sys.executable, __file__, "date"], env=a | {"USCITE": f"{t}/date"}, check=True)
     subprocess.run([sys.executable, "/pannello/web.py"], env={k: v for k, v in a.items() if k not in ("COLLEGAMENTI", "SEGRETI", "GEMINI_API_KEY")})
 
 
 VIDEO = [("faro", "lungo", "Come nasce un faro di cartone", "pronto", "#234e70", "Il faro"), ("banco", "lungo", "Un banco da lavoro con due assi", "montare", None, ""), ("lampada", "lungo", "La lampada del nonno torna a fare luce", "private", "#6b2f1a", "Torna la luce"),
          ("cavi", "lungo", "Cavi in ordine in dieci minuti", "public", "#1f5c46", "Cavi in ordine"), ("ruggine", "lungo", "Perché il ferro arrugginisce", "public", "#7a4b12", "La ruggine"), ("vite", "short", "La vite spanata: tre rimedi", "public", "#3b3560", "Vite spanata"),
          ("colla", "short", "Colla o viti?", "public", "#5c1f3a", "Colla o viti?"), ("mensola", "short", "Una mensola che non cade", "private", "#2c4a1e", "Non cade")]
+
+
+SOVRAPPOSTE = """[...document.querySelectorAll('.grafico')].flatMap(g=>{const s=[...g.querySelectorAll('svg')].find(s=>getComputedStyle(s).display!='none');
+                    const r=[...s.querySelectorAll('text')].map(x=>[x.textContent,x.getBoundingClientRect()]),q=g.getBoundingClientRect();
+                    return r.filter(([,a],i)=>a.left<q.left-1||a.right>q.right+1||r.some(([,b],j)=>j>i&&a.left<b.right+2&&b.left<a.right+2&&a.top<b.bottom-2&&b.top<a.bottom-2)).map(x=>x[0])})"""
 
 
 def occhi():
@@ -523,7 +652,7 @@ def occhi():
         r = random.Random(3)
         (t / "uscite/ai_uso.jsonl").write_text("".join(json.dumps({"ts": ora - 86400 * k - 60, "k": "ollama", "s": "ollama", "m": "x", "c": "copione", "in": 900, "out": 700, "usd": 0.0, "ms": 9000}) + "\n"
                                                        for k in range(28) for _ in range(r.choice((0, 0, 0, 1, 2, 4)) if k else 3)))
-        f = t / "uscite/statistiche.json"; numeri_ = con_coda(numeri_finti(date.today() - timedelta(days=3))); f.write_text(json.dumps(numeri_)); f.chmod(0o666)
+        f = t / "uscite/statistiche.json"; numeri_ = con_coda(numeri_finti(OGGI - timedelta(days=3))); f.write_text(json.dumps(numeri_)); f.chmod(0o666)
         fc = t / "uscite/consigli.json"; fc.write_text(json.dumps(consigli_finti())); fc.chmod(0o666)
         v = {"avanzamento": None, "righe": [], "punti": 52, "caricamenti": 0, "giorno": "2026-01-01"}
         (t / "coda/esiti/registro.json").write_text(json.dumps({"voci": [v | {"id": f"{'1' * 19}-{'a' * 16}", "azione": "pubblica", "oggetto": "colla", "titolo": "Colla o viti?", "stato": "fatto", "testo": "Pubblico.", "inizio": ora - 9000, "fine": ora - 8990},
@@ -547,6 +676,9 @@ def occhi():
                 if foto and giro < 2:
                     pg.evaluate("(async()=>{document.querySelectorAll('img[loading]').forEach(i=>i.loading='eager');await Promise.all([...document.images].map(i=>i.decode().catch(()=>0)))})()")
                     pg.screenshot(path=foto / f"{w}_{nome}.png", full_page=True)
+            def scritte(k):
+                ov = pg.evaluate(SOVRAPPOSTE)
+                ok(f"{w} {k}: scritte del grafico non si toccano ne' escono {ov}", not ov)
             for _ in range(60):
                 try:
                     pg.goto(casa_ + "/"); break
@@ -589,15 +721,12 @@ def occhi():
             for k in ("12", "28", "tutto"):
                 pg.goto(casa_ + f"/numeri?periodo={k}")
                 ok(f"{w} {k}: un disegno solo per grafico", pg.evaluate("[...document.querySelectorAll('.grafico')].every(g=>[...g.querySelectorAll('svg')].filter(s=>getComputedStyle(s).display!='none').length==1)"))
-                ov = pg.evaluate("""[...document.querySelectorAll('.grafico')].flatMap(g=>{const s=[...g.querySelectorAll('svg')].find(s=>getComputedStyle(s).display!='none');
-                    return ['.sotto','.tacca'].flatMap(c=>{const r=[...s.querySelectorAll(c)].map(x=>x.getBoundingClientRect());return r.filter((a,i)=>r.some((b,j)=>j>i&&a.left<b.right+2&&b.left<a.right+2&&a.top<b.bottom-2&&b.top<a.bottom-2))})
-                      .concat([...s.querySelectorAll('text')].map(x=>x.getBoundingClientRect()).filter(a=>a.left<g.getBoundingClientRect().left-1||a.right>g.getBoundingClientRect().right+1))}).length""")
-                ok(f"{w} {k}: scritte del grafico non si toccano ne' escono ({ov})", ov == 0)
+                scritte(k)
                 vedi(f"numeri_{k}")
             pg.goto(casa_ + "/numeri"); s = pg.locator(".visite .grafico svg:visible")
             s.scroll_into_view_if_needed(); q = s.locator(".voce").nth(52).locator(".tocca").bounding_box(); pg.mouse.move(q["x"] + q["width"] / 2, q["y"] + 60)
             fu = pg.locator(".visite .fumetto"); testo = fu.inner_text(); b = fu.bounding_box()
-            ok(f"{w} fumetto sull'ultima colonna, dentro lo schermo {testo!r}", "3.135 visite, non ancora divise per giorno" in testo and b["x"] >= 0 and b["x"] + b["width"] <= w)
+            ok(f"{w} fumetto sull'ultima colonna, dentro lo schermo {testo!r}", "di cui 3.135 stimate" in testo and b["x"] >= 0 and b["x"] + b["width"] <= w)
             if foto and giro < 2:
                 pg.screenshot(path=foto / f"{w}_fumetto.png")
             s.focus(); pg.keyboard.press("Home"); primo = fu.inner_text(); pg.keyboard.press("ArrowRight"); ok(f"{w} anche con le frecce", primo != fu.inner_text() != testo); pg.keyboard.press("Escape"); ok(f"{w} Esc lo chiude", not fu.is_visible())
@@ -608,33 +737,83 @@ def occhi():
             pg.goto(casa_ + "/numeri"); pg.locator("#consigli .idee .bottone").first.click(); pg.wait_for_url("**/scrivi?argomento=Tre*")
             ok(f"{w} altra idea: il testo di prima non si perde", campo() == "Idea corretta da me"); pg.click(".bozza button:has-text('Butta e usa')"); ok(f"{w} poi si usa l'idea", campo().startswith("Tre viti") and pg.locator(".bozza").count() == 0)
             pg.goto(casa_ + "/numeri")
-            pg.click(".visite summary"); ok(f"{w} tabella: 52 settimane e la coda", pg.locator(".visite .tabella tr").count() == 54 and pg.locator(".visite .tabella table").is_visible()); vedi("tabella")
+            pg.click(".visite summary"); ok(f"{w} tabella: 52 settimane e i giorni prima", pg.locator(".visite .tabella tr").count() == 54 and pg.locator(".visite .tabella table").is_visible()); vedi("tabella")
             if giro == 1:                                # stati senza dati: il file si cambia sotto, come farebbe l'operaio
                 for nome, d in (("senza_permesso", {"provato": time.time(), "guasto": "permesso"}), ("mai_letti", {"provato": time.time()}), ("zero", numeri_ | {"provato": time.time(), "giorni": [[a, 0, 0, 0] for a, *_ in numeri_["giorni"]], "video": {}, "adesso": None}), ("file_di_prima", {k: v for k, v in numeri_.items() if k != "adesso"} | {"provato": time.time()})):
                     for w2 in (360, 1280):
                         w = w2; pg.set_viewport_size({"width": w, "height": 800}); f.write_text(json.dumps(d)); pg.goto(casa_ + "/numeri?periodo=28"); vedi(nome)
-                f.write_text(json.dumps(con_coda(numeri_finti(date.today() - timedelta(days=3)), pochi=True)))
-                for w2 in (412, 1280):
-                    for k in ("28", "12", "tutto"):
-                        w = w2; pg.set_viewport_size({"width": w, "height": 860}); pg.goto(casa_ + f"/numeri?periodo={k}"); vedi(f"caso_tipico_{k}")
-                        if k == "28":
-                            ok(f"{w} quasi tutto nella coda: 3.170 in grande", pg.inner_text(".prima_cifra b") == "3.170")
-                            sc = pg.evaluate("[...document.querySelectorAll('.visite .grafico svg')].filter(s=>getComputedStyle(s).display!='none').map(s=>[...s.querySelectorAll('.sotto')].at(-1).textContent)[0]"); ok(f"{w} la coda ha la sua scritta sotto {sc!r}", sc == "a ora")
-                            pg.click(".visite summary"); vedi("caso_tipico_tabella")
+                for w2 in (360, 390, 768, 1280):          # tre giorni stimati, e due che le letture non separano
+                    for caso in ("tre_giorni", "due_uniti", "uniti_poi_oggi"):
+                        f.write_text(json.dumps(con_coda(numeri_finti(OGGI - timedelta(days=3)), True, {"due_uniti": True, "uniti_poi_oggi": "prima"}.get(caso))))
+                        for k in ("28", "12", "tutto"):
+                            w = w2; pg.set_viewport_size({"width": w, "height": 860}); pg.goto(casa_ + f"/numeri?periodo={k}"); vedi(f"{caso}_{k}"); scritte(f"{caso} {k}")
+                            sc = pg.evaluate("[...document.querySelectorAll('.visite .grafico svg')].filter(s=>getComputedStyle(s).display!='none').map(s=>[...s.querySelectorAll('.sotto')].map(x=>x.textContent))[0]")
+                            # «Tutto», colonne di un mese: se il primo tratto stimato non sta nel mese dell'ultimo giorno contato, la stima non ha colonne miste
+                            fino = OGGI - timedelta(days=3)
+                            mista = k == "12" or (fino + timedelta(days=2 if caso == "uniti_poi_oggi" else 1)).month == fino.month
+                            ok(f"{w} {caso} {k}: «stima» si legge nel grafico {sc}", ("in parte stima" if mista else "stima") in sc if k != "28" else "stima" in sc if caso != "uniti_poi_oggi" else any(re.fullmatch(r"stima, \d.*-.* insieme", x) for x in sc))
+                            if k == "28":
+                                ok(f"{w} {caso}: 3.170 in grande", pg.inner_text(".prima_cifra b") == "3.170")
+                                ok(f"{w} {caso}: colonne tratteggiate, l'ultima ha il suo nome", pg.locator(".visite .grafico svg:visible .conto").count() == (3 if caso == "tre_giorni" else 2) and ("-" in sc[-1] if caso == "due_uniti" else "-" not in sc[-1]))
+                                pg.click(".visite summary"); vedi(f"{caso}_tabella")
                 w = 1280; f.write_text(json.dumps(numeri_ | {"provato": time.time()})); pg.set_viewport_size({"width": w, "height": h})
             for via, nome in (("/scrivi", "scrivi"), ("/collegamenti", "collegamenti"), ("/collegamenti/ollama", "collegamento"), ("/collegamenti/nuovo", "servizi"), ("/collegamenti/nuovo/gemini", "guida"), ("/collegamenti/nuovo/openai/chiave", "incolla"), ("/account", "account")):
                 pg.goto(casa_ + via); vedi(nome)
             cx.close()
+        scritte_date(br, SOVRAPPOSTE)
         br.close()
     ok(f"console pulita, niente richieste esterne {guai[:4]}", not guai)
     esito()
+
+
+def scritte_date(br, ov):
+    """La scritta sotto l'ultima colonna (mese, anno, giorno) sta sul bordo destro: ogni mese e i giorni attorno a capodanno. Le pagine le ha gia' scritte date_():
+    chieste al server, tante insieme, dal tetto per IP in poi arriverebbero senza foglio di stile."""
+    pg = br.new_page()
+
+    def dai(r):
+        via = r.request.url.split("http://pagine", 1)[1]
+        f = Path("/pannello/statici") / via[3:] if via.startswith("/s/") else Path("/dati/date") / via[1:]
+        r.fulfill(path=str(f)) if f.is_file() else r.fulfill(status=404, body="")
+    pg.route("http://pagine/**", dai)
+    for _ in range(200):
+        if Path("/dati/date/fatto").exists():
+            break
+        time.sleep(.1)
+    pagine_ = sorted(Path("/dati/date").glob("*.html"))
+    ok(f"pagine dei giorni finti: {len(pagine_)}", len(pagine_) == 6 * len(GIORNI_VISTI))
+    for h in pagine_:
+        g, tipo, k = h.stem.split("_")
+        pg.goto("http://pagine/" + h.name)
+        ok(f"oggi {g} {tipo} {k}: pagina col suo foglio di stile", pg.evaluate("getComputedStyle(document.querySelector('.grafico')).position") == "relative")
+        for w in (360, 390):
+            pg.set_viewport_size({"width": w, "height": 860})
+            v = pg.evaluate(ov)
+            ok(f"{w} oggi {g} {tipo} {k}: scritte del grafico non si toccano ne' escono {v}", not v)
+    pg.close()
+
+
+def date_():
+    """Dentro «servi»: le pagine dei Numeri come sarebbero in quei giorni, con le stime e senza."""
+    sys.path.insert(0, "/pannello")
+    from types import SimpleNamespace as S
+    import numeri, web
+    f = Path(os.environ["USCITE"]) / "statistiche.json"
+    for g in GIORNI_VISTI:
+        d = numeri_finti(g - timedelta(days=3))
+        for tipo, z in (("stime", con_coda(d, True, oggi=g)), ("contate", d)):
+            f.write_text(json.dumps(z))
+            for k in ("28", "12", "tutto"):
+                x = numeri.pagina(S(query_params={"periodo": k}, scope={"gettone": "G", "path": "/numeri"})).body.decode()
+                (f.parent / f"{g}_{tipo}_{k}.html").write_text(x)
+    (f.parent / "fatto").touch()
 
 
 # ------------------------------------------------------------------ dal PC
 def fuori():
     pannello, app = Path(os.environ.get("PANNELLO", QUI.parent / "pannello")).resolve(), QUI.parent / "app"
     tmp, sigla = Path(tempfile.mkdtemp(prefix="numeri_prova")), f"numeri_prova_{os.getpid()}"
-    chiuso = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp:size=1g,mode=1777", "--user", "1000:1000", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
+    chiuso = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp:size=1g,mode=1777", "--user", "1000:1000", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp", "-e", f"OGGI={os.environ.get('OGGI', '')}",
               "-v", f"{pannello}:/pannello:ro", "-v", f"{QUI}:/tests:ro", "-v", f"{app}:/app:ro"]
     parti = os.environ.get("PARTI", "lettura pagina giorni occhi").split()
 
@@ -669,4 +848,4 @@ def fuori():
 
 
 if __name__ == "__main__":
-    {"lettura": lettura, "pagina": pagina, "giorni": giorni, "servi": servi, "occhi": occhi}.get(sys.argv[1] if len(sys.argv) > 1 else "", fuori)()
+    {"lettura": lettura, "pagina": pagina, "giorni": giorni, "servi": servi, "date": date_, "occhi": occhi}.get(sys.argv[1] if len(sys.argv) > 1 else "", fuori)()
