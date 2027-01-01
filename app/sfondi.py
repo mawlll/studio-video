@@ -302,6 +302,12 @@ def misure(f):
         return None
 
 
+def trasparente(f):
+    """La foto puo' avere parti trasparenti: sotto ci sono colori a caso, che nel video diventerebbero strisce."""
+    s = (sonda(f, ["-protocol_whitelist", "file", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt"]).get("streams") or [{}])[0]
+    return bool(re.match(r"rgba|bgra|argb|abgr|yuva|gbrap|ya\d|pal8", str(s.get("pix_fmt") or "")))
+
+
 def posa(tipo, w, h, W, H):
     """None = riempie lo schermo; se no (larghezza, altezza) del riquadro. Mai ingrandita oltre il limite, mai con meno di due terzi dell'immagine in vista."""
     limite, r = INGRANDISCI[tipo], w / h
@@ -397,6 +403,8 @@ def grafo(tipo, mis, W, H, n, i, sog=None, parte=(1, .25)):
 def componi(ff, tipo, f, testo, W, H, n, i, uscita, colore, mis=None, sog=None, parte=(1, .25)):
     """Una scena: lo sfondo mosso con sopra le scritte (png trasparenti, l'ultimo resta). `uscita` .jpg = un fotogramma solo."""
     ent, g = grafo(tipo, mis, W, H, n, i, sog, parte)
+    if tipo == "foto" and trasparente(f):                # il trasparente diventa bianco, come per le foto caricate a mano (pannello/fotografo.py)
+        g = "[0:v]format=rgba,split[za][zb];[za]drawbox=t=fill:c=white:replace=1[zc];[zc][zb]overlay=format=rgb," + g.removeprefix("[0:v]")
     g += f";[1:v]{TV},format=yuva444p[t];[bg][t]overlay=eof_action=repeat:format=yuv444,format=yuv420p[v]"
     fine = ["-frames:v", 1, "-q:v", 3] if str(uscita).endswith(".jpg") else ["-frames:v", n, "-c:v", "libx264", "-preset", "veryfast", "-crf", 16, *colore]
     ff("-protocol_whitelist", "file", *ent, "-i", f, "-framerate", FPS, "-start_number", 0, "-i", testo, "-filter_complex_threads", 4, "-filter_complex", g, "-map", "[v]", "-an", *fine, uscita)

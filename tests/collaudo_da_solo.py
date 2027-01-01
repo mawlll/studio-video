@@ -1,4 +1,5 @@
 """«Fai tutto», dal PC:  python tests/collaudo_da_solo.py  (circa tre minuti; stesse variabili di collaudo_pannello.py: PANNELLO_IMG, STUDIO, FOTO, PARTI).
+LENTO=.3 dà a ogni contenitore di «occhi» solo quella parte di un processore e fa guardare la pagina in ritardo: rifà un PC carico.
 Operaio, montatore, corsia, bozza.py e voce.py sono veri; Gemini, montaggio, immagini e YouTube sono finti (nel caso della moka immagini.py e' vero, con siti e AI finti). Cinque parti:
   catena, fermate   l'operaio vero con richieste in fila (senza rete)
   cestino           eliminare, rimettere, scadenza, spento a meta' (senza rete)
@@ -11,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collaudo_pannello as P
 from collaudo_pannello import PAGINA, PAROLA, STUDIO, accesso, ambiente, dati, esito, ok, parla
 QUI = Path(__file__).resolve().parent
+LENTO = os.environ.get("LENTO", "")
+PAZIENZA = 120000             # ms: tetto delle attese nel browser, largo apposta. Chi arriva prima non aspetta
 GRATIS, PAGA = "AIzaGratisFinta" + "g" * 20, "AIzaPagaFinta" + "p" * 20
 
 # app/voce.py vera, con Gemini finto: `gemini` in uscite/ dice come si comporta
@@ -18,6 +21,10 @@ VOCE = r'''
 import base64, io, json, os, pathlib, sys, time, types, urllib.error
 U = pathlib.Path(os.environ.get("USCITE", "/uscite")); sys.path.insert(0, "/app")
 class Risposta(io.BytesIO): pass
+def tieni(passo):                    # fermo qui finche' il collaudo non ha visto questo passo: cosi' non conta quanto e' veloce il PC
+    for _ in range(3000):
+        if not (U / f"tieni_{passo}").exists(): return
+        time.sleep(.1)
 class RETE:
     @staticmethod
     def open(r, timeout=0):
@@ -29,6 +36,7 @@ class RETE:
         if "saldo" in modo: no(429, '{"error": {"message": "Your prepayment credits are depleted. Please go to AI Studio."}}')
         if "storto" in modo: no(400, "bad text")
         if "lenta" in modo: time.sleep(6 if "molto" in modo else 1.5)
+        if "Seconda" in testo: tieni("voce")
         with open(U / "lette.log", "a") as f: f.write(testo + "\n")
         a = b"\1\0" * int(24000 * max(1, len(testo) / 14))
         return Risposta(json.dumps({"candidates": [{"content": {"parts": [{"inlineData": {"data": base64.b64encode(a).decode()}}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 100}}).encode())
@@ -41,11 +49,17 @@ import json, os, sys, time
 from pathlib import Path
 U, io, a = Path(os.environ.get("USCITE", "/uscite")), Path(__file__).stem, sys.argv[1:]
 modo = (U / io).read_text() if (U / io).exists() else ""
+def tieni(passo):                    # fermo qui finche' il collaudo non ha visto questo passo: cosi' non conta quanto e' veloce il PC
+    for _ in range(3000):
+        if not (U / f"tieni_{passo}").exists(): return
+        time.sleep(.1)
 if a != ["stati"] and io not in ("statistiche", "consigli", "canale"):
     with open(U / "fatte.log", "a") as f: f.write(json.dumps([io, a]) + "\n")
 if io == "studio":
     if modo == "rotto": print("scena 1/2: 1.0s", flush=True); time.sleep(1.5); sys.exit("ERRORE: scena 2: figura mancante foto.png")
-    for s in range(4): time.sleep({"lento": 3.5}.get(modo, .05)); print(f"scena {s + 1}/4: 1.0s", flush=True)
+    tieni("inizio")
+    for s in range(4): time.sleep({"lento": 3.5}.get(modo, .05)); s == 2 and tieni("scena"); print(f"scena {s + 1}/4: 1.0s", flush=True)
+    tieni("unisco")
     time.sleep({"lento": 5}.get(modo, 0))
     o = U / a[1]; o.mkdir(exist_ok=True); vero = U / "modello.mp4"
     (o / "video.mp4").write_bytes(vero.read_bytes() if vero.exists() else b"video"); (o / "scheda.json").write_text(json.dumps({"titolo": json.loads((Path(os.environ.get("PROGETTI", "/progetti")) / a[1] / "video.json").read_text("utf-8"))["titolo"], "descrizione": "", "muto": False} | ({"vuote": [2]} if modo == "vuota" else {})))
@@ -55,9 +69,10 @@ elif io == "youtube" and a[0] == "carica":
     if modo == "punti": sys.exit("ERRORE: HttpError 403 quotaExceeded")
     o = U / a[1]; (o / "caricamento_in_corso").touch()
     for p in ("10%", "50%", "90%"): print(p, flush=True); time.sleep({"lento": 2}.get(modo, .1))
+    tieni("carica")
     if modo == "caduta": sys.exit("ERRORE: ConnectionResetError  ")
     print("caricato PRIVATO: https://youtu.be/BBBBBBBBBB1", flush=True)
-    (o / "caricato.json").write_text(json.dumps({"id": "BBBBBBBBBB1", "stato": "private", "fatti": ["miniatura", "sottotitoli"]})); (o / "caricamento_in_corso").unlink(); time.sleep({"lento": 6}.get(modo, 0))
+    (o / "caricato.json").write_text(json.dumps({"id": "BBBBBBBBBB1", "stato": "private", "fatti": ["miniatura", "sottotitoli"]})); (o / "caricamento_in_corso").unlink(); tieni("copertina"); time.sleep({"lento": 6}.get(modo, 0))
 elif io == "youtube" and a[0] == "pubblica":
     c = U / a[1] / "caricato.json"; c.write_text(json.dumps(json.loads(c.read_text()) | {"stato": "public", "stato_ora": time.time()}))
 elif io == "youtube" and a[0] == "privato":
@@ -72,6 +87,10 @@ U, P, a = Path(os.environ.get("USCITE", "/uscite")), Path(os.environ.get("PROGET
 modo = (U / "immagini").read_text() if (U / "immagini").exists() else ""
 with open(U / "fatte.log", "a") as f: f.write(json.dumps(["immagini", ["immagini", *a]]) + "\n")
 if "rotto" in modo: print("20%", flush=True); time.sleep(1.2); sys.exit("ERRORE: disco: non si scrive nella cartella del progetto o in conti (OSError)")
+def tieni(passo):                    # fermo qui finche' il collaudo non ha visto questo passo: cosi' non conta quanto e' veloce il PC
+    for _ in range(3000):
+        if not (U / f"tieni_{passo}").exists(): return
+        time.sleep(.1)
 casa = P / a[0]; d = casa / "immagini"; FOTO = (U / "modello.jpg").read_bytes() if (U / "modello.jpg").exists() else b"\xff\xd8\xff" + b"x" * 90
 if "vera" in modo:
     import hashlib; sys.path.insert(0, "/app"); import ai, immagini
@@ -107,6 +126,7 @@ for n, i in enumerate(scene, 1):
             {"controllata": False, "perche_no": "chiave"} if "cieche" in modo else {"controllata": True})
     if json.dumps(x) != prima: t = d / ".f.part"; t.write_text(json.dumps(x)); t.replace(f)
     print(f"{100 * n // len(scene)}%", flush=True)
+    if n == 2: tieni("immagini")
 (d / ".blocco").touch()
 '''
 FRASI = ["Prima frase da leggere.", "Seconda frase da leggere.", "Terza frase da leggere.", "Quarta frase da leggere."]
@@ -605,6 +625,8 @@ def occhi():
     t, casa, guai = Path("/dati"), "http://localhost:8000", []
     foto = Path("/foto") if Path("/foto").is_dir() else None
     modo = lambda che, x="": (t / "uscite" / che).write_text(x)
+    tieni = lambda *passi: [(t / f"uscite/tieni_{x}").touch() for x in passi]           # i lavori finti si fermano qui...
+    lascia = lambda x: (t / f"uscite/tieni_{x}").unlink()                                # ...finche' la pagina non ha mostrato il passo
     with sync_playwright() as pw:
         br = pw.chromium.launch()
         for giro, (w, h) in enumerate(((360, 740), (1200, 800))):
@@ -620,10 +642,21 @@ def occhi():
                 foto and pg.screenshot(path=foto / f"{w}_{nome}.png", full_page=True)
 
             def frase(x):
+                LENTO and pg.wait_for_timeout(12000)      # chi guarda arriva tardi
                 try:
-                    pg.wait_for_function("x => document.querySelector('.frase')?.innerText.includes(x)", arg=x, timeout=40000)
+                    pg.wait_for_function("x => document.querySelector('.frase')?.innerText.includes(x)", arg=x, timeout=PAZIENZA)
                 except Exception:
                     foto and pg.screenshot(path=foto / f"{w}_GUASTO.png", full_page=True); raise SystemExit(f"non arriva «{x}»: {pg.inner_text('main')[:300]} | {guai} {pg.evaluate("[document.hidden, document.querySelector('[data-firma]').outerHTML, performance.now(), typeof avanza, ...performance.getEntriesByType('resource').map(x => x.name + ' ' + Math.round(x.startTime) + ' ' + Math.round(x.duration))]")} | {pg.evaluate("fetch('/stato.json').then(r => r.text())")[:900]} | {(t / 'coda/esiti/catene.json').read_text()[-400:]} | {[(v['azione'], v['stato'], v['testo']) for v in json.loads((t / 'coda/esiti/registro.json').read_text())['voci'][-3:]]}")
+
+            def fermata():
+                try:
+                    return "fermato tu" in (t / "coda/esiti/catene.json").read_text("utf-8")
+                except OSError:                          # su Windows capita, se l'operaio lo sostituisce in quel momento: si rilegge
+                    return False
+
+            def nella_barra(x):
+                """Il passo e' passato davvero nella barra della pagina."""
+                pg.wait_for_function("x => JSON.parse(sessionStorage.barre || '[]').some(b => new RegExp(x).test(b[2]))", arg=x, timeout=PAZIENZA)
             for _ in range(80):
                 try:
                     pg.goto(casa + "/"); break
@@ -631,15 +664,15 @@ def occhi():
                     time.sleep(.25)
             pg.fill("[name=utente]", "admin"); pg.fill("[name=password]", PAROLA); pg.fill("[name=codice]", P.codice(giro)); pg.click("button"); pg.wait_for_selector("header"); guai.clear()
             # Scrivi: prima di toccare si capisce, poi parte
-            modo("gemini", "molto lenta"); modo("immagini", "lento cieche"); modo("studio", "lento"); modo("youtube", "lento")
+            modo("gemini", "molto lenta"); modo("immagini", "lento cieche"); modo("studio", "lento"); modo("youtube", "lento"); tieni("voce", "immagini", "scena", "unisco", "carica", "copertina")
             pg.goto(casa + "/scrivi/progetto/altro"); nome = f"moka_{w}"; pg.fill("[name=nome]", nome); pg.fill("[name=titolo]", f"Come si prepara il caffè {w}"); vedi("0_scrivi")
             pg.click("button:text('Salva e fai tutto')"); pg.wait_for_selector("h1:text('Salvato')"); vedi("1_salvato"); pg.click("text=Guarda a che punto sono")
-            frase("Sto facendo la voce"); pg.evaluate("window.segno = 1"); vedi("2_voce"); frase("di 4")
-            appese = []; pg.route("**/stato.json", lambda r: r.continue_() if appese else appese.append(r)); pg.wait_for_timeout(3500); a = pg.inner_text(".frase"); ok(f"{w} una richiesta resta appesa", len(appese) == 1)
-            pg.wait_for_function("x => document.querySelector('.frase').innerText !== x", arg=a, timeout=20000); ok(f"{w} la frase va avanti senza toccare {a} {pg.inner_text('.frase')}", True)
-            frase("Sto cercando le immagini: "); vedi("2b_immagini"); ok(f"{w} quattro tratti", pg.locator(".ora .tratti progress").count() == 4)
-            frase("scena 3 di 4"); ok(f"{w} dalla voce al montaggio senza ricaricare la pagina", pg.evaluate("window.segno") == 1); pg.unroute("**/stato.json"); vedi("3_montaggio"); pg.goto(casa + "/progetti"); vedi("3b_progetti"); s = pg.locator(f'[data-barra="{nome}"]'); a = s.inner_text(); ok(f"{w} scheda al lavoro, con la barra {a!r}", "ontaggio" in a); pg.go_back(); pg.wait_for_load_state("load"); pg.evaluate("window.segno = 2")
-            frase("Sto caricando"); vedi("4_caricamento"); frase("Pronto da guardare"); ok(f"{w} fino alla fine senza ricaricare", pg.evaluate("window.segno") == 2); b = json.loads(pg.evaluate("sessionStorage.barre")); detti = " | ".join(x[2].replace("\n", " ") for x in b)
+            frase("Sto facendo la voce"); pg.evaluate("window.segno = 1"); vedi("2_voce"); frase("2 di 4"); nella_barra("Voce 2 di 4")
+            LENTO and pg.wait_for_function("() => performance.now() > 21500"); appese = []; pg.route("**/stato.json", lambda r: r.continue_() if appese else appese.append(r)); [appese or pg.wait_for_timeout(500) for _ in range(60)]; a = pg.inner_text(".frase"); lascia("voce"); ok(f"{w} una richiesta resta appesa", len(appese) == 1)
+            pg.wait_for_function("x => document.querySelector('.frase').innerText !== x", arg=a, timeout=PAZIENZA); ok(f"{w} la frase va avanti senza toccare {a} {pg.inner_text('.frase')}", True)
+            frase("Sto cercando le immagini: "); nella_barra(r"Immagini \d+%"); vedi("2b_immagini"); ok(f"{w} quattro tratti", pg.locator(".ora .tratti progress").count() == 4); lascia("immagini")
+            frase("scena 3 di 4"); ok(f"{w} dalla voce al montaggio senza ricaricare la pagina", pg.evaluate("window.segno") == 1); pg.unroute("**/stato.json"); vedi("3_montaggio"); pg.goto(casa + "/progetti"); vedi("3b_progetti"); s = pg.locator(f'[data-barra="{nome}"]'); a = s.inner_text(); ok(f"{w} scheda al lavoro, con la barra {a!r}", "ontaggio" in a); pg.go_back(); pg.wait_for_load_state("load"); pg.evaluate("window.segno = 2"); nella_barra("scena 3 di 4"); lascia("scena"); nella_barra("unisco le scene"); lascia("unisco")
+            frase("Sto caricando"); nella_barra(r"Caricamento \d+%"); vedi("4_caricamento"); lascia("carica"); nella_barra("copertina e sottotitoli"); lascia("copertina"); frase("Pronto da guardare"); ok(f"{w} fino alla fine senza ricaricare", pg.evaluate("window.segno") == 2); b = json.loads(pg.evaluate("sessionStorage.barre")); detti = " | ".join(x[2].replace("\n", " ") for x in b)
             ok(f"{w} barra: non torna mai indietro {[x[0] for x in b]}", len(b) > 6 and all(x[0] <= y[0] for x, y in zip(b, b[1:])) and (n_ := [x[1] for x in b if x[1] >= 0]) == sorted(n_))
             ok(f"{w} barra: i passi veri {detti}", all(re.search(x, detti) for x in ("Voce [234] di 4", r"Immagini \d+%", r"scena [234] di 4", "unisco le scene", r"Caricamento \d+%", "copertina e sottotitoli")))
             pg.evaluate("document.querySelectorAll('img').forEach(i=>i.loading='eager')"); pg.wait_for_timeout(500); ok(f"{w} non controllate: detto accanto a «Pubblica»", "Guarda le immagini: marchi e volti" in pg.inner_text(".ora") and pg.locator("#immagini img").count() == 4 and not pg.locator("#immagini button").count())
@@ -649,18 +682,19 @@ def occhi():
             modo("gemini", "tutte"); modo("immagini"); modo("studio"); modo("youtube"); vecchio = f"vecchio_{w}"
             pg.goto(casa + f"/v/{vecchio}"); vedi("6_vecchio"); ok(f"{w} progetto di prima: fermo, col bottone", pg.locator(".ora button").inner_text() == "Fai tutto")
             pg.click(".ora button"); frase("Fermo:"); vedi("7_fermo"); ok(f"{w} fermo: Riprendi", pg.locator(".ora button").inner_text() == "Riprendi")
-            modo("gemini", "lenta"); pg.click(".ora button"); frase("Sto facendo la voce"); pg.click(".ora button:text('Ferma')"); frase("fermato tu"); vedi("8_fermato")
+            modo("gemini", "lenta"); tieni("voce"); pg.click(".ora button"); frase("Sto facendo la voce"); pg.click(".ora button:text('Ferma')"); [pg.wait_for_timeout(500) for _ in range(240) if not fermata()]; lascia("voce"); frase("fermato tu"); vedi("8_fermato")
             modo("gemini"); modo("youtube", "scollegato"); pg.click(".ora button"); frase("non è collegato"); vedi("9_scollegato")
             p = t / f"progetti/{vecchio}/video.json"; pg.wait_for_timeout(4000); p.write_text(p.read_text("utf-8") + "\n", "utf-8"); pg.wait_for_timeout(11000); pg.goto(casa + f"/v/{vecchio}"); pg.click(".mano summary"); vedi("9b_da_rimontare"); ok(f"{w} da rimontare: «Carica privato» bloccato e spiegato", "Carica privato: bloccato." in pg.inner_text(".mano") and not pg.locator("[value=carica]").count()); pg.click(".mano summary")
             modo("youtube"); pg.click(".ora button"); frase("Pronto da guardare"); pg.click(".ora button"); pg.wait_for_selector(".conferma"); vedi("10_conferma"); pg.click("button:text('Sì, pubblica')"); frase("È pubblico"); vedi("11_pubblico"); ok(f"{w} pubblico: niente «Elimina»", not pg.locator("[value=elimina]").count())
             # eliminare e rimettere quello su YouTube privato
-            pg.goto(casa + f"/v/{nome}"); pg.click("[value=elimina]"); pg.wait_for_selector(".conferma"); vedi("12_elimina"); pg.click("button:text('Sì, elimina')"); pg.wait_for_selector("#cestino [value=rimetti]", timeout=40000); vedi("13_cestino")
+            pg.goto(casa + f"/v/{nome}"); pg.click("[value=elimina]"); pg.wait_for_selector(".conferma"); vedi("12_elimina"); pg.click("button:text('Sì, elimina')"); pg.wait_for_selector("#cestino [value=rimetti]", timeout=PAZIENZA); vedi("13_cestino")
             ok(f"{w} nel cestino, non piu' fra i progetti", not (t / f"progetti/{nome}").exists() and not pg.locator(f'a[href="/v/{nome}"]').count())
-            pg.click("#cestino [value=svuota]"); pg.wait_for_selector(".conferma"); vedi("14_per_sempre"); pg.click(".no"); pg.click("#cestino [value=rimetti]"); pg.wait_for_selector(f'a[href="/v/{nome}"]', timeout=40000); pg.click(f'a[href="/v/{nome}"]'); frase("Pronto da guardare")
+            pg.click("#cestino [value=svuota]"); pg.wait_for_selector(".conferma"); vedi("14_per_sempre"); pg.click(".no"); pg.click("#cestino [value=rimetti]"); pg.wait_for_selector(f'a[href="/v/{nome}"]', timeout=PAZIENZA); pg.click(f'a[href="/v/{nome}"]'); frase("Pronto da guardare")
             ok(f"{w} rimesso: e' ancora «caricato», «Fai tutto» non c'e'", not pg.locator("[value=tutto],[value=carica]").count())
             if w < 500:
-                pg.emulate_media(reduced_motion="reduce"); modo("gemini"); modo("studio", "lento"); scritto_ = copione("Moto ridotto"); (t / "progetti/calmo").mkdir(); (t / "progetti/calmo/video.json").write_text(json.dumps(scritto_)); pg.wait_for_timeout(11000)
-                pg.goto(casa + "/v/calmo"); pg.click(".ora button"); pg.wait_for_selector(".mosso", timeout=30000); ok("moto ridotto: la barra non si muove da sola", pg.evaluate("getComputedStyle(document.querySelector('.mosso')).animationName") == "none"); pg.click(".ora button:text('Ferma')"); frase("fermato tu"); vedi("15_fermo_al_montaggio"); modo("studio"); pg.emulate_media(reduced_motion="no-preference")
+                pg.emulate_media(reduced_motion="reduce"); modo("gemini"); tieni("inizio"); scritto_ = copione("Moto ridotto"); (t / "progetti/calmo").mkdir(); (t / "progetti/calmo/video.json").write_text(json.dumps(scritto_)); pg.wait_for_timeout(11000)
+                # quattro richieste senza risposta: la pagina resta a «Sto per partire» una quarantina di secondi
+                ferme = []; pg.route("**/stato.json", lambda r: r.continue_() if len(ferme) == 4 else ferme.append(r)); pg.goto(casa + "/v/calmo"); pg.click(".ora button"); frase("Sto montando"); pg.unroute("**/stato.json"); ok("pagina rimasta indietro: si rimette al passo da sola", len(ferme) == 4); pg.wait_for_selector(".mosso"); ok("moto ridotto: la barra non si muove da sola", pg.evaluate("getComputedStyle(document.querySelector('.mosso')).animationName") == "none"); pg.click(".ora button:text('Ferma')"); frase("fermato tu"); vedi("15_fermo_al_montaggio"); lascia("inizio"); pg.emulate_media(reduced_motion="no-preference")
             cx.close()
         br.close()
     guai[:] = [g for g in guai if "Failed to load resource" not in g]
@@ -691,14 +725,15 @@ def fuori():
                 with socket.socket() as q:
                     if q.connect_ex(("127.0.0.1", porta)):
                         break
-            (d / "finti.yml").write_text("services:\n  pannello: {environment: {ORIGINE: 'http://localhost:8000'}}\n" + "".join(f"  {x}: {{environment: {{APP: /finti}}, volumes: ['./app:/finti:ro']}}\n" for x in ("operaio", "montatore")))
+            piano = {"pannello": f", cpus: {LENTO}", "operaio": f", cpus: {LENTO}", "montatore": f", cpu_quota: {int(float(LENTO) * 100000)}"} if LENTO else {}
+            (d / "finti.yml").write_text("services:\n  pannello: {environment: {ORIGINE: 'http://localhost:8000'}" + piano.get("pannello", "") + "}\n" + "".join(f"  {x}: {{environment: {{APP: /finti}}, volumes: ['./app:/finti:ro']{piano.get(x, '')}}}\n" for x in ("operaio", "montatore")))
             (d / ".env").write_text(f"STUDIO_PORTA={porta}\nSTUDIO_RETE={os.environ.get('STUDIO_RETE', 'fd5a:7c1e:90b1:7::/64')}\nSTUDIO_IMMAGINE={STUDIO}\nSTUDIO_IMMAGINE_PANNELLO={PAGINA}\nAVVISI_ERRORI=false\nOLLAMA_URL=http://127.0.0.1:9\nGEMINI_API_KEY={GRATIS}\n")
             dc = ["docker", "compose", "-p", f"{sigla}_casa", "-f", str(d / "compose.pannello.yml"), "-f", str(d / "finti.yml")]
             r = subprocess.run([*dc, "up", "-d", "--no-build"], capture_output=True, text=True, encoding="utf-8", errors="replace", env={k: v for k, v in amb.items() if not k.startswith(("STUDIO", "COMPOSE", "GEMINI", "APP"))})
             ok(f"compose acceso {r.stderr[-300:] if r.returncode else ''}", r.returncode == 0)
-            parte("occhi", STUDIO, "--network", f"container:{sigla}_casa-pannello-1", "-v", f"{d}:/dati", *foto)
+            parte("occhi", STUDIO, "--network", f"container:{sigla}_casa-pannello-1", "-v", f"{d}:/dati", *(["--cpus", LENTO] if LENTO else []), *foto)
         for nome, p in pezzi.items():
-            o = p.communicate(timeout=600)[0]; u = re.fullmatch(r"(\d+)/(\d+) verdi", o.strip().splitlines()[-1] if o.strip() else "")
+            o = p.communicate(timeout=1500)[0]; u = re.fullmatch(r"(\d+)/(\d+) verdi", o.strip().splitlines()[-1] if o.strip() else "")
             print(f"{nome}: {u[0] if u else 'NON FINITO'}")
             if p.returncode or not u:
                 print("\n".join(r for r in o.splitlines() if "SICUREZZA {" not in r)[-5000:])

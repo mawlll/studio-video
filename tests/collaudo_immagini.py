@@ -515,6 +515,13 @@ rifiuta("copione cambiato mentre l'AI pensa: ci si ferma", lambda: vai("c7"), "c
 im = T / "larga.png"; ff("-f", "lavfi", "-i", "color=blue:s=1400x1920", "-vf", "drawbox=x=0:w=140:h=1920:color=red:t=fill", "-frames:v", "1", im)
 for sog, atteso in ((None, False), ([0, 50], True), ([100, 50], False), ([999, 0], False), (["0", 1], False), ("x", False)):
     ff("-i", im, "-vf", sfondi._pieno(1080, 1920, sog), "-frames:v", "1", T / "t.png"); r, _, bl = colore(T / "t.png", 0, 20, 900); ok(f"taglio col soggetto a {sog}", (r > 150 > bl) == atteso and info(T / "t.png")[0]["video"]["width"] == 1080)
+# png trasparente con rosso sotto il trasparente, come quelli di Pixabay: nel video deve uscire bianco, non rosso. Una foto normale resta com'e'
+ff("-f", "lavfi", "-i", "color=red:s=900x1600,format=rgba,geq=r=255:g=0:b=0:a='255*between(X,300,600)*between(Y,500,1100)'", "-frames:v", "1", T / "vuoto.png"); ff("-f", "lavfi", "-i", "color=red:s=900x1600", "-frames:v", "1", T / "pieno.png")
+ff("-f", "lavfi", "-i", "color=black@0:s=1080x1920,format=rgba", "-frames:v", "1", T / "tv0.png"); r_ = {}
+for x in ("vuoto", "pieno"):
+    sfondi.componi(ff, "foto", T / f"{x}.png", T / "tv%d.png", 1080, 1920, 30, 1, T / f"{x}.jpg", [], sfondi.misure(T / f"{x}.png")); r_[x] = colore(T / f"{x}.jpg", 0, 20, 20), colore(T / f"{x}.jpg", 0, 540, 960)
+ok(f"foto trasparente: sfondo bianco, soggetto intatto {r_['vuoto']}", min(r_["vuoto"][0]) > 225 and r_["vuoto"][1][0] > 180 and max(r_["vuoto"][1][1:]) < 60 and sfondi.trasparente(T / "vuoto.png"))
+ok(f"foto senza trasparenza: com'era {r_['pieno']}", r_["pieno"][0][0] > 180 and max(r_["pieno"][0][1:]) < 60 and not sfondi.trasparente(T / "pieno.png"))
 ok("il grafo delle foto usa il soggetto", "clip(iw*0.12" in sfondi.grafo("foto", (1400, 1920, 0), 1080, 1920, 30, 1, [12, 80])[1] and "clip(iw*0.12" in sfondi.grafo("clip", (1400, 1920, 9), 1080, 1920, 30, 1, [12, 80])[1])
 # miniature delle altre fonti: piccole, dallo stesso elenco di siti
 FINTO.clear(); FINTO |= {"pixabay.com": lambda p, q: {"hits": [clip(videos={"large": {"url": "https://cdn.pixabay.com/v/7.mp4", "width": 1080, "height": 1920, "size": 999, "thumbnail": "https://cdn.pixabay.com/g.jpg"}, "tiny": {"thumbnail": "https://cdn.pixabay.com/p.jpg"}})] if "videos" in p else [{"id": 8, "tags": "moka", "pageURL": "https://pixabay.com/photos/id-8/", "imageWidth": 4000, "imageHeight": 6000, "largeImageURL": "https://pixabay.com/get/8.jpg", "webformatURL": "https://pixabay.com/get/8_640.jpg"}]},
