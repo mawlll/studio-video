@@ -4,7 +4,7 @@ tg.py prova | benvenuto --si | anteprima <idvideo> | pubblica <idvideo> --si | a
 invio dall'esito ignoto, dopo aver guardato il canale: tg.py sblocca <idvideo|benvenuto> assente|<numero del messaggio> --si"""
 import contextlib, fcntl, json, os, re, sys, time, urllib.error, urllib.request
 from pathlib import Path
-import chiavi, youtube
+import descrizioni, chiavi, youtube
 from progetto import Errore, accoda
 
 CANALE = os.environ.get("TG_CANALE", "").strip()
@@ -58,7 +58,7 @@ def invia(f, chiave, foto=None, **dati):
     f[chiave] = None
     salva(f)
     try:
-        r = chiama("sendPhoto", foto, **dati)
+        r = manda_foto(foto, dati)
     except Rifiuto:
         del f[chiave]
         salva(f)
@@ -88,6 +88,29 @@ def token():
             guasto and print(f"ATTENZIONE: bot di Collegamenti non usato ({guasto}): vale quello di telegram.env")
             return v.strip().strip('"')
     sys.exit(f"ERRORE: bot di Collegamenti non usabile: {guasto}" if guasto else "manca TELEGRAM_TOKEN in segreti/telegram.env, o un bot nella pagina Collegamenti")
+
+
+def manda_foto(foto, dati):
+    """Telegram a volte non riesce a scaricare la copertina da YouTube («failed to get HTTP URL content»): e' un rifiuto certo, non e' partito niente, e la copertina si manda come file."""
+    try:
+        return chiama("sendPhoto", foto, **dati)
+    except Rifiuto as e:
+        url = dati.get("photo") or ""
+        if foto or "HTTP URL" not in str(e) or not (b := copertina(url)):
+            raise
+    return chiama("sendPhoto", b, **{k: v for k, v in dati.items() if k != "photo"})
+
+
+def copertina(url):
+    """I byte della copertina, solo dai server delle immagini di YouTube e fino a 10 MB (il tetto di Telegram). None = non si puo'."""
+    if not re.fullmatch(r"https://i\d?\.ytimg\.com/[\w./?=&%-]+", url):
+        return None
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            b = r.read(10_000_001)
+    except Exception:
+        return None
+    return b if b and len(b) <= 10_000_000 else None
 
 
 def chiama(metodo, _foto=None, **dati):
@@ -131,10 +154,16 @@ def taglia(t, n):
 
 def messaggio(v):
     s = v["snippet"]
-    righe = [r for r in s["description"].splitlines() if r.strip() and not r.startswith("#")][:2]
-    tag = " ".join(re.findall(r"(?<!\S)#\w+", s["description"]))   # gli stessi hashtag della descrizione YouTube
-    coda = "\n\n" + tag[:200] if tag else ""
-    testo = taglia((s["title"] + "\n\n" + "\n".join(righe))[:800], 1024 - len(coda.encode("utf-16-le")) // 2) + coda
+    # l'estratto, gli hashtag e il bottone dell'album vengono dalla descrizione senza i blocchi di YouTube; in coda vanno quelli scelti per Telegram
+    try:
+        cfg = descrizioni.leggi()
+        chiavi = (v["id"], youtube.di_chi(v["id"]))
+        m = descrizioni.messe(youtube.USCITE, v["id"], cfg)
+        base = descrizioni.togli(s["description"], descrizioni.noti(cfg, m, "youtube", chiavi))
+        testo = descrizioni.post_telegram(s["title"], base, *descrizioni.parti(cfg, "telegram", chiavi))
+    except descrizioni.Storto as e:
+        raise youtube.Errore(str(e)) from None
+    v = v | {"snippet": s | {"description": base}}
     foto = max(s["thumbnails"].values(), key=lambda t: t["width"])["url"]
     return {"chat_id": CANALE, "photo": foto, "caption": testo,
             "reply_markup": bottoni(v)}

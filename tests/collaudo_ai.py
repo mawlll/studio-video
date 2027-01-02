@@ -927,8 +927,8 @@ A1, A2 = "AIzaMassimoUno" + "x" * 25, "AIzaMassimoDue" + "x" * 25
 SEGRETI += [A1, A2]
 u1, u2 = (metti("gemini", c, nome=n, tipo="pagamento", tetto_giorno=.1, voce=True)["collegamento"]["id"] for c, n in ((A1, "Una"), (A2, "Due")))
 credito.DELLA_PAGINA.update({A1, A2}); credito.PAGA.update({A1, A2}); credito.LIMITI |= {A1: (.1, 5.0), A2: (.1, 5.0)}
-ok("massimo: la prima chiave parte", bool(credito.prenota(A1, 100, 8000)))                                  # 0,072 dollari di voce
-ok("massimo: una seconda chiave non lo raddoppia, voce", credito.prenota(A2, 100, 8000) is None)
+ok("massimo: la prima chiave parte", bool(credito.prenota(A1, 100, 4000)))                                  # 0,072 dollari di voce (prezzo dal 2027, il doppio del 2026)
+ok("massimo: una seconda chiave non lo raddoppia, voce", credito.prenota(A2, 100, 4000) is None)
 male("massimo: ne' coi testi", "tetto", lambda: conti_ai.prenota(chiavi.voce(u2), "gemini-3.5-flash-lite", "copione", 0, 20_000), "TETTO_MASSIMO_GIORNO")
 cli("scollega", u1)
 male("massimo: togliere la chiave non lo azzera", "tetto", lambda: conti_ai.prenota(chiavi.voce(u2), "gemini-3.5-flash-lite", "copione", 0, 20_000), "TETTO_MASSIMO_GIORNO")

@@ -1,12 +1,14 @@
 """Testi e pagine. Tutto quello che viene dai file passa da `t` prima di finire nell'HTML."""
-import base64, hashlib, math, os, re, time
+import base64, hashlib, json, math, os, re, time
 from datetime import datetime, timedelta
 from html import escape as t
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import materiale_pagina
+import instagram_pagina, materiale_pagina, segnala, tiktok_pagina, tiktok_testo
 from canale_comune import AZIONI_CANALE, COSTO, COSTO_LETTURA
-from comune import AZIONI, CARICAMENTI_GIORNO, DAL_CESTINO, DA_SOLO, FERMABILI, GIORNI, LETTURE, OGNI, PUNTI_GIORNO, RIMONTA, STRANI, URGENTI, bottoni_telegram, passi_di, post_telegram, prossimo, quali, serve_si
+import scadenza
+from comune import FRESCO, USCITE, Rotto, apri, istante, leggi_json, programmati, stati_veri
+from comune import RETI, AZIONI, CARICAMENTI_GIORNO, DAL_CESTINO, DA_SOLO, FERMABILI, GIORNI, LETTURE, OGNI, PUNTI_GIORNO, RIMONTA, STRANI, URGENTI, bottoni_telegram, passi_di, post_telegram, prossimo, quali, serve_si, testo_esito
 
 ROMA, LA = ZoneInfo("Europe/Rome"), ZoneInfo("America/Los_Angeles")
 S = Path(__file__).parent / "statici"
@@ -45,32 +47,224 @@ def messaggio(titolo, testo):
 # --- dentro
 STATI = {"corso": "Al lavoro", "montare": "Da montare", "pronto": "Pronto", "privato": "Privato", "pubblico": "Pubblico", "sparito": "Non più su YouTube", "controllare": "Da controllare"}
 GRUPPI = [("corso", "Al lavoro"), ("controllare", "Da controllare"), ("montare", "Da montare"), ("pronto", "Pronti da caricare"), ("privato", "Privati su YouTube"),
-          ("pubblico", "Pubblici"), ("sparito", "Non più su YouTube")]
+          ("non_in_elenco", "Non in elenco su YouTube"), ("pubblico", "Pubblici"), ("sparito", "Non più su YouTube")]
 ESITI = {"coda": "In fila", "in_corso": "In corso", "fatto": "Fatto", "avvisi": "Fatto, da guardare", "meta": "Riuscito a metà", "errore": "Non riuscito", "incerto": "Incerto", "rifiutata": "Non partita"}
 
 
-MENU = (("/", "Canale", ("/canale/", "/playlist")), ("/progetti", "Progetti sul PC", ("/v/", "/azione", "/conferma")), ("/numeri", "Numeri", ()), ("/scrivi", "Scrivi", ("/scrivi/",)), ("/musica", "Musica", ("/musica/",)),
-        ("/collegamenti", "Collegamenti", ("/collegamenti/",)), ("/account", "Account", ("/account/",)), ("/aiuto", "Aiuto", ()))
+MENU = (("/", "Canale", ("/canale/", "/playlist")), ("/progetti", "Progetti sul PC", ("/v/", "/azione", "/conferma")), ("/numeri", "Numeri", ()), ("/consigli", "Consigli", ("/consigli/",)), ("/scrivi", "Scrivi", ("/scrivi/",)), ("/descrizioni", "Descrizioni", ("/descrizioni/",)), ("/musica", "Musica", ("/musica/",)),
+        ("/collegamenti", "Collegamenti", ("/collegamenti/",)), ("/account", "Account", ("/account/",)), ("/aiuto", "Aiuto", ("/segnala",)))
 
 
 def cornice(corpo, nonce, gettone, via="/"):
-    """Otto voci non stanno in riga su un telefono: li' il menu si apre da un bottone che dice dove si e', senza JavaScript."""
+    """Nove voci non stanno in riga su un telefono: li' il menu si apre da un bottone che dice dove si e', senza JavaScript."""
     qui = next((n for v, n, sotto in MENU if via == v or via.startswith(sotto or ("//",))), "")
     h1 = re.sub(r"<[^>]*>", "", m[1]).strip() if (m := re.search(r"<h1[^>]*>(.*?)</h1>", corpo, re.S)) else ""      # gia' passato da `t`: qui si tolgono solo i segni
     voci = "".join(f'<a href="{v}"{" aria-current=page" if n == qui else ""}>{n}</a>' for v, n, _ in MENU)
+    da = re.match(r"/(?:[a-z]{1,20}(?=/|\Z)|\Z)", via)
+    sotto_ = f'<footer class="sotto"><a href="/segnala?da={da[0] if da else "/"}">Segnala un problema</a></footer>' if segnala.indirizzo() and not via.startswith("/segnala") else ""
     return f"""<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#ffd23c"><title>{f"{h1} - {NOME}" if h1 and h1 != NOME else NOME}</title><link rel="icon" href="/s/marchio.png"><link rel="stylesheet" href="/s/stile.css"></head><body>
 <header><a class="casa" href="/"><img src="/s/marchio.png" alt="" width="66" height="48"><span>{NOME}</span></a>
 <form method="post" action="/esci"><input type="hidden" name="gettone" value="{gettone}"><button class="esci">Esci</button></form>
 <nav class="barra" aria-label="Sezioni">{voci}</nav><details class="menu"><summary><b>{qui or "Sezioni"}</b><span>Menu</span></summary><nav aria-label="Sezioni">{voci}</nav></details></header>
-<main>{corpo}</main><script nonce="{nonce}" src="/s/app.js"></script><script nonce="{nonce}" src="/s/canale.js"></script>{f'<script nonce="{nonce}" src="/s/musica.js"></script>' if via == "/musica" or 'class="carica"' in corpo or 'class="sottofondo"' in corpo else ""}{f'<script nonce="{nonce}" src="/s/materiale.js"></script>' if 'class="materiale"' in corpo or 'class="allarme vuote"' in corpo or 'id="immagini"' in corpo and via != "/aiuto" else ""}</body></html>"""
+<main>{corpo}</main>{sotto_}<script nonce="{nonce}" src="/s/app.js"></script><script nonce="{nonce}" src="/s/canale.js"></script>{f'<script nonce="{nonce}" src="/s/musica.js"></script>' if via == "/musica" or 'class="carica"' in corpo or 'class="sottofondo"' in corpo else ""}{f'<script nonce="{nonce}" src="/s/materiale.js"></script>' if 'class="materiale"' in corpo or 'class="allarme vuote"' in corpo or 'id="immagini"' in corpo and via != "/aiuto" else ""}</body></html>"""
 
 
 def segno(e, breve=False):
     """`breve` = sotto un titolo che dice gia' lo stato: si scrive solo quello che non si sa ancora."""
     return (("" if breve else f'<span class="stato {e["stato"]}">{STATI[e["stato"]]}</span>')
             + ('<span class="stato tg">Su Telegram</span>' if e["telegram"] else "")
+            + "".join({"pubblicato": f'<span class="stato tg">Su {n}</span>', "programmato": f'<span class="stato">In coda per {n}</span>', "in_corso": f'<span class="stato">In uscita su {n}</span>',
+                       "invio": f'<span class="stato controllare">{n} da guardare</span>', "errore": f'<span class="stato controllare">{n} da guardare</span>'}.get((e.get(x) or {}).get("stato"), "") for x, n in RETI.items())
             + ('<span class="stato controllare">Scena vuota</span>' if e.get("vuote") else ""))
+
+
+# ---- nell'elenco: chi puo' vederlo, e dove e' uscito. Sempre una parola e un segno, mai solo il colore
+def etichetta(classe, testo):
+    return f'<span class="stato {classe}">{testo}</span>'
+
+
+def visibile(stato, quando_esce=None):
+    """La visibilita' su YouTube. `stato`: pubblico, privato, non_in_elenco, programmato, assente, sparito; il resto non si sa."""
+    if stato == "programmato":
+        x = istante(quando_esce)
+        testo = ("Programmato" if x is None else f"Programmato: {quando(x)}" if x > time.time() else "Programmato: data passata, da rileggere")
+        return etichetta("vis programmato", testo)
+    classe, testo = {"pubblico": ("pubblico", "Pubblico"), "privato": ("privato", "Privato"), "non_in_elenco": ("non_in_elenco", "Non in elenco"),
+                     "assente": ("assente", "Non ancora caricato"), "sparito": ("assente", "Non più su YouTube")}.get(stato, ("ignoto", "Visibilità non letta"))
+    return etichetta(f"vis {classe}", testo)
+
+
+def dove_(chi, classe, testo):
+    return etichetta(f"d-{classe}", f"{chi}: {testo}")
+
+
+def _ultima(e, q, *azioni):
+    """L'ultima di queste azioni su questo video che sia partita davvero."""
+    return next((v for v in reversed(q["voci"]) if v["oggetto"] == e["chiave"] and v["azione"] in azioni and v["stato"] not in ("rifiutata", "in_corso", "coda")), {})
+
+
+def _in_fila(e, q, azione):
+    return next((v["stato"] for v in q["lavori"] if v["oggetto"] == e["chiave"] and v["azione"] == azione), None)
+
+
+def postati():
+    """Per un video del canale: ({id: numero del post, o None = esito ignoto} o None se non si legge, {id col post tolto})."""
+    try:
+        fatti = leggi_json(USCITE / "telegram_fatti.json") or {}
+    except Rotto:
+        fatti = None
+    tolti = set()
+    try:
+        with os.fdopen(apri(USCITE / "telegram_tolti.jsonl"), "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - (1 << 20)))
+            for x in f.read(1 << 20).splitlines():
+                try:
+                    tolti.add(str(json.loads(x)["video"]))
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    pass
+    except OSError:
+        pass
+    return fatti, tolti
+
+
+def su_telegram(uscito, tolto, e=None, q=None, mai="non ancora"):
+    """`uscito`: True, False, None = invio partito o registro illeggibile. `e`: il progetto, se c'e'."""
+    if uscito is None:
+        if e and _in_fila(e, q, "telegram") == "in_corso":      # tg.py scrive «non si sa» prima di mandare
+            return dove_("Telegram", "attesa", "in invio")
+        return dove_("Telegram", "forse", "non si sa se è uscito")
+    ultima = _ultima(e, q, "telegram", "togli", "via") if e else {}
+    if uscito:
+        if ultima.get("azione") in ("togli", "via") and ultima["stato"] == "incerto":
+            return dove_("Telegram", "forse", "non si sa se il post è stato tolto")
+        return dove_("Telegram", "si", "pubblicato")
+    if e:
+        if f := _in_fila(e, q, "telegram"):
+            return dove_("Telegram", "attesa", "in invio" if f == "in_corso" else "in fila")
+        if "telegram" in tiktok_pagina.attesi(e, q):
+            return dove_("Telegram", "attesa", "parte da solo")
+        if ultima.get("azione") == "telegram" and ultima["stato"] in ("errore", "incerto"):
+            return dove_("Telegram", "guaio", "non riuscito") if ultima["stato"] == "errore" else dove_("Telegram", "forse", "non si sa se è uscito")
+    return dove_("Telegram", "no", "post tolto" if tolto else mai)
+
+
+def su_tiktok(e, q, rete="tiktok"):
+    """"" se il video su TikTok (o Instagram: `rete`) non ci puo' andare (orizzontale, troppo lungo, brano) e non c'e' mai andato."""
+    pagina, nome = (instagram_pagina, "Instagram") if rete == "instagram" else (tiktok_pagina, "TikTok")
+    v = e.get(rete) or {}
+    s, sec = v.get("stato"), e["secondi"]
+    corto = type(sec) not in (int, float) or tiktok_testo.SECONDI[0] <= sec <= tiktok_testo.SECONDI[1] + .5
+    if not v and not (e["tipo"] == "progetto" and e["verticale"] and corto):
+        return ""
+    d = lambda classe, testo: dove_(nome, classe, testo)
+    if f := _in_fila(e, q, rete):
+        return d("attesa", "in preparazione" if f == "in_corso" else "in fila")
+    if pagina.via_da_li(e, q):
+        return d("forse", "non si sa, lo sto togliendo") if s == "invio" else d("attesa", "lo sto togliendo dalla coda")
+    if s == "pubblicato":
+        return d("si", "pubblicato")
+    if s == "programmato":
+        return d("attesa", "in coda" + (f", esce {quando(v['quando'])}" if v["quando"] else ""))
+    if s == "in_corso":
+        return d("attesa", "in uscita")
+    if s in ("invio", "rotto", "perso"):
+        return d("forse", "esito ignoto" if s == "invio" else "non si sa, registro da guardare")
+    if s == "errore" and re.search(rf"Guarda su {nome}|Non si sa", v.get("testo", "")):
+        return d("forse", "non si sa se è uscito")
+    if s == "errore" or s == "carico" and v["storto"]:
+        return d("guaio", "non riuscito")
+    if s == "annullato" and rete not in tiktok_pagina.attesi(e, q):      # richiesto di nuovo: vale quello
+        return d("no", "tolto dalla coda, non uscito")
+    if rete in tiktok_pagina.attesi(e, q):
+        return d("attesa", "parte da solo")
+    ultima = _ultima(e, q, rete).get("stato")
+    if ultima in ("errore", "incerto"):
+        return d("guaio", "non riuscito") if ultima == "errore" else d("forse", "esito ignoto")
+    return d("no", "non ancora")
+
+
+def dal_canale(e, canale):
+    """Il video nell'elenco del canale, se l'elenco e' piu' nuovo di quello che si e' fatto da qui (`canale` ha gia' sopra gli stati riletti dopo)."""
+    v = canale and e["id"] and canale["video"].get(e["id"])
+    return v if v and canale["ora"] > max(e.get("stato_ora", 0), e.get("sparito", 0)) + FRESCO else None
+
+
+def fuori_elenco(e, canale):
+    """Era su YouTube da un'ora o piu' quando si e' letto il canale, e li' non c'e': probabilmente cancellato in YouTube Studio."""
+    if not canale or not e["id"] or e["id"] in canale["video"] or canale["ora"] <= e.get("pubblico_da", float("inf")) + 3600:
+        return False
+    letti, veri = stati_veri()
+    return not (letti > canale["ora"] and e["id"] in veri)
+
+
+def visibilita(e, canale=None):
+    """(stato per `visibile`, data di uscita) di un progetto. «fuori_elenco»: non si sa."""
+    s, x = e.get("vero", e["stato"]), None
+    if s != "sparito":
+        if e["problema"] or s == "controllare":
+            s = "ignoto"
+        elif not e["id"]:
+            s = "assente"
+        elif v := dal_canale(e, canale):
+            s, x = v["stato"], v.get("programmato")
+        elif fuori_elenco(e, canale):
+            s = "fuori_elenco"
+        elif s == "privato" and (x := programmati().get(e["id"])):
+            s = "programmato"
+    return s, x
+
+
+def gruppo(e, canale=None):
+    """Sotto quale titolo sta nell'elenco: deve dire quello che dice la sua etichetta."""
+    if e["stato"] not in ("pubblico", "privato", "youtube"):
+        return e["stato"]
+    return {"pubblico": "pubblico", "privato": "privato", "programmato": "privato", "non_in_elenco": "non_in_elenco",
+            "fuori_elenco": "controllare"}.get(visibilita(e, canale)[0], e["stato"])
+
+
+def stato_progetto(e, q, canale=None, manca=None, tolti=(), tiktok=True, manca_ig=None, instagram=False):
+    """Le etichette di un progetto nell'elenco. `manca`: da tiktok_pagina.manca. `tiktok` = Buffer e' collegato: se no, di TikTok si dice solo quello che e' gia' successo."""
+    s, x = visibilita(e, canale)
+    yt = lambda classe, testo: dove_("YouTube", classe, testo)
+    if s == "sparito":
+        youtube = yt("guaio", "non c'è più")
+    elif s == "fuori_elenco":
+        youtube = yt("forse", "non è nell'elenco del canale")
+    elif not e["id"]:
+        f, ultima = _in_fila(e, q, "carica"), _ultima(e, q, "carica").get("stato")
+        youtube = (yt("attesa", "in caricamento" if f == "in_corso" else "in fila") if f else yt("forse", "non si sa") if e["problema"] or ultima == "incerto"
+                   else yt("guaio", "caricamento non riuscito") if ultima == "errore" else yt("no", "non ancora"))
+    else:
+        youtube = yt("si", "pubblicato") if s in ("pubblico", "non_in_elenco") else yt("attesa", "programmato") if s == "programmato" else yt("si", "caricato")
+    tt = su_tiktok(e, q) if tiktok or e.get("tiktok") else ""
+    if manca and 'class="stato d-no"' in tt:
+        tt = etichetta("d-no", "Manca su TikTok")
+    ig = su_tiktok(e, q, "instagram") if instagram or e.get("instagram") else ""
+    if manca_ig and 'class="stato d-no"' in ig:
+        ig = etichetta("d-no", "Manca su Instagram")
+    tt += ig
+    if manca and manca["pronta"] or manca_ig and manca_ig["pronta"]:
+        tt += etichetta("d-pronta", "Copia pronta")
+    return (f'<span class="etichette">{visibile(s, x)}{youtube}{su_telegram(e["telegram"], e["id"] in tolti, e, q)}{tt}'
+            + (etichetta("controllare", "Scena vuota") if e.get("vuote") else "") + "</span>")
+
+
+def stato_canale(v, progetti, q, post, tiktok=True, instagram=False):
+    """Le etichette di un video del canale. `progetti`: {id: progetto sul PC}; `post`: postati()."""
+    s, e = v["stato"], progetti.get(v["id"])
+    fatti, tolti = post
+    uscito = None if fatti is None or v["id"] in fatti and fatti[v["id"]] is None else v["id"] in fatti
+    yt = (dove_("YouTube", "attesa", "programmato") if s == "programmato" else
+          dove_("YouTube", "si", "pubblicato" if s in ("pubblico", "non_in_elenco") else "caricato"))
+    return (f'<span class="etichette">{visibile(s, v.get("programmato"))}{yt}{su_telegram(uscito, v["id"] in tolti, e, q, "non ancora" if e else "non mandato da qui")}'
+            f'{su_tiktok(e, q) if e and (tiktok or e.get("tiktok")) else ""}'
+            f'{su_tiktok(e, q, "instagram") if e and (instagram or e.get("instagram")) else ""}</span>')
+
+
+def da_qui(tiktok, instagram=False):
+    dove = ["Telegram"] + ["TikTok"] * bool(tiktok) + ["Instagram"] * bool(instagram)
+    return f"<p class='nota'>{', '.join(dove[:-1]) + ' e ' + dove[-1] if len(dove) > 1 else dove[0]}: si sa solo di quello che è passato da questo programma.</p>"
 
 
 def copertina(e, pigra=True):
@@ -99,6 +293,8 @@ def lavoro(v, titolo=True, ferma=""):
     if v["azione"] in AZIONI_CANALE:
         nome, tutto = AZIONI_CANALE[v["azione"]], v["azione"] == "canale_aggiorna"
         di = f'<a href="/{"" if tutto else "canale/" + t(v["oggetto"])}">{"Tutto il canale" if tutto else t(v.get("titolo") or "Vedi la modifica")}</a>' if v["oggetto"] else ""
+        if v["azione"] == "canale_blocchi":
+            di = '<a href="/descrizioni">Descrizioni</a>'
     if v["stato"] in ("coda", "in_corso"):
         a = v["avanzamento"] if senza_numero(v) is False else None
         barra = f'<progress max="100" {"" if a is None else f"value={int(a)}"} data-lavoro="{v["id"]}" aria-label="Avanzamento"></progress>' if v["stato"] == "in_corso" else ""
@@ -106,13 +302,15 @@ def lavoro(v, titolo=True, ferma=""):
     righe = "\n".join(v["righe"])
     sotto = f'<details><summary>Dettagli tecnici</summary><pre>{t(righe)}</pre></details>' if righe and v["stato"] != "fatto" else ""
     return (f'<li class="{v["stato"]}"><b>{nome}</b><span class="esito">{ESITI[v["stato"]]}, {quando(v["fine"] or v["inizio"])}</span>{di}'
-            f'<p>{t(v["testo"])}</p>{sotto}</li>')
+            f'<p>{t(testo_esito(v))}</p>{sotto}</li>')
 
 
 def fermare(v, q, gettone):
     """«Annulla» per quello che renderebbe pubblico qualcosa e non e' ancora partito."""
     si = v["stato"] == "coda" and v["azione"] in FERMABILI and q["leggibile"] and not any(x["oggetto"] == v["oggetto"] and x["azione"] in URGENTI for x in q["lavori"])
-    return bottone("annulla", {"chiave": t(v["oggetto"])}, gettone) if si else ""
+    altre = si and any(x["oggetto"] == v["oggetto"] and x["azione"] in FERMABILI and x["azione"] != v["azione"] and x["stato"] == "coda" for x in q["lavori"])
+    testo = f"Annulla «{AZIONI[v['azione']][0]}»" if altre else ""      # ferma solo questa: se ce n'e' un'altra si dice quale
+    return bottone("annulla", {"chiave": t(v["oggetto"])}, gettone, testo, altro=f'<input type="hidden" name="quale" value="{v["azione"]}">') if si else ""
 
 
 def guai(q):
@@ -123,7 +321,7 @@ def guai(q):
         r += "<p class='allarme'>La fila è ferma: un altro comando occupa il posto da più di cinque minuti. Mettere privato e togliere un post funzionano lo stesso. Se non passa, sul PC: <code>docker compose -f compose.pannello.yml restart montatore operaio</code></p>"
     if not q["leggibile"]:
         r += "<p class='allarme'>Il registro delle azioni non si legge. Va guardato dal PC prima di fare altro.</p>"
-    return r
+    return r + scadenza.allarme()
 
 
 def in_cima(q, gettone):
@@ -138,7 +336,7 @@ NON_COLLEGATO = "Il canale non è collegato."             # lo stesso, dove il t
 # perche' un passo e' fermo -> dove si sistema
 VAI = {"Manca il bot di Telegram.": ("/collegamenti/nuovo/telegram", "Collega il bot"),
        "Manca il canale Telegram: si scrive sul PC, nel file .env.": ("/aiuto#telegram", "Come si sceglie il canale"),
-       NON_COLLEGATO: ("/aiuto#youtube", "Ecco i passi")}
+       NON_COLLEGATO: ("/aiuto#youtube", "Ecco i passi")} | tiktok_pagina.VAI | instagram_pagina.VAI
 
 
 def vai(no):
@@ -160,13 +358,13 @@ def mila(n):
     return "?" if n is None else f"{int(n):,}".replace(",", ".")
 
 
-def costi(q):
+def costi(q, tiktok=False, instagram=False):
     """Sotto i limiti: quanto toglie ogni azione, e quante volte ci sta ancora oggi. I punti vengono dalle stesse voci che usa l'operaio."""
     p = q["punti"]
     resta = 0 if p["finiti"] else max(0, PUNTI_GIORNO - p["tutti"])
     lette = [x["punti"] for x in q["voci"] if x["azione"] == "canale_aggiorna" and x["stato"] == "fatto" and x.get("punti")]
     gruppi = {}
-    for nome, c in [(AZIONI[a][0], AZIONI[a][1]) for a in AZIONI] + [(LETTURE[a][0], LETTURE[a][1]) for a in LETTURE] + [
+    for nome, c in [(AZIONI[a][0], AZIONI[a][1]) for a in AZIONI if (tiktok or AZIONI[a][0] not in tiktok_pagina.NASCOSTE) and (instagram or AZIONI[a][0] not in instagram_pagina.NASCOSTE)] + [(LETTURE[a][0], LETTURE[a][1]) for a in LETTURE if a != "tiktok_numeri"] + [
             ("Anteprima di una modifica", COSTO_LETTURA), (AZIONI_CANALE["canale_modifica"], COSTO), (AZIONI_CANALE["canale_ripristina"], COSTO)] + (
             [(AZIONI_CANALE["canale_aggiorna"], lette[-1])] if lette else []):
         gruppi.setdefault(c, []).append(nome)
@@ -211,11 +409,11 @@ def fascia(q, ai):
 <div><dt>Punti di YouTube</dt><dd>{testo}<progress max="{PUNTI_GIORNO}" value="{usati}" aria-label="Punti usati"></progress></dd></div>
 <div><dt>Caricamenti</dt><dd><b>{p["caricamenti"]}</b> di {CARICAMENTI_GIORNO}<progress max="{CARICAMENTI_GIORNO}" value="{min(p["caricamenti"], CARICAMENTI_GIORNO)}" aria-label="Caricamenti fatti"></progress></dd></div>
 <div><dt>AI</dt><dd>{testi}</dd></div></dl>{rifiuto}
-{costi(q)}
+{costi(q, bool(tiktok_pagina.chiave_di(ai)), bool(instagram_pagina.chiave_di(ai)))}{tiktok_pagina.piano(ai) or instagram_pagina.piano(ai)}
 <p class="nota">Punti e caricamenti ripartono alle {alle(zero)}, fra <b data-fine="{int(zero)}">{fra(zero - time.time())}</b>. {diviso} Per l'AI ogni chiave ha la sua ora: è nella sua scheda, in <a href="/collegamenti">Collegamenti</a>. I punti sono una stima: il numero ufficiale è su Google Cloud, pagina delle quote.</p></section>"""
 
 
-def elenco(tutti, q, ai, gettone, ferma, cesto={}, no=lambda e: None):
+def elenco(tutti, q, ai, gettone, ferma, cesto={}, no=lambda e: None, canale=None):
     letti = q["letti"]
     letto = (f"{SCOLLEGATO} Pubblico o privato è quello salvato sul PC." if not q["collegato"] else (f"Pubblico o privato: letto da YouTube {quando(letti)}, si rilegge ogni {OGNI // 60} minuti. "
               + (f"Prossima lettura fra <span data-fine='{int(letti + OGNI)}'>{fra(letti + OGNI - time.time())}</span>." if letti + OGNI > time.time() else "La prossima è in arrivo.")) if letti else
@@ -223,9 +421,21 @@ def elenco(tutti, q, ai, gettone, ferma, cesto={}, no=lambda e: None):
     rileggi = (f'<form method="post" action="/lettura"><input type="hidden" name="gettone" value="{gettone}"><button class="piano" name="cosa" value="stati">Aggiorna stati</button></form>'
                if not ferma else "")
     r = f"""{in_cima(q, gettone)}<div class="testa"><div><h1>Progetti sul PC</h1><p class="nota">{letto}</p></div>{rileggi}</div>{fascia(q, ai)}"""
-    scheda = lambda e: (f'<li><a href="/v/{e["chiave"]}"><span class="riquadro">{copertina(e)}{timbro(e)}</span><span class="testo"><b>{t(e["titolo"])}</b>{segno(e, True)}{barra(e, q, True)}</span></a></li>')
+    mancano = {m.NOME: {e["chiave"]: x for e in tutti.values() if (x := m.manca(e, q, ai)) and gruppo(e, canale) == "pubblico"} for m in PAGINE}
+    for nome, loro in mancano.items():
+        if not loro:
+            continue
+        pronte = sum(x["pronta"] for x in loro.values())
+        voci = "".join(f'<li><a href="/v/{k}">{t(tutti[k]["titolo"])}</a>{"<span>copia pronta</span>" if x["pronta"] else ""}</li>' for k, x in loro.items())
+        r += (f'<details class="mancano" open><summary>Da mandare su {nome}: {len(loro)}</summary><p class="nota">Pubblici su YouTube, non ancora su {nome}. '
+              f'Copia già pronta: {pronte} su {len(loro)}.</p><ul>{voci}</ul></details>')
+    tolti = postati()[1]
+    collegate = [bool(m.chiave_di(ai)) for m in PAGINE]
+    scheda = lambda e: (f'<li><a href="/v/{e["chiave"]}"><span class="riquadro">{copertina(e)}{timbro(e | {"stato": gruppo(e, canale)})}</span><span class="testo"><b>{t(e["titolo"])}</b>{stato_progetto(e, q, canale, mancano["TikTok"].get(e["chiave"]), tolti, collegate[0], mancano["Instagram"].get(e["chiave"]), collegate[1])}{barra(e, q, True)}</span></a></li>')
+    if tutti:
+        r += da_qui(*collegate)
     for s, nome in GRUPPI:
-        e_ = [e for e in tutti.values() if e["stato"] == s]
+        e_ = [e for e in tutti.values() if gruppo(e, canale) == s]
         if e_:
             r += f'<section><h2>{nome} <small>{len(e_)}</small></h2>' + "".join(
                 f'<ul class="video{classe}">{"".join(map(scheda, x))}</ul>' for classe, x in (("", [e for e in e_ if not e["verticale"]]), (" short", [e for e in e_ if e["verticale"]])) if x) + "</section>"
@@ -250,14 +460,17 @@ def programmare(e, no, gettone, esce):
     return f"""<details class="quando" id="programma"><summary>{"Cambia o annulla la data" if esce else "Programma l'uscita"}</summary>{dentro}</details>"""
 
 
-def scegli_data(e, gettone, testo):
+PAGINE = (tiktok_pagina, instagram_pagina)
+
+
+def scegli_data(e, gettone, testo, azione="programma"):
     ora = datetime.now(ROMA) + timedelta(minutes=20)
     return f"""<form method="post" action="/azione" class="modulo"><input type="hidden" name="gettone" value="{gettone}"><input type="hidden" name="oggetto" value="{e["chiave"]}">
-<label>{testo} (ora italiana)<input type="datetime-local" name="esce" min="{ora:%Y-%m-%dT%H:%M}" required></label><button name="azione" value="programma" class="piano">{AZIONI["programma"][0]}</button></form>"""
+<label>{testo} (ora italiana)<input type="datetime-local" name="esce" min="{ora:%Y-%m-%dT%H:%M}" required></label><button name="azione" value="{azione}" class="piano">{"Programma" if azione in RETI else AZIONI[azione][0]}</button></form>"""
 
 
-def bottone(azione, e, gettone, testo="", classe="piano"):
-    return f"""<form method="post" action="/azione"><input type="hidden" name="gettone" value="{gettone}"><input type="hidden" name="oggetto" value="{e["chiave"]}">
+def bottone(azione, e, gettone, testo="", classe="piano", altro=""):
+    return f"""<form method="post" action="/azione"><input type="hidden" name="gettone" value="{gettone}"><input type="hidden" name="oggetto" value="{e["chiave"]}">{altro}
 <button name="azione" value="{azione}" class="{classe}">{testo or AZIONI[azione][0]}</button></form>"""
 
 
@@ -280,7 +493,7 @@ def togliere(e, no, gettone):
     voci += [("togli", "Solo il post. Il video resta dov'è.")] * tg
     righe = "".join(f"<li><p>{f"<b>{AZIONI[a][0]}.</b> {vai(no[a])}" if no[a] else testo}</p>{'' if no[a] else bottone(a, e, gettone)}</li>" for a, testo in voci)
     return f"""<section class="togliere" id="togli"><h2>Togliere il video</h2><ul>{righe}</ul>
-<p class="nota">Passa davanti alle azioni in fila e non aspetta montaggi e caricamenti. Se in quel momento si sta pubblicando, sostituendo, mandando un post o cambiando i testi di un video, aspetta la fine: al massimo 5 minuti.{
+{"".join(f"<p class='nota'>Su {n} il video resta: si toglie solo dal sito di {n}, dal tuo profilo.</p>" for x, n in RETI.items() if (e.get(x) or {}).get("stato") in ("pubblicato", "in_corso"))}<p class="nota">Passa davanti alle azioni in fila e non aspetta montaggi e caricamenti. Se in quel momento si sta pubblicando, sostituendo, mandando un post o cambiando i testi di un video, aspetta la fine: al massimo 5 minuti.{
 f" Se da qui non funziona: {studio(e, 'YouTube Studio')}." if yt else ""}</p></section>"""
 
 
@@ -354,10 +567,11 @@ def non_riuscita(e, q, incerti, detto):
     """L'ultima azione, se oggi e' andata male: il motivo si dice in cima, non solo in fondo alla pagina. `detto`: lo stesso guasto e' gia' spiegato da `rimasto`."""
     v = next((v for v in reversed(q["voci"]) if v["oggetto"] == e["chiave"]), None)
     if (not v or v["stato"] not in ("errore", "meta", "incerto", "rifiutata") or time.time() - (v["fine"] or 0) > 86400 or v["testo"].startswith("Annullata")
-            or incerti.get(v["azione"]) and AZIONI[v["azione"]][3] or detto and v["azione"] in ("via", "privato", "togli") or any(x["oggetto"] == e["chiave"] for x in q["lavori"])):
+            or incerti.get(v["azione"]) and AZIONI[v["azione"]][3] or detto and v["azione"] in ("via", "privato", "togli") or any(x["oggetto"] == e["chiave"] for x in q["lavori"])
+            or any(v["azione"] == m.R and m.da_guardare(e) for m in PAGINE)):
         return ""
     nome = AZIONI[v["azione"]][0] if v["azione"] in AZIONI else "Richiesta"
-    return f'<div class="allarme" role="status"><p><b>{nome}: {ESITI[v["stato"]].lower()}, {quando(v["fine"])}.</b> {t(v["testo"])} <a href="#azioni">Vedi le azioni</a></p></div>'
+    return f'<div class="allarme" role="status"><p><b>{nome}: {ESITI[v["stato"]].lower()}, {quando(v["fine"])}.</b> {t(testo_esito(v))} <a href="#azioni">Vedi le azioni</a></p></div>'
 
 
 def dollari(x):
@@ -365,7 +579,8 @@ def dollari(x):
     return f"{max(.01, math.ceil(x * 100 - 1e-9) / 100):.2f} $".replace(".", ",")
 
 
-FONTI = {"pixabay": "Pixabay", "coverr": "Coverr", "pexels": "Pexels", "commons": "Wikimedia Commons", "openverse": "Openverse"}
+FONTI = {"pixabay": "Pixabay", "coverr": "Coverr", "pexels": "Pexels", "commons": "Wikimedia Commons", "openverse": "Openverse", "met": "The Met", "cleveland": "Cleveland Museum of Art",
+         "aic": "Art Institute of Chicago", "nasa": "NASA Images", "cloudflare": "Cloudflare (generata con AI)"}
 SENZA_OCCHI = {"spento": "il controllo è spento in Collegamenti", "chiave": "serve una chiave Gemini gratuita, si mette in Collegamenti", "quota": "le richieste gratuite di oggi sono finite",
                "guasto": "Gemini non ha risposto bene", "miniatura": "la fonte non dà una miniatura"}
 
@@ -443,7 +658,7 @@ def costo_voce(n, stima, chiavi):
 
 DICO = {"voce": "Sto facendo la voce", "immagini": "Sto cercando le immagini", "monta": "Sto montando il video", "carica": "Sto caricando il video su YouTube, privato", "completa": "Sto mandando copertina e sottotitoli",
         "pubblica": "Lo sto rendendo pubblico", "programma": "Sto impostando la data di uscita", "telegram": "Sto mandando il post su Telegram", "sostituisci": "Lo sto mettendo al posto del vecchio", "via": "Lo sto togliendo da YouTube e da Telegram", "privato": "Lo sto mettendo privato",
-        "togli": "Sto togliendo il post da Telegram", "elimina": "Lo sto spostando nel cestino"}
+        "togli": "Sto togliendo il post da Telegram", "tiktok": "Sto mandando il video a Buffer, per TikTok", "tiktok_annulla": "Lo sto togliendo dalla coda di TikTok", "tiktok_sblocca": "Sto controllando in Buffer", "instagram": "Sto mandando il video a Buffer, per Instagram", "instagram_annulla": "Lo sto togliendo dalla coda di Instagram", "instagram_sblocca": "Sto controllando in Buffer", "elimina": "Lo sto spostando nel cestino"}
 FA = {"voce": "faccio la voce", "immagini": "cerco le immagini", "monta": "monto il video", "carica": "lo carico su YouTube, privato"}
 
 
@@ -554,6 +769,8 @@ def detto(v, q):
     if v["azione"] == "voce" and lette(v)[1]:
         fatte, n = lette(v)
         return f"{che}: {min(n, fatte + 1)} di {n}."
+    if v["azione"] in RETI and v.get("fase") != "invio":
+        return f"Sto preparando la copia per {RETI[v['azione']]}."
     if v["azione"] == "carica" and v["avanzamento"] == 100:
         return "Il video è su YouTube, privato: ora metto copertina e sottotitoli."
     if senza_numero(v):
@@ -570,7 +787,26 @@ def strade(testo, k):
     return f'<p class="strade">{" ".join(r)}</p>' if r else ""
 
 
-def adesso(e, q, no, incerti, gettone, chiavi, esce, canale=""):
+def elenca(x):
+    return x[0] if len(x) == 1 else ", ".join(x[:-1]) + " e " + x[-1]
+
+
+def maiuscola(x):
+    return x[:1].upper() + x[1:]
+
+
+def adesso(e, q, no, incerti, gettone, chiavi, esce, canale="", ai=None):
+    """La frase in cima (vedi `_adesso`). Se su YouTube non e' pubblico ma TikTok c'entra, lo dice lo stesso."""
+    r = _adesso(e, q, no, incerti, gettone, chiavi, esce, canale, ai)
+    for m in PAGINE:
+        come, frase = m.frase(e, q, ai)
+        if e.get("vero", e["stato"]) in ("privato", "sparito") and r[4] != "lavora" and come in ("si", "altro"):
+            nota = f"Su {m.NOME} il video c'è, e lì resta pubblico." if come == "si" else maiuscola(frase) + "."
+            r = (r[0], f"{r[1]}<p>{nota}</p>", *r[2:])
+    return r
+
+
+def _adesso(e, q, no, incerti, gettone, chiavi, esce, canale, ai):
     """La frase in cima: cosa succede adesso e chi deve fare cosa, con un bottone solo. Torna (frase, sotto, bottone, azione del bottone, tono)."""
     k, s = e["chiave"], e.get("vero", e["stato"])
     miei = sorted((x for x in q["lavori"] if x["oggetto"] == k), key=lambda x: x["stato"] != "in_corso")
@@ -587,6 +823,11 @@ def adesso(e, q, no, incerti, gettone, chiavi, esce, canale=""):
     if c.get("stato") == "attiva":
         altro = any(x["stato"] == "in_corso" for x in q["lavori"])
         return "In fila: parto appena finisce un altro lavoro." if altro else "Sto passando al prossimo passo.", "<p>Non devi fare niente.</p>", *premi("ferma"), "lavora"
+    pronti = [x for x in tiktok_pagina.attesi(e, q) if s == "pubblico" and not (x == "telegram" and e["telegram"])]
+    if pronti:
+        su = [m.NOME for m in PAGINE if m.frase(e, q, ai)[0] == "si"]
+        gia = (", e " if su else " e ").join(["è pubblico su YouTube" + "".join(f" e su {n}" for n in su)] + ["il post è su Telegram"] * bool(e["telegram"]))
+        return f"{maiuscola(gia)}. Adesso va anche su {' e '.join(({'telegram': 'Telegram'} | RETI)[x] for x in pronti)}.", "<p>Non devi fare niente.</p>", "", "", "lavora"
     if s == "sparito":
         return "Su YouTube questo video non c'è più.", "<p>Quello che è sul PC resta.</p>", "", "", "fermo"
     if e["problema"]:
@@ -617,19 +858,32 @@ def adesso(e, q, no, incerti, gettone, chiavi, esce, canale=""):
         return frase, f"<p>Da solo {fila_di(e, passo)}: lo vedi solo tu. Poi mi fermo, e decidi tu se renderlo pubblico.</p><p>Vuoi una musica sotto? <a href='/scrivi/progetto/{k}#musica'>Caricala o sceglila</a> prima di partire.</p>{costo}", *premi("tutto"), "tocca"
     if s == "privato":
         if esce and not no["pubblica"]:
-            return (f"Uscita programmata: {quando(esce)}.", f"<p>Fino ad allora lo vedi solo tu. YouTube lo pubblica da solo, anche a PC spento.</p>{occhi(e)}", *premi("pubblica", "Pubblica subito"), "fatto")
+            return (f"Uscita programmata: {quando(esce)}.", f"<p>Fino ad allora lo vedi solo tu. YouTube lo pubblica da solo, anche a PC spento.{" Dopo mando il post su Telegram: a quell'ora serve il PC acceso." if "telegram" in tiktok_pagina.attesi(e, q) else ""}</p>{occhi(e)}", *premi("pubblica", "Pubblica subito"), "fatto")
         if e["mancano"] and not no["completa"]:
             return (f"Caricato, ma {'manca' if len(e['mancano']) == 1 and e['mancano'] != ['sottotitoli'] else 'mancano'} {' e '.join('la copertina' if x == 'miniatura' else 'i sottotitoli' for x in e['mancano'])}: tocca «{AZIONI['completa'][0]}».",
-                    f"<p>Il video è su YouTube, privato: lo vedi solo tu. Se ti va bene così, «Pubblica» è in «Fai a mano».</p>{occhi(e)}" if not no["pubblica"] else "<p>Il video è su YouTube, privato: lo vedi solo tu.</p>", *premi("completa"), "tocca")
+                    f"<p>Il video è su YouTube, privato: lo vedi solo tu. Se ti va bene così, per pubblicarlo c'è «Invia a YouTube», in «A che punto è».</p>{occhi(e)}" if not no["pubblica"] else "<p>Il video è su YouTube, privato: lo vedi solo tu.</p>", *premi("completa"), "tocca")
         if no["pubblica"]:
             return "È su YouTube, privato.", f"<p>{vai(no['pubblica'])}</p>", "", "", "fermo"
         return "Pronto da guardare: se ti piace, tocca «Pubblica».", f"<p>È su YouTube, privato: lo vedi solo tu. Prima di pubblicare ti chiedo conferma.</p>{occhi(e)}", *premi("pubblica"), "tocca"
     dove = "È pubblico su YouTube" if s == "pubblico" else "È su YouTube"
+    da = [m.R for m in PAGINE if s == "pubblico" and m.R not in tiktok_pagina.attesi(e, q) and m.si_manda(e, no)]
+    anche = "".join(bottone(x, e, gettone) for x in da)      # pubblico e non ancora li': il bottone sta in vista, non solo in fondo
+    # la frase nomina ogni posto dove il video sta davvero, e quello che manca
+    dette = [(m.NOME, *m.frase(e, q, ai)) for m in PAGINE]
+    su = [n for n, come, _ in dette if come == "si"]
+    qui = [dove[:1].lower() + dove[1:] + "".join(f" e su {n}" for n in su)] + ["il post è su Telegram"] * bool(e["telegram"])
+    unite = (", e " if su else " e ").join(qui)
+    altro = [frase for _, come, frase in dette if come == "altro"] + ["non si sa se il post è su Telegram"] * (e["telegram"] is None)
+    mancano = ["Telegram"] * (e["telegram"] is False) + [n for n, come, _ in dette if come == "manca"]
+    intera = " ".join([f"{maiuscola(unite)}."] + [f"{maiuscola(x)}." for x in altro] + ([f"{'Manca' if len(mancano) == 1 else 'Mancano'} {elenca(mancano)}."] if mancano else []))
+    if e["telegram"] and da:
+        return intera, "<p>Prima di mandarlo ti chiedo conferma.</p>", premi(da[0])[0] + "".join(bottone(x, e, gettone) for x in da[1:]), da[0], "fatto"
     if e["telegram"]:
-        return f"Finito: {dove[:1].lower() + dove[1:]}, e il post è su Telegram.", "", "", "", "fatto"
+        return (intera if altro or mancano else f"Finito: {unite}."), "", "", "", "fatto"
     if no["telegram"]:
-        return f"{dove}.", f"<p>Post su Telegram: {vai(no['telegram'])}</p>", "", "", "fatto"
-    return f"{dove}.", f"<p>Se vuoi, manda anche il post su Telegram{', nel canale ' + t(canale) if canale else ''}. Prima ti chiedo conferma.</p>", *premi("telegram"), "fatto"
+        return intera, f"<p>Post su Telegram: {vai(no['telegram'])}</p>", anche, da[0] if da else "", "fatto"
+    tasto, a = premi("telegram")
+    return intera, f"<p>Se vuoi, manda anche il post su Telegram{', nel canale ' + t(canale) if canale else ''}. Prima ti chiedo conferma.</p>", tasto + anche, a, "fatto"
 
 
 FERMATO = "L'hai fermato tu. Quello che era già fatto resta."      # come catena.py
@@ -645,8 +899,8 @@ def spesa(e, q):
     return (f", spesi circa {dollari(tot)}" if tot else ", senza spendere" if all("speso" in v for v in x) else "") + (". Una lettura interrotta può essere costata: il conto è in Collegamenti" if any("speso" not in v for v in x) else "")
 
 
-def tappe(e, q, no):
-    """A che punto e': fatto, adesso, dopo. Si guarda e basta: niente da toccare qui."""
+def tappe(e, q, no, ai=None, gettone="", canale=""):
+    """A che punto e': fatto, adesso, dopo. Gli ultimi tre passi sono gli invii, ognuno col suo stato e il suo bottone (con la conferma)."""
     k, s, y = e["chiave"], e.get("vero", e["stato"]), e["id"]
     c = q["catene"].get(k, {})
     vivo = next((x["azione"] for x in sorted(q["lavori"], key=lambda x: x["stato"] != "in_corso") if x["oggetto"] == k), "")
@@ -672,29 +926,57 @@ def tappe(e, q, no):
         righe = [("Copione", "fatto", ""), ("Voce", stato("voce"), voce), ("Immagini", foto, dice), ("Montaggio", stato("monta"), rifare), ("Caricamento privato", stato("carica"), "Lo vedi solo tu." if y or vivo == "carica" else "")]
     elif y:
         righe = [("Su YouTube", "fatto", "")]
+    coda = {x["azione"] for x in q["lavori"] if x["oggetto"] == k and x["stato"] == "coda"}
+    FILA = "In fila: parte appena finisce un altro lavoro."
+
+    def invio(a, fatto, testo):
+        """(stato, testo, bottone) di un invio: il bottone c'e' solo se adesso si puo'."""
+        if fatto:
+            return "fatto", "", False
+        if vivo == a and a not in coda:
+            return "ora", "", False
+        if a in coda:
+            return "coda", FILA, False
+        return ("dopo", testo, False) if no[a] else ("manca", testo, True)
     pubblico = s == "pubblico"
-    righe.append(("Pubblico su YouTube", "fatto" if pubblico else "ora" if vivo == "pubblica" else "dopo", "" if pubblico else "Lo decidi tu."))
-    tg = no["telegram"]
-    righe.append(("Post su Telegram", "fatto" if e["telegram"] else "ora" if vivo == "telegram" else "dopo", "" if e["telegram"] else vai(tg) if tg in VAI else "Lo decidi tu."))
-    parola = {"fatto": "Fatto", "ora": "In corso", "fermo": "Fermo qui", "dopo": "Dopo", "salto": "Saltato"}
-    return "".join(f'<li class="{x}"{" aria-current=step" if x == "ora" else ""}><h3>{n}</h3><span>{parola[x]}</span>{f"<p>{testo}</p>" if testo else ""}</li>' for n, x, testo in righe)
+    yt = invio("pubblica", pubblico, "Lo decidi tu." if y else "Si fa dopo il caricamento privato su YouTube.")
+    if yt[2] and e["da_guardare"]:
+        yt = (yt[0], yt[1] + " <b>Guarda le immagini: marchi e volti.</b>", True)
+    tg, auto = no["telegram"], "telegram" in tiktok_pagina.attesi(e, q)
+    post = invio("telegram", e["telegram"], "Parte da solo." if auto else vai(tg) if tg in VAI else "Lo decidi tu." + (f" Canale: {t(canale)}." if canale else ""))
+    if auto and post[0] in ("manca", "dopo"):
+        post = ("dopo", "Parte da solo.", False)
+    elif post[2] and s == "youtube":
+        post = (post[0], post[1] + " Se il video non è ancora pubblico, non parte niente.", True)
+    elif e["telegram"] is None and post[0] not in ("ora", "coda"):      # mentre parte e' «non si sa» per forza
+        post = ("fermo", vai(tg) if tg else "", False)
+    righe = [(n, x, testo, "") for n, x, testo in righe]
+    invii = [("Invia a YouTube", "pubblica", "Pubblica su YouTube", yt), ("Invia a Telegram", "telegram", "Manda su Telegram", post)]
+    for m in PAGINE if ai else ():
+        if x := m.riga(e, q, ai, no):
+            if x[0] in ("manca", "dopo", "coda") and m.chiave_di(ai):
+                x = (x[0], x[1] + m.limiti_brevi(ai), x[2])
+            invii.append((f"Invia a {m.NOME}", m.R, f"Manda su {m.NOME}", x))
+    righe += [(n, x, testo, bottone(a, e, gettone, b) if puo and e.get("vero", e["stato"]) != "sparito" else "") for n, a, b, (x, testo, puo) in invii]
+    parola = {"fatto": "Fatto", "ora": "In corso", "fermo": "Fermo qui", "dopo": "Dopo", "salto": "Saltato", "no": "Non si manda", "manca": "Da fare", "coda": "In coda"}
+    return "".join(f'<li class="{"salto" if x == "no" else x}"{" aria-current=step" if x == "ora" else ""}><h3>{n}</h3><span>{parola[x]}</span>{f"<p>{testo}</p>" if testo else ""}{tasto}</li>' for n, x, testo, tasto in righe)
 
 
-def dettaglio(e, q, no, incerti, gettone, canale="", esce=None, chiavi=None, scelte=None, altri_=None):
+def dettaglio(e, q, no, incerti, gettone, canale="", esce=None, chiavi=None, scelte=None, altri_=None, ai=None):
+    import descrizioni_pagina                           # importa pagine: qui, non in cima
     k, y = e["chiave"], e["id"]
+    intera, con_blocchi = descrizioni_pagina.su_youtube(e)
     video = (f'<video controls preload="none" playsinline {f"poster=/f/{k}/copertina" if e["copertina"] else ""} src="/f/{k}/video"></video>' if e["video"]
              else '<p class="vuota">Il video non c\'è ancora.</p>')
     via_ = e["stato"] == "sparito"
-    frase, sotto, tasto, principale, tono = adesso(e, q, no, incerti, gettone, chiavi, esce, canale)
+    frase, sotto, tasto, principale, tono = adesso(e, q, no, incerti, gettone, chiavi, esce, canale, ai)
     nuda = " Adesso è senza immagini: per averle, «Fai tutto»." if e["da_cercare"] and not e["con_foto"] and e["stato"] == "pronto" else ""
     ferma_ = f'<li><p><b>{AZIONI["carica"][0]}: bloccato.</b> {no["carica"]}</p></li>' if no["carica"] in RIMONTA.values() else ""
     mano = "" if via_ else "".join(a_mano(a, no, e, gettone, testo) for a, testo in (
         ("voce", f"Solo la voce, senza montare. {costo_voce(e['senza_voce'], e['stima'], chiavi)}"),
         ("monta", "Solo il montaggio: scene, voce e sottotitoli insieme." + (" Si rifà se hai cambiato qualcosa." if e["stato"] == "pronto" else "")),
         ("carica", f"Solo il caricamento, privato.{nuda}"),
-        ("completa", "Rimanda copertina e sottotitoli a YouTube."),
-        ("pubblica", "Rende il video visibile a tutti. Prima ti chiede conferma." + ("" if no["pubblica"] or principale == "pubblica" or not e["da_guardare"] else " <b>Guarda le immagini: marchi e volti.</b>")),
-        ("telegram", "Manda il post che vedi in anteprima. Prima ti chiede conferma." + (f" Canale: {t(canale)}." if canale else "") + (" Se il video non è ancora pubblico, non parte niente." if e["stato"] == "youtube" else ""))) if a != principale) + ferma_
+        ("completa", "Rimanda copertina e sottotitoli a YouTube.")) if a != principale) + ferma_
     mano = f'<details class="mano"><summary>Fai a mano</summary><p class="nota">Di solito non serve: sono gli stessi passi, uno per volta.</p><ul>{mano}</ul></details>' if mano else ""
     miei = [v for v in q["voci"] if v["oggetto"] == k and v["stato"] != "in_corso"][-6:]
     storia = f'<section id="azioni"><h2>Azioni su questo video</h2><ul class="lavori">{"".join(lavoro(v, False) for v in reversed(miei))}</ul></section>' if miei else ""
@@ -703,6 +985,7 @@ def dettaglio(e, q, no, incerti, gettone, canale="", esce=None, chiavi=None, sce
     ancora = rimasto(e, q, no, gettone)
     # quello che ha fermato «Fai tutto» e' gia' nella frase in cima
     gia = any(v["id"] == q["catene"].get(k, {}).get("richiesta") for v in miei[-1:]) and tono == "fermo"
+    dubbi += "".join(m.da_guardare(e) for m in PAGINE)
     altri = [v for v in q["lavori"] if v["oggetto"] != k]
     altri = f'<section class="altri"><h2>Altri lavori in corso</h2><ul class="lavori">{"".join(lavoro(v, True, fermare(v, q, gettone)) for v in altri)}</ul></section>' if altri else ""
     bottoni = "".join(f'<a href="{t(v)}" rel="noreferrer noopener" target="_blank">{t(n)}</a>' if v else f"<span>{t(n)}</span>" for n, v in bottoni_telegram(y, e["descrizione"]))
@@ -711,14 +994,15 @@ def dettaglio(e, q, no, incerti, gettone, canale="", esce=None, chiavi=None, sce
     segni = f"""<p class="segni">{segno(e)}{f'<a href="https://youtu.be/{y}" rel="noreferrer noopener" target="_blank">Apri su YouTube</a>' if y and not via_ else ""}{'<a href="#togli">Togliere il video</a>' if any(fuori(e)) else ""}</p>""" if y else ""
     return f"""<div data-firma="{t(q["firma"])}" {"data-vivo" if q["lavori"] or vivo else ""}></div>{guai(q)}<p class="indietro"><a href="/progetti">Progetti sul PC</a></p><h1>{t(e["titolo"])}</h1>{materiale_pagina.riquadro(e, scelte, no["una_scena"], q, gettone, vai)}
 <section class="ora {tono}{" adesso" if vivo else ""}" role="status"><p class="frase">{frase}</p>{barra(e, q)}{sotto}{tasto}</section>{"" if vivo else programmare(e, no, gettone, esce)}{segni}{dubbi}{ancora}{"" if gia else non_riuscita(e, q, incerti, bool(ancora))}
-<div class="due"><div class="guarda{" alto" if e["verticale"] else ""}">{video}{copertina_}</div><section class="passi"><h2>A che punto è</h2><ol>{tappe(e, q, no)}</ol>{sottotitoli(e)}{mano}</section></div>{immagini(e, scelte or {}, no, q, gettone)}{altri}
-<div class="due testi"><section><h2>Descrizione</h2><div class="foglio">{t(e["descrizione"]) or "Vuota."}</div></section>
-<section><h2>Post su Telegram</h2><div class="post">{copertina(e)}<div class="foglio">{t(post_telegram(e["titolo"], e["descrizione"]))}</div></div>
+<div class="due"><div class="guarda{" alto" if e["verticale"] else ""}">{video}{copertina_}</div><section class="passi"><h2>A che punto è</h2><ol>{tappe(e, q, no, ai, gettone, canale)}</ol>{sottotitoli(e)}{mano}</section></div>{immagini(e, scelte or {}, no, q, gettone)}{altri}
+{descrizioni_pagina.riassunto(k, (k, y), {k: e})}
+<div class="due testi"><section><h2>Descrizione</h2><div class="foglio">{t(intera) or "Vuota."}</div>{'<p class="nota">Con i blocchi di «Descrizioni» come sono adesso.</p>' if con_blocchi else ""}<p><a href="/descrizioni/video/{t(k)}">Blocchi di questo video</a></p></section>
+<section><h2>Post su Telegram</h2><div class="post">{copertina(e)}<div class="foglio">{t(post_telegram(e["titolo"], e["descrizione"], (k, y)))}</div></div>
 <div class="tastiera">{bottoni}</div>
-<p class="nota">Anteprima. Il testo vero si prende da YouTube al momento dell'invio.</p></section></div>{storia}{sostituire(e, altri_, gettone)}{rifare(e)}{togliere(e, no, gettone)}{eliminare(e, no, gettone)}"""
+<p class="nota">Anteprima. Il testo vero si prende da YouTube al momento dell'invio.</p></section></div>{"".join(m.riquadro(e, q, ai, no, gettone, esce) for m in PAGINE) if ai else ""}{storia}{sostituire(e, altri_, gettone)}{rifare(e)}{togliere(e, no, gettone)}{eliminare(e, no, gettone)}"""
 
 
-def conferma(a, e, gettone_, dubbio, gettone, canale="", no_togli=None, tolto=None, modo="", post=False, data=None):
+def conferma(a, e, gettone_, dubbio, gettone, canale="", no_togli=None, tolto=None, modo="", post=False, data=None, dove=None, ai=None):
     # cosa succede a un video privato: support.google.com/youtube/answer/157177
     chiuso = ("Lo vedi solo tu e chi scegli su YouTube. Chi ha il collegamento non lo apre più, nemmeno da una playlist, e non esce nelle ricerche. "
               "I commenti non sono disponibili finché è privato. Non si cancella: si può ripubblicare.")
@@ -733,7 +1017,7 @@ def conferma(a, e, gettone_, dubbio, gettone, canale="", no_togli=None, tolto=No
         prima = "<p>Non si sa se c'è un post su Telegram: se c'è, resta con un collegamento che non si apre.</p>"
     cosa = {"pubblica": ("Pubblicare questo video?", "Diventa visibile a tutti su YouTube, subito: se aveva una data di uscita, si perde.", "Sì, pubblica"),
             "programma": (("Programmare l'uscita?", f"Resta privato, e {quando(datetime.fromisoformat(data.replace('Z', '+00:00')).timestamp())} (ora italiana) YouTube lo rende pubblico da solo, anche a PC spento. "
-                           "Fino ad allora puoi cambiare la data o annullare. Il post su Telegram non parte da solo.", "Sì, programma") if data else
+                           f"Fino ad allora puoi cambiare la data o annullare.{'' if dove else ' Il post su Telegram non parte da solo.'}", "Sì, programma") if data else
                           ("Annullare la programmazione?", "Il video resta privato, senza data di uscita.", "Sì, annulla la data")),
             "telegram": ("Mandare il post su Telegram?", f"Lo ricevono tutti gli iscritti al canale{' ' + t(canale) if canale else ''}. Si può togliere, ma chi l'ha già letto l'ha letto.", "Sì, manda"),
             "privato": ("Mettere privato questo video?", chiuso, "Sì, metti privato"),
@@ -743,15 +1027,23 @@ def conferma(a, e, gettone_, dubbio, gettone, canale="", no_togli=None, tolto=No
                             "Se questo non riesce a uscire, il vecchio non si tocca.</p><p>Il collegamento è un altro: visite, mi piace e commenti del vecchio non passano al nuovo, e nemmeno le playlist.", "Sì, sostituisci"),
             "elimina": ("Eliminare questo progetto dal PC?", f"Copione, voce, immagini e video vanno nel cestino. Per {GIORNI} giorni li puoi rimettere da «Progetti sul PC», poi si cancellano da soli.", "Sì, elimina"),
             "svuota": ("Cancellare per sempre?", "Copione, voce, immagini e video si cancellano dal PC adesso. Non si possono più rimettere." + (f"</p><p>Su YouTube resta, privato: si toglie in {studio(e, 'YouTube Studio')}." if e["id"] else ""), "Sì, cancella per sempre"),
-            "carica": ("Caricare di nuovo?", "Se il primo tentativo era riuscito, ne avresti due copie.", "Sì, carica") if dubbio else ("Caricare con una scena vuota?", "Va su YouTube privato, com'è adesso.", "Sì, carica così")}[a]
+            "carica": ("Caricare di nuovo?", "Se il primo tentativo era riuscito, ne avresti due copie.", "Sì, carica") if dubbio else ("Caricare con una scena vuota?", "Va su YouTube privato, com'è adesso.", "Sì, carica così"),
+            **{m.R: m.in_conferma(a, e, data, ai or {"collegamenti": []}) for m in PAGINE if a == m.R}}[a]
     if a == "pubblica" or a == "programma" and data:
         prima = occhi(e, "/v/" + e["chiave"])
+    for m in PAGINE:
+        if a == m.R:
+            prima = occhi(e, "/v/" + e["chiave"]) + m.anteprima(e)
     if a == "sostituisci":
         n = (tolto or {}).get("visite")
         prima = occhi(e, "/v/" + e["chiave"]) + f"<p>Vecchio: <a href='https://youtu.be/{t(tolto['id']) if tolto else ''}' rel='noreferrer noopener' target='_blank'>guardalo su YouTube</a>{'' if n is None else f', {n} visite'}.</p>"
         prima += "<div class='allarme'><p>Il post del vecchio su Telegram resta, con un collegamento che non si apre: si toglie dalla pagina del vecchio video, o a mano dal canale.</p></div>" if post else ""
         prima += "<div class='allarme'><p>Cancellare è per sempre: video, visite e commenti non si recuperano. I file sul PC, se ci sono, restano.</p></div>" if modo == "cancella" else ""
-    casella = (f"<label class='casella'><input type='checkbox' name='guardato' value='si' required> Ho guardato {'il canale Telegram' if a == 'telegram' else 'YouTube Studio'}: "
+    for m in PAGINE:
+        prima += m.resta(a, e, data, dove)
+        if e.get(f"gemello_{m.R}"):
+            prima += f'<div class="allarme"><p><b>Attenzione:</b> c\'è un altro video con lo stesso titolo già mandato su {m.NOME}, o in coda.</p></div>'
+    casella = (f"<label class='casella'><input type='checkbox' name='guardato' value='si' required> Ho guardato {'il canale Telegram' if a == 'telegram' else f'sul mio profilo {RETI[a]}, e non c' + chr(39) + 'è' if a in RETI else 'YouTube Studio'}: "
                "l'ultimo tentativo non era riuscito</label>" if dubbio else "")
     if serve_si(a, e, {"data": data}):
         prima += (f'<div class="allarme"><p><b>Attenzione, scena vuota:</b> {t(quali(e["vuote"]))}, senza foto né video.</p>' if e["vuote"] else '<div class="allarme"><p><b>Attenzione:</b> su YouTube c\'è ancora la versione con la scena vuota.</p>') + f'<p><a href="/v/{e["chiave"]}#vuote">Torna a sistemarla</a></p></div>'
@@ -759,10 +1051,10 @@ def conferma(a, e, gettone_, dubbio, gettone, canale="", no_togli=None, tolto=No
     if modo == "cancella":
         casella += "<label class='casella'><input type='checkbox' name='persempre' value='si' required> Ho capito: il vecchio si cancella per sempre</label>"
     return f"""<section class="conferma"><h1>{cosa[0]}</h1><div class="chi">{copertina(e, False)}<b>{t(e["titolo"])}</b></div><p>{cosa[1]}</p>{f"<p>{costo}</p>" if costo else ""}{prima}
-<form method="post" action="/conferma" data-una><input type="hidden" name="gettone" value="{gettone}"><input type="hidden" name="conferma" value="{gettone_}">{casella}
+<form method="post" action="/conferma" data-una><input type="hidden" name="gettone" value="{gettone}"><input type="hidden" name="conferma" value="{gettone_}">{tiktok_pagina.spunte(dove, a, e, ai, canale, data, instagram_pagina) if dove else ""}{"".join(m.su_quale(ai) for m in PAGINE if a == m.R)}{casella}
 <button>{cosa[2]}</button><a class="no" href="{'/progetti#cestino' if e["tipo"] == "cestino" else "/v/" + e["chiave"]}">No, torna indietro</a></form></section>"""
 
 
 def avviso(titolo, testo, via="/"):
-    torna = "Torna al video" if via.startswith("/v/") else "Torna al progetto" if via.startswith("/scrivi/progetto/") else "Torna ai progetti sul PC" if via.startswith("/progetti") else "Torna ai numeri" if via == "/numeri" else "Torna ai collegamenti" if via.startswith("/collegamenti") else ""
+    torna = "Torna al video" if via.startswith("/v/") else "Torna al progetto" if via.startswith("/scrivi/progetto/") else "Torna ai progetti sul PC" if via.startswith("/progetti") else "Torna ai numeri" if via == "/numeri" else "Torna ai consigli" if via == "/consigli" else "Torna ai collegamenti" if via.startswith("/collegamenti") else ""
     return f"""<section class="conferma"><h1>{t(titolo)}</h1><p>{vai(testo)}</p><p>{f'<a href="{t(via)}">{torna}</a> ' if torna else ""}<a href="/">{"Vai al canale" if torna else "Torna all'inizio"}</a></p></section>"""

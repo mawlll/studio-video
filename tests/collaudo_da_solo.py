@@ -325,6 +325,15 @@ def catena():
     c.modo("youtube", "scollegato"); scritto(t, "cambiate"); c.chiedi("tutto", "cambiate"); c.ferma("cambiate"); c.modo("youtube"); os.utime(t / "uscite/cambiate/video.mp4", (time.time() - 60,) * 2); os.utime(t / "progetti/cambiate/video.json", (time.time() - 90,) * 2)
     v = c.voce(c.chiedi("carica", "cambiate")); ok(f"immagini cambiate dopo il montaggio: caricamento a mano bloccato {v['testo']}", v["stato"] == "rifiutata" and "immagini sono cambiate" in v["testo"] and c.quante("carica", "cambiate") == 1)
     c.chiedi("tutto", "cambiate"); c.aspetta(lambda: c.privato("cambiate")); ok(f"«Fai tutto»: rimonta e carica {c.passi('cambiate')}", c.passi("cambiate") == ["immagini", "monta", "carica", "monta", "carica"] and c.privato("cambiate"))
+    # TikTok collegato e pronto: «Fai tutto» carica privato e si ferma li'. A Buffer non arriva nessun file e nessun post
+    import buffer_finto
+    b = buffer_finto.Buffer(); [buffer_finto.nucleo(t / "app", b.base, x) for x in ("tiktok.py", "tiktok_copia.py")]
+    subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, '/app'); import chiavi; chiavi.aggiungi('buffer', 'Buffer', 'gratuita', chiavi.sigilla(chiavi.pubblica(), sys.argv[1], 'buffer'))", buffer_finto.CHIAVE], env=c.amb, check=True)
+    c.uccidi(); c.accendi(); pronto = c.aspetta(lambda: (c.json("coda/esiti/collegamenti.json").get("tiktok") or {}).get("canali"))
+    scritto(t, "con_tiktok"); c.chiedi("tutto", "con_tiktok"); c.aspetta(lambda: c.privato("con_tiktok")); time.sleep(6)
+    ok(f"«Fai tutto» con TikTok pronto: privato, e a TikTok niente {[x[0] for x in b.arrivi]}", pronto and c.privato("con_tiktok") and c.passi("con_tiktok") == ["immagini", "monta", "carica"] and not [x for x in b.arrivi if x[0] not in ("account", "channels")]
+       and not (t / "uscite/tiktok_fatti.json").exists() and not any(v["azione"].startswith("tiktok") for v in c.voci) and not c.json("coda/esiti/seguiti.json").get("seguiti"))
+    v = c.voce(c.chiedi("tiktok", "con_tiktok", canale="can_1")); ok(f"e a mano, da privato e senza ora: no | {v['testo']}", v["stato"] == "rifiutata" and not [x for x in b.arrivi if x[0] in ("createPost", "apre")])
     ok("in tutto il giro: mai pubblico, mai Telegram", not c.quante("pubblica") and not any(x[0] == "tg" for x in c.fatte))
     registri = "".join((t / "coda" / f"{x}.log").read_text("utf-8") for x in ("operaio", "montatore") if (t / "coda" / f"{x}.log").exists()) + (t / "operaio.log").read_text("utf-8")
     ok("nessuna traccia di errori, nessuna chiave nei registri", "Traceback" not in registri and not any(x in registri + json.dumps(c.voci) + json.dumps(c.json("coda/esiti/catene.json")) for x in (GRATIS, PAGA)))

@@ -7,7 +7,9 @@ from urllib.parse import urlencode
 import canale_comune as cc
 from canale_comune import COSTO, COSTO_LETTURA, DESCRIZIONE, LINGUE, ROMA, SENZA_PAROLE, TAG, TITOLO, conto_tag
 from comune import PUNTI_GIORNO
-from pagine import SCOLLEGATO, comando, fascia, fuori, guai, lavoro, mila, quando, timbro
+from pagine import SCOLLEGATO, comando, da_qui, fascia, fuori, guai, lavoro, mila, postati, quando, stato_canale, timbro
+from pagine import instagram_pagina        # dopo pagine: le due pagine si importano a vicenda
+from tiktok_pagina import chiave_di      # dopo pagine: le due si importano a vicenda
 
 STATI_V = {"pubblico": "Pubblico", "privato": "Privato", "non_in_elenco": "Non in elenco", "programmato": "Programmato"}
 STATI_P = {"pubblico": "Pubblici", "privato": "Privati", "non_in_elenco": "Non in elenco", "programmato": "Programmati"}
@@ -91,9 +93,14 @@ def numeri(v):
     return f'{quanti(v["visite"], "visita", "visite") if v["visite"] is not None else "visite ignote"}, {piace}'
 
 
-def scheda_breve(v, e, numero=None):
+def per_id(progetti):
+    """{id di YouTube: progetto sul PC}; con due per lo stesso video vale quello che ha gia' una storia su TikTok."""
+    return {x["id"]: x for x in sorted(progetti, key=lambda x: bool(x.get("tiktok"))) if x["id"]}
+
+
+def scheda_breve(v, e, stato, numero=None):
     liste = [e["playlist"][p]["titolo"] for p in v["playlist"] if p in e["playlist"]]
-    return (f'<li><a href="/canale/{v["id"]}"><span class="riquadro">{foto(v)}</span><span class="testo"><b>{f"{numero}. " if numero else ""}{t(v["titolo"])}</b>{pillola(v["stato"])}'
+    return (f'<li><a href="/canale/{v["id"]}"><span class="riquadro">{foto(v)}</span><span class="testo"><b>{f"{numero}. " if numero else ""}{t(v["titolo"])}</b>{stato(v)}'
             f'<span class="riga">{durata(v["secondi"])}, {giorno(v["data"])}</span><span class="riga">{numeri(v)}</span>'
             + (f'<span class="riga">Playlist: {t(", ".join(liste))}</span>' if liste else "") + "</span></a></li>")
 
@@ -128,7 +135,7 @@ def lettura(e, q, gettone):
             + (f"<details><summary>Avvisi dell'ultima lettura</summary><ul class='avvisi'>{avvisi}</ul></details>" if avvisi else ""))
 
 
-def casa(e, q, ai, gettone, f, trovati, pagina, pagine_, rotto=False):
+def casa(e, q, ai, gettone, f, trovati, pagina, pagine_, rotto=False, progetti=()):
     """`f`: filtri gia' ripuliti. `trovati`: tutti; `pagina`: quelli da mostrare."""
     if not e:
         return guai(q) + f"<h1>Tutto il canale</h1>{'<p class=allarme>L’elenco salvato non si legge: rifallo con «Aggiorna il canale».</p>' if rotto else ''}{lettura(None, q, gettone)}{fascia(q, ai)}<div class=\"bozze\" data-fogli></div>"
@@ -151,8 +158,10 @@ scelte("playlist", "Playlist", liste, f["playlist"])}{scelte("durata", "Durata",
         p = e["playlist"][f["playlist"]]
         if altri := sum(i not in e["video"] for i in p["video"]):
             esito += f"<p class='nota'>Qui si vedono solo i video del tuo canale. In questa playlist {'c’è anche un video di un altro canale o non più disponibile' if altri == 1 else f'ci sono anche {altri} video di altri canali o non più disponibili'}. <a href='/playlist/{p['id']}'>Vedi la playlist intera</a></p>"
-    schede = f'<ul class="video">{"".join(scheda_breve(v, e) for v in pagina)}</ul>' if pagina else "<p>Nessun video così. Prova con meno parole o togli i filtri.</p>" if filtrato else "<p>Sul canale non c'è ancora nessun video.</p>"
-    return (f'{guai(q)}<h1>{t(e["titolo"])}</h1>{totali}{lettura(e, q, gettone)}{fascia(q, ai)}<div id="bozze" class="bozze" data-esiti="{esiti(q)}" data-fogli></div>{cerca}<section class="lista">{esito}{schede}{sfoglia(f, pagine_)}</section>')
+    miei, post, tt, ig = per_id(progetti), postati(), bool(chiave_di(ai)), bool(instagram_pagina.chiave_di(ai))
+    stato = lambda v: stato_canale(v, miei, q, post, tt, ig)
+    schede = f'<ul class="video">{"".join(scheda_breve(v, e, stato) for v in pagina)}</ul>' if pagina else "<p>Nessun video così. Prova con meno parole o togli i filtri.</p>" if filtrato else "<p>Sul canale non c'è ancora nessun video.</p>"
+    return (f'{guai(q)}<h1>{t(e["titolo"])}</h1>{totali}{lettura(e, q, gettone)}{fascia(q, ai)}<div id="bozze" class="bozze" data-esiti="{esiti(q)}" data-fogli></div>{cerca}<section class="lista">{esito}{da_qui(tt, ig) if pagina else ""}{schede}{sfoglia(f, pagine_)}</section>')
 
 
 def sfoglia(f, pagine_):
@@ -173,11 +182,12 @@ def playlist_tutte(e, q):
     return f'{guai(q)}<p class="indietro"><a href="/">Tutto il canale</a></p><h1>Playlist</h1><p class="totali">{len(e["playlist"])} in tutto, in ordine alfabetico.</p><ul class="video">{voci}</ul>'
 
 
-def playlist(e, p, q):
-    voci = ""
+def playlist(e, p, q, ai, progetti=()):
+    voci, miei, post, tt, ig = "", per_id(progetti), postati(), bool(chiave_di(ai)), bool(instagram_pagina.chiave_di(ai))
+    stato = lambda v: stato_canale(v, miei, q, post, tt, ig)
     for n, i in enumerate(p["video"], 1):
         if i in e["video"]:
-            voci += scheda_breve(e["video"][i], e, n)
+            voci += scheda_breve(e["video"][i], e, stato, n)
         else:
             spento = i in p["spariti"]
             corpo = (f'<span class="riquadro"><span class="vuota">{"Non disponibile" if spento else "Di un altro canale"}</span></span><span class="testo"><b>{n}. {t(str(p["altrui"].get(i) or p["spariti"].get(i) or "Senza titolo"))}</b>'
@@ -187,7 +197,7 @@ def playlist(e, p, q):
     testo = f'<details><summary>Descrizione</summary><div class="foglio">{t(p["descrizione"])}</div></details>' if p["descrizione"] else ""
     return (f'{guai(q)}<p class="indietro"><a href="/playlist">Tutte le playlist</a></p><h1>{t(p["titolo"])}</h1><p class="segni">{pillola(p["stato"])}'
             f'<a href="https://www.youtube.com/playlist?list={p["id"]}" rel="noreferrer noopener" target="_blank">Apri su YouTube</a></p>{testo}{manca}'
-            f'<section class="lista"><h2>{quanti(len(p["video"]), "video", "video")}{", nell’ordine della playlist" if len(p["video"]) > 1 else ""}</h2>{f"<ul class=video>{voci}</ul>" if voci else "<p>È vuota.</p>"}</section>')
+            f'<section class="lista"><h2>{quanti(len(p["video"]), "video", "video")}{", nell’ordine della playlist" if len(p["video"]) > 1 else ""}</h2>{f"{da_qui(tt, ig)}<ul class=video>{voci}</ul>" if voci else "<p>È vuota.</p>"}</section>')
 
 
 # ---- un video
@@ -256,6 +266,8 @@ def legame(v, legati, post):
 
 
 def video(v, e, q, gettone, base, valori, copie, legati, post=False, da="", errore="", titolo_errore="", rimesso=False, adesso=None):
+    import descrizioni_pagina                           # importa pagine: qui, non in cima
+    legato = descrizioni_pagina.riassunto(v["id"], (legati[0]["chiave"] if legati else None, v["id"]), {x["chiave"]: x for x in legati})
     guaio = f'<div class="allarme" role="alert"><p><b>{t(titolo_errore)}</b></p><p>{t(errore)}</p></div>' if errore else ""
     oggetti = [x for x in q["lavori"] if x["oggetto"].startswith(v["id"] + "/")]
     corso = f'<section class="adesso"><h2>Adesso</h2><ul class="lavori">{"".join(lavoro(x) for x in oggetti)}</ul></section>' if oggetti else ""
@@ -263,8 +275,8 @@ def video(v, e, q, gettone, base, valori, copie, legati, post=False, da="", erro
     dubbio = ("<p class='allarme'>L'ultima modifica non si sa com'è finita, e i testi qui sotto potrebbero essere vecchi. L'anteprima legge quelli veri da YouTube.</p>"
               if ultima and ultima["stato"] == "incerto" and (ultima["fine"] or 0) > e["ora"] else "")
     return f"""{guai(q)}{corso}<p class="indietro"><a href="/">Tutto il canale</a></p><h1>{t(v["titolo"])}</h1><p class="segni">{pillola(v["stato"])}
-<a href="https://youtu.be/{v["id"]}" rel="noreferrer noopener" target="_blank">Apri su YouTube</a><a href="https://studio.youtube.com/video/{v["id"]}/edit" rel="noreferrer noopener" target="_blank">Apri in YouTube Studio</a><a class="salta" href="#testi">Cambia i testi</a></p>
-{legame(v, legati, post)}{dubbio}{guaio}<div class="due scheda{" prima_testi" if errore or rimesso else ""}"><div class="lato"><span class="riquadro">{foto(v, False)}{timbro(v)}</span>{dati(v, e)}</div>
+<a href="https://youtu.be/{v["id"]}" rel="noreferrer noopener" target="_blank">Apri su YouTube</a><a href="https://studio.youtube.com/video/{v["id"]}/edit" rel="noreferrer noopener" target="_blank">Apri in YouTube Studio</a><a class="salta" href="#testi">Cambia i testi</a><a href="/descrizioni/video/{v["id"]}">Blocchi in descrizione</a></p>
+{legame(v, legati, post)}{legato}{dubbio}{guaio}<div class="due scheda{" prima_testi" if errore or rimesso else ""}"><div class="lato"><span class="riquadro">{foto(v, False)}{timbro(v)}</span>{dati(v, e)}</div>
 <section id="testi"><h2>Cambia i testi</h2><div class="bozza" hidden></div>{modulo(v, gettone, base, valori, da, rimesso, adesso, esiti(q))}</section></div>{storia(v, copie, gettone)}"""
 
 

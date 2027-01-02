@@ -36,7 +36,7 @@ def video(yt, ids):
 
 def scheda(x):
     s, q = x["snippet"], x.get("statistics", {})
-    return {"id": x["id"], "titolo": testo(s["title"], 200), "uscito": s["publishedAt"][:10], "secondi": secondi(x.get("contentDetails", {}).get("duration")), "visite": numero(q, "viewCount")}
+    return {"id": x["id"], "titolo": testo(s["title"], 200), "uscito": s["publishedAt"][:10], "quando": s["publishedAt"][:25], "secondi": secondi(x.get("contentDetails", {}).get("duration")), "visite": numero(q, "viewCount")}
 
 
 def ricerca(s):

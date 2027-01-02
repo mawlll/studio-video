@@ -5,7 +5,7 @@ import json, os, re, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import collaudo_collegamenti as K, collaudo_pagina_canale as C, collaudo_pannello as P
+import buffer_finto, collaudo_collegamenti as K, collaudo_pagina_canale as C, collaudo_pannello as P, prove_tiktok
 from collaudo_pannello import ok
 QUI = Path(__file__).resolve().parent
 TUO, SUO, ALTRO = "-AAAAAAAAA2", "AAAAAAAAAA1", "AAAAAAAAAA4"      # progetto «pubblico», progetto «privato», progetto «serie»
@@ -38,7 +38,7 @@ def insieme():
         n[0] += 1; i = f"{time.time_ns():019d}-{n[0]:016x}"
         (d / f"{i}.part").write_text(json.dumps(x), "utf-8"); (d / f"{i}.part").rename(d / f"{i}.json")
         return i
-    chiedi = lambda a, o="": metti(coda, {"azione": a, "oggetto": o, "quando": time.time(), "guardato": False})
+    chiedi = lambda a, o="", **k: metti(coda, {"azione": a, "oggetto": o, "quando": time.time(), "guardato": False} | k)
 
     def aspetta(f, secondi=30):
         fine = time.time() + secondi
@@ -155,6 +155,32 @@ def insieme():
     fuori(); f_.unlink(missing_ok=True); (A / "modo").write_text("quota"); v = voce(cambio()); (A / "modo").write_text(""); ok(f"no sicuro: non conta fra le tre {v['stato']}", v["stato"] == "errore" and json.loads(f_.read_text())["video"] == {})
     fuori(); f_.write_text("{rotto"); v = voce(cambio()); f_.unlink(); ok("tetto illeggibile: non si cancella", v["stato"] == "rifiutata" and vero() == "public")
     (u / "privato/caricato.json").write_text(prima_)
+
+    # TikTok: l'invio e' un lavoro lungo come gli altri. Non ferma chi toglie, non si mischia, e annullarlo passa davanti a tutti
+    fuori(); modo(); b = buffer_finto.Buffer(); film = prove_tiktok.filmato("/tmp/c.mp4"); [buffer_finto.nucleo(A, b.base, x) for x in ("tiktok.py", "tiktok_copia.py")]
+    corti = [f"corto{k}" for k in range(1, 7)]; [prove_tiktok.corto(t, x, 30 + k, film) for k, x in enumerate(corti)]
+    for x in corti:
+        f = u / x / "caricato.json"; f.write_text(json.dumps(json.loads(f.read_text()) | {"stato": "public"}))
+    fatti = lambda x: json.loads((u / "tiktok_fatti.json").read_text()).get(x, {}) if (u / "tiktok_fatti.json").exists() else {}
+    r = voce(chiedi("tiktok", "corto1", canale="can_1")); ok(f"TikTok non collegato: no, e niente va fuori | {r['testo']}", r["stato"] in ("rifiutata", "errore") and not b.arrivi)
+    r = voce(metti(coda / "ai", {"azione": "aggiungi", "quando": time.time(), "dati": {"servizio": "buffer", "nome": "TikTok", "tipo": "gratuita", "busta": __import__("busta").sigilla(json.loads((esiti / "collegamenti.json").read_text())["pubblica"], buffer_finto.CHIAVE, "buffer")}}), f="ai.json")
+    ok(f"collegato | {r['testo']}", r["stato"] == "fatto" and aspetta(lambda: json.loads((esiti / "collegamenti.json").read_text())["tiktok"]["canali"]))
+    b.nasce["status"] = "scheduled"; domani = prove_tiktok.ORA(2 * 86400)
+    s_ = scrivo(); voce(s_, False, f="ai.json"); w = voce(chiedi("tiktok", "corto1", canale="can_1")); a = voce(s_, False, f="ai.json")["stato"]
+    ok(f"TikTok durante un testo AI: non aspetta {w['stato']} {w['testo']} {a}", w["stato"] == "fatto" and a == "in_corso" and voce(s_, f="ai.json")["stato"] == "fatto")
+    m = monto(); voce(m, False); w = chiedi("tiktok", "corto2", canale="can_1"); w, m = voce(w, secondi=90), voce(m); modo()
+    ok(f"TikTok col montatore al lavoro: aspetta, poi passa {m['stato']} {w['stato']} {w['testo']}", m["stato"] == w["stato"] == "fatto" and w["inizio"] >= m["fine"])
+    for chi, (y, g, tg) in CHI.items():                  # Buffer lento a prendere il file: chi toglie un altro video non aspetta
+        fuori(); x = {"via": "corto3", "privato": "corto4", "togli": "corto5"}[chi]; b.prima_dei_byte = lambda: time.sleep(6); l = chiedi("tiktok", x, canale="can_1"); aspetta(lambda: fatti(x).get("stato") == "carico")
+        a = time.time(); v = voce(chiedi(chi, "pubblico")); a = time.time() - a; meta, w = voce(l, False)["stato"], voce(l)
+        ok(f"{chi} durante un invio a TikTok: {a:.1f} s, {v['stato']} | quello: {meta}, poi {w['stato']} {w['testo']}", v["stato"] == "fatto" and meta == "in_corso" and w["stato"] == "fatto" and a < 8 and [vero()] == y and post() == g and [x_ for x_, _ in chieste] == tg)
+    for nome, (parti, f, bene) in LUNGHI.items():        # in coda da Buffer: si toglie subito, qualunque cosa giri
+        fuori(); f_ = u / "tiktok_fatti.json"; p = b.createPost({"input": {"assets": [{"video": {"id": next(iter(b.asset))}}], "channelId": "can_1", "mode": "customScheduled", "dueAt": domani}})["r"]["post"]
+        d = json.loads(f_.read_text()); d["corto6"] = d["corto1"] | {"stato": "programmato", "post": p["id"], "quando": domani}; f_.write_text(json.dumps(d))
+        l = parti(); voce(l, False, f=f); time.sleep(.5); a = time.time(); v = voce(chiedi("tiktok_annulla", "corto6")); a = time.time() - a; meta, w = voce(l, False, f=f)["stato"], voce(l, f=f); C.yt(t, modo=""); modo()
+        ok(f"tiktok_annulla durante {nome}: {a:.1f} s, {v['stato']} {v['testo']} | quello: {meta}, poi {w['stato']}", v["stato"] == "fatto" and meta == "in_corso" and w["stato"] == bene and a < 8 and p not in b.post and fatti("corto6")["stato"] == "annullato")
+    ok(f"a Buffer: un post per video, e solo richieste giuste {b.creati}", b.creati == 5 and not [x for x in b.arrivi if x[0] == "sbagliata"])
+    fuori()
 
     # il montatore muore a meta' mentre si toglie: il video si toglie, il montaggio si puo' rifare
     fuori(); m = monto(); voce(m, False); time.sleep(1); mo.kill(); mo.wait(); v = voce(chiedi("via", "pubblico")); ok(f"montatore morto a meta': via passa {v['testo']}", v["stato"] == "fatto" and vero() == "private")

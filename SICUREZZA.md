@@ -12,7 +12,7 @@ P = pagina (`pannello`, 8790), O = `operaio`, M = `montatore`, A = `avvisi`.
 | | Rete | Segreti | Scrive in |
 |---|---|---|---|
 | P | sua, solo IPv6, porta su 127.0.0.1 | solo `segreti_pannello/` | `segreti_pannello` (pagina Account), `coda/richieste`, `coda/sicurezza`, `coda/avvisi/pannello` |
-| O | rete di base, nessuna porta; raggiunge il PC (`host.docker.internal`) per Ollama | `segreti/` (YouTube, Telegram), `segreti_collegamenti/` (chiavi AI e chiave che le apre), chiavi Gemini di `.env` | `uscite`, `progetti` (solo `app/bozza.py` e `app/voce.py`), `segreti`, `segreti_collegamenti`, `coda/*` tranne `sicurezza` e, di `avvisi`, solo `avvisi/operaio`; `conti` (spese) |
+| O | rete di base, nessuna porta; raggiunge il PC (`host.docker.internal`) per Ollama | `segreti/` (YouTube, Telegram), `segreti_collegamenti/` (chiavi AI, bot, Buffer, e chiave che le apre), chiavi Gemini di `.env` | `uscite`, `progetti` (solo `app/bozza.py` e `app/voce.py`), `segreti`, `segreti_collegamenti`, `coda/*` tranne `sicurezza` e, di `avvisi`, solo `avvisi/operaio`; `conti` (spese) |
 | M | nessuna | nessuno | `uscite`, `coda/montaggio`, `coda/avvisi/montatore` |
 | A | rete di base, nessuna porta | `AVVISI_ID` e `AVVISI_TOKEN`, da `.env` | `coda/avvisi` |
 | C = `claude`, facoltativo | rete di base, nessuna porta | solo `segreti_claude/` (l'accesso all'abbonamento Claude). Nessun altro lo monta | `segreti_claude`, `coda/claude` |
@@ -86,6 +86,8 @@ Abbonamento Gemini: i termini di Antigravity (letti il 29/12/2026) permettono il
 Abbonamento ChatGPT: la documentazione di Codex dice che chi ha costruito un'applicazione locale o aperta sull'accesso di `app-server` può continuare a usarlo, consiglia di passare a «Sign in with ChatGPT» e dice che quell'accesso non è mai stato permesso per servizi commerciali o ospitati; per le automazioni consiglia la chiave API. Qui: uso personale, un conto, sul proprio PC, ognuno col suo. «Sign in with ChatGPT» non è fatto. Non è documentato se questo uso preciso (una dashboard che chiede testi) sia compreso: è la nostra lettura, non un parere di OpenAI. L'interfaccia usata è segnata come sperimentale: cambiando versione va rifatto il collaudo. L'accesso in `segreti_codex/` è in chiaro, protetto solo dai permessi della cartella. Vale quello che hai scelto in ChatGPT sull'uso dei tuoi dati.
 O può scrivere in `progetti/`. I testi mandati ai servizi li legge il servizio.
 
+Il report della pagina «Consigli» manda al servizio AI scelto i dati raccolti sul PC (numeri di YouTube e TikTok, titoli, cosa è uscito e quando, progetti, problemi, consumi), ripuliti da segreti, indirizzi e percorsi prima di partire.
+
 ## Immagini e clip prese da internet
 | Regola | Stato | Prova o motivo |
 |---|---|---|
@@ -100,7 +102,8 @@ O può scrivere in `progetti/`. I testi mandati ai servizi li legge il servizio.
 | Testi delle fonti (titolo, autore, licenza) | non fidati | [T] ripuliti; indirizzo della licenza scelto da noi, non preso da fuori |
 | Miniature nella pagina | c'è | [T] file nostro da `progetti/`, nome di forma chiusa, mai un collegamento, 1 MB, tipo letto dai byte (jpg, png, webp); CSP invariata, la pagina non va in rete |
 | Controllo delle miniature con Gemini | c'è | [T] solo chiavi gratuite; quella a pagamento passa al processo solo per riconoscerla. A Google vanno miniatura, titolo, voce della scena, parole cercate. Il testo nelle foto non è un'istruzione; risposta a forma chiusa, se è rotta non vale |
-| Licenze | c'è | [T] solo CC0, pubblico dominio e CC BY da Commons e Openverse; BY-SA, NC, ND e licenza sconosciuta scartate |
+| Licenze | c'è | [T] solo CC0, pubblico dominio e CC BY da Commons e Openverse; BY-SA, NC, ND e licenza sconosciuta scartate. Met e Art Institute solo pubblico dominio, Cleveland solo CC0, NASA senza materiale di altri né loghi (filtro sulle parole) |
+| Immagini generate (Cloudflare) | c'è | [T] solo con la chiave messa dall'utente, solo per scene senza foto vere; account e token nella stessa busta, token solo nell'intestazione, nessun rimando; tetto 100 al giorno e 12 a giro; descrizione e YouTube le dichiarano. A Cloudflare vanno le parole della scena. Mai provato col servizio vero |
 
 Limiti: le parole cercate arrivano alla fonte. La licenza la dichiara chi pubblica: può sbagliare. Loghi e volti: li cercano i testi e, se acceso, Gemini su una miniatura (di una clip, un fotogramma solo): può sbagliare, guardare prima di pubblicare. Con Gemini vero il controllo è stato misurato solo su un campione piccolo. Se il programma va ad altre persone nell'UE, Google chiede una chiave a pagamento: lì il controllo va spento. Una foto malevola che bucasse ffmpeg o Chromium resta in M, vedi Limiti noti 1.
 
@@ -123,6 +126,14 @@ Limiti: le parole cercate arrivano alla fonte. La licenza la dichiara chi pubbli
 | Caratteri invisibili e a capo | c'è | [T] |
 
 Limiti del filtro: è un elenco di forme. Un pezzo di gettone senza la sua sigla e più corto di 30 caratteri passa; un nome di WiFi si riconosce solo dopo «wifi» o «ssid». Copre anche parole innocue (id delle playlist).
+
+## Segnalazioni dei problemi
+| Regola | Stato | Prova o motivo |
+|---|---|---|
+| Spenta di serie | c'è | [T] senza `SEGNALAZIONI_URL` (solo https, senza credenziali né domande) nessuna voce e 404 |
+| Parte solo ciò che si è visto | c'è | [T] anteprima; un testo diverso da quello ripulito torna in anteprima. Il filtro non riconosce nomi di persone, di video o di file senza cartella |
+| Invio | c'è | [T] solo da O: niente redirect, tetto sulla risposta, 5 l'ora; testo in nessun registro né esito |
+| Raccoglitore `segnalazioni/` | c'è | [T] tetti, 5 header, nessun IP. Limiti per tutti insieme: chi abusa può tener fuori gli altri |
 
 ## Registri e avvisi
 | Regola | Stato | Prova o motivo |
@@ -158,7 +169,7 @@ Misure indicative:
 `cpu_quota` e non `cpus` per M: su un PC con meno processori `cpus` rifiuta di partire. M riduce da solo i processori visti da ffmpeg e Chromium.
 
 ## Limiti noti
-1. M scrive in `uscite/`, dove stanno anche `caricato.json` e `telegram_fatti.json`: una ripresa malevola che bucasse ffmpeg potrebbe falsificarli o cambiare un video. Non potrebbe mandare fuori niente da sola.
+1. M scrive in `uscite/`, dove stanno anche `caricato.json`, `telegram_fatti.json`, `tiktok_fatti.json`, `instagram_fatti.json` e la copia per TikTok: una ripresa malevola che bucasse ffmpeg potrebbe falsificarli o cambiare un video. Non potrebbe mandare fuori niente da sola.
    Code (FIFO), collegamenti e lucchetti tenuti presi al posto dei file di `uscite/` non fermano «Metti privato» [T]: gli stati si aspettano al massimo 15 secondi, i punti mezzo. Il registro di Telegram (`telegram.blocco`) invece resta comune: tenendolo preso M può far fallire «Togli da Telegram», e la pagina lo dice.
 2. Collegamenti simbolici: i file da mandare si aprono senza seguirli e si legge quello aperto [T]. Provato in contenitori Linux, non su altri filesystem.
    Anche gli stati (`caricato.json`, `stati_canale.json`) e il loro blocco si aprono così [T]. Così anche `uscite/canale/` (elenco, storia, copertine, blocco), i registri di Telegram e dei punti e i numeri: un collegamento al loro posto dà errore e fuori non si scrive niente [T].
@@ -166,3 +177,7 @@ Misure indicative:
 4. `compose.yml` (comandi a mano) non ha tetti: `studio monta` da lì può usare molta più memoria.
 5. `avvia.ps1` provato su Docker Desktop per Windows, `avvia.sh` su Docker Engine per Linux (dentro un contenitore, immagini già pronte) [P]. Mac: mai provato.
 6. L'indirizzo di chi si collega viene da `cf-connecting-ip`: chi raggiunge la porta senza passare da Cloudflare può scriverlo a piacere, ma la porta è solo su questo computer. Con un tunnel diverso i freni valgono per tutti insieme.
+7. TikTok passa da Buffer, un terzo: la sua chiave può pubblicare sul canale collegato. Sta cifrata come le altre, la apre solo O, dura al massimo un anno: la dashboard ne mostra la scadenza (l'API di Buffer non la dice: data in cui è stata incollata più un anno, correggibile) e avvisa da 30 giorni prima. O parla con `api.buffer.com` e `uploads.buffer.com`: nessuna rete e nessun permesso nuovo nel compose. P e M non hanno né la chiave né la rete.
+   Niente parte senza la conferma nella pagina; «Fai tutto» non manda niente a TikTok [T]. Si manda solo sul canale visto nella conferma: se in Buffer e' cambiato, no [T]. Chi toglie il video lo toglie anche dalla coda di Buffer, riprovando finche' conferma [T]; se non ci riesce in tempo parte un avviso. Mai due invii: prima di chiedere si scrive «invio», e se la risposta si perde lo decide il proprietario [T]. Provato solo con un Buffer finto che controlla ogni richiesta sul riferimento pubblico: il servizio vero non è mai stato chiamato.
+   Instagram usa la stessa chiave, gli stessi due indirizzi e le stesse regole (conferma, canale visto, mai due invii, coda tolta quando si toglie il video): nessun segreto, rete o permesso in più. Anche lì provato solo col Buffer finto [T].
+

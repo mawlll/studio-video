@@ -4,6 +4,7 @@ Carica SEMPRE privato. Pubblico solo con `pubblica ... --si`. <video> = nome del
 import argparse, contextlib, errno, fcntl, hashlib, http.client, io, json, os, stat, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
+import descrizioni
 from progetto import USCITE, Errore, accoda, cartella
 
 class Sparito(Errore):
@@ -205,10 +206,27 @@ def servizio(nome="youtube", ver="v3"):
     return build(nome, ver, credentials=cred, cache_discovery=False, requestBuilder=punti.richiesta())
 
 
+def blocchi():
+    """Le impostazioni di «Descrizioni». Se non si leggono non si manda niente."""
+    try:
+        return descrizioni.leggi()
+    except descrizioni.Storto as e:
+        raise Errore(str(e)) from None
+
+
+def ricorda(video, ora, forse=None, pagato=False, visto=False, legami=()):
+    """Quello che e' stato messo in quel video, per toglierlo o cambiarlo un giorno senza toccare il resto."""
+    d = descrizioni.cartella(USCITE)
+    d.mkdir(parents=True, exist_ok=True)
+    if d.is_symlink() or d.parent.is_symlink():
+        raise OSError("al posto della cartella c'e' un collegamento")
+    scrivi(d / f"{video}.json", json.dumps({"ora": ora, "forse": forse, "pagato": pagato, "visto": visto, "legami": list(legami), "quando": time.time()}, ensure_ascii=False))
+
+
 def corpo(s):
     return {"snippet": {"title": s["titolo"], "description": s["descrizione"], "tags": s["tag"],
                         "categoryId": s["categoria"], "defaultLanguage": s["lingua"], "defaultAudioLanguage": s["lingua"]},
-            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": s["per_bambini"]}}
+            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": s["per_bambini"]} | ({"containsSyntheticMedia": True} if s.get("sintetico") else {})}      # immagini generate dall'AI: YouTube vuole saperlo
 
 
 def rete():
@@ -243,11 +261,22 @@ def carica(nome, yt=None):
         if s["muto"]:
             raise Errore("montato con --muto: e' una prova, non si carica")
         h = impronta(out)
+        cfg = blocchi()
+        prima, dopo = descrizioni.parti(cfg, "youtube", (nome,))
+        dichiara = descrizioni.pagato(cfg, (nome,))
+        collega = descrizioni.legame(cfg, (nome,))
+        if prima or dopo:
+            s = s | {"descrizione": descrizioni.componi(s["descrizione"], prima, dopo)}
+            if no := descrizioni.troppo_youtube(s["descrizione"]):
+                raise Errore(no)
         filmato = sicuro(out / "video.mp4")      # resta aperto fino alla fine dell'invio
     except BaseException:
         corso.unlink()
         raise
-    r = yt.videos().insert(part="snippet,status", body=corpo(s), notifySubscribers=False,
+    parti, b = "snippet,status", corpo(s)
+    if dichiara:                            # developers.google.com/youtube/v3/docs/videos: «paid product placement»
+        parti, b = parti + ",paidProductPlacementDetails", b | {"paidProductPlacementDetails": {"hasPaidProductPlacement": True}}
+    r = yt.videos().insert(part=parti, body=b, notifySubscribers=False,
                            media_body=MediaIoBaseUpload(filmato, "video/mp4", chunksize=8 << 20, resumable=True))
     ris, prove, dubbio = None, 0, False     # dubbio: risposta persa a sessione aperta, il video potrebbe gia' esserci
     while ris is None:
@@ -271,6 +300,11 @@ def carica(nome, yt=None):
     print(f"caricato PRIVATO: https://youtu.be/{ris['id']}", flush=True)
     scrivi(segno, json.dumps({"id": ris["id"], "stato": "private", "impronta": h, "fatti": []}))
     corso.unlink()
+    if prima or dopo or dichiara:
+        try:
+            ricorda(ris["id"], [*prima, *dopo], pagato=dichiara, visto=dichiara, legami=[collega] if collega else [])
+        except OSError:
+            print("ATTENZIONE: blocchi di «Descrizioni» messi, ma non segnati sul PC", flush=True)
     completa(nome, yt)
 
 

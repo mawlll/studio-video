@@ -8,7 +8,7 @@ from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
-import account, aiuto, canale_comune, canale_web, collegamenti, comune, materiale_pagina, musica_pagina, numeri, pagine, scrivi
+import account, aiuto, canale_comune, canale_web, collegamenti, comune, consigli_pagina, descrizioni_pagina, materiale_pagina, musica_pagina, numeri, pagine, scrivi, segnala_pagina, instagram_pagina, tiktok_pagina
 from avvisi import log, prepara
 from comune import (AZIONI, CONFERMA, DAL_CESTINO, DA_SOLO, ESITI, FERMABILI, LETTURE, MODI, RICHIESTA, RICHIESTE, SCADE, URGENTI, USCITE, Rotto, battito, blocco, elementi, leggi_json, presto, prossimo, pubblicato, scrivi_json,
                     ultimo_incerto)
@@ -24,7 +24,7 @@ BISCOTTO, NOTO = "__Host-pannello", "__Host-dispositivo"
 CASA = {x[7:] for x in ORIGINI if re.fullmatch(r"http://(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?", x)}
 STATICI = {p.name: p.read_bytes() for p in (Path(__file__).parent / "statici").iterdir()}
 TIPO = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml"}
-NOTI = re.compile(r"/(accesso|azione|conferma(/[\w-]{32})?|lettura|numeri|aiuto|esci|stato\.json|favicon\.ico|v/[^/]+|f/[^/]+/[^/]+|s/[^/]+|musica(/(carica|azione))?|materiale/carica|m/[^/]+|voce/[^/]+/[^/]+|(account|collegamenti|scrivi)(/[\w/.-]*)?|ai/[^/]+)?|"
+NOTI = re.compile(r"/(accesso|azione|conferma(/[\w-]{32})?|lettura|numeri|consigli(/[\w-]+)?|aiuto|segnala(/invia)?|esci|stato\.json|favicon\.ico|v/[^/]+|f/[^/]+/[^/]+|s/[^/]+|musica(/(carica|azione))?|materiale/carica|m/[^/]+|voce/[^/]+/[^/]+|(account|collegamenti|scrivi|descrizioni)(/[\w/.-]*)?|ai/[^/]+)?|"
                   + canale_web.VIE.pattern)
 
 FISSI = [(k.encode(), v.encode()) for k, v in {
@@ -136,7 +136,15 @@ def scritto(nome, x, dura, casa):
 
 def limiti(via):
     """Quanto puo' pesare il modulo di questo indirizzo: byte, secondi per mandarlo, campi (quello dei testi del canale ne usa 8)."""
-    return (400_000, 20, 1200) if via == "/scrivi/foglio" else (60_000 if via == "/scrivi/copione" else canale_web.tetto(via), 10, 16)
+    if via.startswith("/segnala"):                       # 4000 caratteri, anche tutti emoji, due volte codificati
+        return 80_000, 10, 16
+    if via == "/descrizioni":                            # un blocco di testo: fino a 1500 caratteri, anche tutti emoji
+        return 40_000, 10, 16
+    if via.startswith("/descrizioni/collega/"):          # una casella per Short scelto
+        return 40_000, 10, 64
+    if via == "/consigli/temi":                          # un menu a tendina per ogni video a cui dare il tema
+        return (60_000, 10, 260)
+    return (400_000, 20, 1800) if via == "/scrivi/foglio" else (60_000 if via == "/scrivi/copione" else canale_web.tetto(via), 10, 16)
 
 
 async def corpo(h, receive, massimo, attesa=10, campi=16):
@@ -312,6 +320,17 @@ def titolo(x):
     return e["video"].get(chiave[:11], {}).get("titolo", "") if e else ""
 
 
+def foto_scelte():
+    """Quando sono cambiate le immagini di ogni progetto: si salvano scena per scena, e la pagina aperta deve rifarsi."""
+    r = []
+    for x in os.scandir(comune.PROGETTI):
+        try:
+            r.append([x.name, os.stat(os.path.join(x.path, "immagini", "fonti.json"), follow_symlinks=False).st_mtime_ns])
+        except OSError:
+            pass
+    return sorted(r)
+
+
 def quadro():
     # prima la fila, poi il registro: l'operaio scrive nel registro e solo dopo toglie dalla fila, cosi' una richiesta non sparisce mai in mezzo
     coda = in_coda()
@@ -324,14 +343,20 @@ def quadro():
     punti = comune.punti_usati(int(datetime.now(ZoneInfo("America/Los_Angeles")).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()))
     letti = comune.stati_veri()[0]
     numeri_ = 0
-    for x in ("statistiche", "consigli"):
+    for x in ("statistiche", "consigli", "tiktok_numeri"):
         try:
             numeri_ += (USCITE / f"{x}.json").stat().st_mtime_ns // 10 ** 9
         except OSError:
             pass
     lavori, catene = coda + [v for v in voci or [] if v["stato"] == "in_corso"], comune.catene()
-    return {"voci": voci or [], "leggibile": voci is not None, "lavori": lavori, "catene": catene, "vivo": vivo, "montaggio": montaggio, "ferma": fila_ferma, "collegato": collegato, "punti": punti, "letti": letti,
-            "firma": "-".join([f"{vivo:d}{montaggio:d}{fila_ferma:d}{collegato:d}", *(f"{v['id'][-6:]}{v['stato']}" for v in lavori + (voci or [])[-1:]), str(punti["tutti"]), str(int(letti)), str(numeri_), hashlib.sha256(json.dumps(catene, sort_keys=True).encode()).hexdigest()[:8]])}
+    seguiti, tt, no = comune.seguiti(), 0, {x: sorted(comune.tiktok_no(x)) for x in comune.RETI}
+    for x in comune.RETI:
+        try:
+            tt += (USCITE / f"{x}_fatti.json").stat().st_mtime_ns
+        except OSError:
+            pass
+    return {"voci": voci or [], "leggibile": voci is not None, "lavori": lavori, "catene": catene, "seguiti": seguiti, "tiktok_no": no["tiktok"], "instagram_no": no["instagram"], "vivo": vivo, "montaggio": montaggio, "ferma": fila_ferma, "collegato": collegato, "punti": punti, "letti": letti,
+            "firma": "-".join([f"{vivo:d}{montaggio:d}{fila_ferma:d}{collegato:d}", *(f"{v['id'][-6:]}{v['stato']}" for v in lavori + (voci or [])[-1:]), str(punti["tutti"]), str(int(letti)), str(numeri_), hashlib.sha256(json.dumps([catene, seguiti, tt, no, foto_scelte()], sort_keys=True).encode()).hexdigest()[:8]])}
 
 
 def ferma(cosa, q):
@@ -341,7 +366,7 @@ def ferma(cosa, q):
     if not q["collegato"]:
         return pagine.NON_COLLEGATO
     if any(x["azione"] == cosa for x in q["lavori"]):
-        return "Sto già leggendo da YouTube."
+        return f"Sto già leggendo da {'Buffer' if cosa == 'tiktok_numeri' else 'YouTube'}."
     return presto(cosa, q["voci"]) if q["vivo"] else "L'operaio è spento: va riacceso dal PC."
 
 
@@ -353,6 +378,13 @@ def senza_telegram():
     if not any(v["servizio"] == "telegram" for v in ai["collegamenti"]):
         return "Manca il bot di Telegram."
     return None if collegamenti.canale(ai)[0] else "Manca il canale Telegram: si scrive sul PC, nel file .env."
+
+
+RETI_P = (tiktok_pagina, instagram_pagina)
+
+
+def pagina_di(azione):
+    return next(m for m in RETI_P if azione in comune.SU[m.R])
 
 
 def perche_no(azione, e, q, scena=None):
@@ -377,7 +409,7 @@ def perche_no(azione, e, q, scena=None):
         return "L'operaio è spento: va riacceso dal PC."
     if azione == "elimina" and pubblicato(q["voci"], e["chiave"]):
         return comune.PUBBLICATO
-    return blocco(azione, e) or (pagine.NON_COLLEGATO if not q["collegato"] and (azione in ("carica", "completa", "pubblica", "programma", "sostituisci", "privato", "via") or azione == "tutto" and prossimo(e) == "carica") else None) or (senza_telegram() if azione in ("telegram", "togli") or azione == "via" and e["telegram"] else None) or ("Il montaggio è spento: va riacceso dal PC." if not q["montaggio"] and (azione == "monta" or azione == "tutto" and prossimo(e) != "carica") else None) or (
+    return blocco(azione, e) or descrizioni_pagina.troppo(azione, e) or (pagine.NON_COLLEGATO if not q["collegato"] and (azione in ("carica", "completa", "pubblica", "programma", "sostituisci", "privato", "via") or azione == "tutto" and prossimo(e) == "carica") else None) or (pagina_di(azione).perche_no(azione, e, q, collegamenti.quadro()) if azione in comune.SU_BUFFER else None) or (senza_telegram() if azione in ("telegram", "togli") or azione == "via" and e["telegram"] else None) or ("Il montaggio è spento: va riacceso dal PC." if not q["montaggio"] and (azione == "monta" or azione == "tutto" and prossimo(e) != "carica") else None) or (
         "L'ultima volta non si sa com'è finito il caricamento: guarda in YouTube Studio se il video c'è già." if azione == "tutto" and (prossimo(e) == "carica" or e["vuote"]) and ultimo_incerto(q["voci"], "carica", e["chiave"]) else None)
 
 
@@ -409,7 +441,7 @@ def casa(req):
     q = quadro()
     tutti = {k: al_lavoro(e, q) for k, e in vista(q["firma"]).items()}
     tutti |= {k: e | {"stato": "corso", "vero": e["stato"]} for k, e in tutti.items() if e["stato"] != "corso" and q["catene"].get(k, {}).get("stato") == "attiva"}      # fra un passo e l'altro resta li'
-    return mostra(req, pagine.elenco(tutti, q, collegamenti.quadro(), req.scope["gettone"], ferma("stati", q), comune.cestino(), lambda e: perche_no("rimetti", e, q)))
+    return mostra(req, pagine.elenco(tutti, q, collegamenti.quadro(), req.scope["gettone"], ferma("stati", q), comune.cestino(), lambda e: perche_no("rimetti", e, q), canale_web.elenco()))
 
 
 def lettura(req):
@@ -420,9 +452,9 @@ def lettura(req):
     with una_coda:
         q = quadro()
         if no := ferma(cosa, q) or ("Ci sono già troppe azioni in fila." if len(q["lavori"]) >= 10 else None):
-            return rifiuto(req, no, via="/progetti" if cosa == "stati" else "/numeri")
+            return rifiuto(req, no, via={"stati": "/progetti", "consigli": "/consigli"}.get(cosa, "/numeri"))
         in_fila(cosa, "", False)
-    return RedirectResponse({"stati": "/progetti", "consigli": "/numeri#consigli"}.get(cosa, "/numeri"), 303)
+    return RedirectResponse({"stati": "/progetti", "consigli": "/consigli#idee", "tiktok_numeri": "/numeri#tiktok"}.get(cosa, "/numeri"), 303)
 
 
 def in_fila(a, chiave, guardato, scena=None, cambio=None):
@@ -493,7 +525,7 @@ def video(req):
     no["una_scena"] = perche_no("immagini", e, q, 0)
     return mostra(req, pagine.dettaglio(e, q, no, {a: ultimo_incerto(q["voci"], a, e["chiave"]) for a in AZIONI}, req.scope["gettone"], ai.get("canale") or "", esce(e["id"]) if e["id"] else None, collegamenti.per_la_voce(ai),
                                       comune.immagini(e["nome"]) if e.get("scene_foto") else {},
-                                      (da_sostituire(e, vista(q["firma"])), di_prima(e, vista(q["firma"])), letto_il()) if not no["sostituisci"] and da_offrire(e, vista(q["firma"]), q["voci"]) else None))
+                                      (da_sostituire(e, vista(q["firma"])), di_prima(e, vista(q["firma"])), letto_il()) if not no["sostituisci"] and da_offrire(e, vista(q["firma"]), q["voci"]) else None, ai))
 
 
 def rifiuto(req, testo, stato=409, via="/"):
@@ -513,7 +545,17 @@ def azione(req):
     if a not in AZIONI or "scena" in m and (a != "immagini" or not scena) or "vuote" in m and (a != "immagini" or scena or m["vuote"] != "tutte"):
         raise HTTPException(404)
     cambio = {"vuote": True} if "vuote" in m or a == "immagini" and e["id"] and not scena else None
-    if a == "programma":                                 # con il campo «esce» si mette o si cambia la data, senza si toglie
+    if (a in ("tiktok_sblocca", "instagram_sblocca")) != ("come" in m) or m.get("come", "assente") not in ("presente", "assente"):
+        raise HTTPException(404)
+    if a in ("tiktok_sblocca", "instagram_sblocca"):
+        cambio = {"come": m["come"]}
+    if "quale" in m:                                     # «Annulla» ferma solo la riga dove sta
+        if a != "annulla" or m["quale"] not in FERMABILI:
+            raise HTTPException(404)
+        cambio = {"quale": m["quale"]}
+    if a in comune.RETI and "esce" not in m and e.get("vero", e["stato"]) != "pubblico" and (x := comune.istante(comune.programmati().get(e["id"]))):
+        cambio = {"data": datetime.fromtimestamp(x, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:00Z")}      # non ancora uscito: alla stessa ora di YouTube
+    if a == "programma" or a in comune.RETI and "esce" in m:      # con il campo «esce» si mette o si cambia la data, senza si toglie
         cambio = {"data": ""}
         if "esce" in m:
             try:
@@ -532,7 +574,7 @@ def azione(req):
     q = quadro()
     if no := perche_no(a, e, q, scena):
         return rifiuto(req, no, via=casa_di(a, e["chiave"]))
-    dubbio = AZIONI[a][3] and ultimo_incerto(q["voci"], a, e["chiave"])
+    dubbio = AZIONI[a][3] and ultimo_incerto(q["voci"], a, e["chiave"]) or a in comune.RETI and comune.tiktok_dubbio(e, a)
     if a in CONFERMA or dubbio or comune.serve_si(a, e, cambio):
         t = secrets.token_urlsafe(24)
         with una_coda:
@@ -549,9 +591,23 @@ def domanda(req):
         c = conferme.get(req.path_params["t"])
     if not c or c[0] != req.scope["sessione"] or c[3] < time.monotonic():
         return rifiuto(req, "La conferma è già stata usata o è scaduta. Riparti dal video.", via=casa_di(c[1], c[2]) if c and c[0] == req.scope["sessione"] else "/progetti")
-    e = trova(c[2], a=c[1])
-    return mostra(req, pagine.conferma(c[1], e, req.path_params["t"], c[5], req.scope["gettone"], collegamenti.quadro().get("canale") or "", perche_no("togli", e, quadro()),
-                                      *((da_sostituire(e).get(c[6]["vecchio"]), c[6]["modo"], canale_comune.ha_post(c[6]["vecchio"])) if c[1] == "sostituisci" else ()), data=(c[6] or {}).get("data")))
+    e, q, ai = trova(c[2], a=c[1]), quadro(), collegamenti.quadro()
+    if c[1] == "sostituisci":                            # anche il vecchio puo' essere in coda per TikTok
+        vecchio = next((x for x in elementi().values() if x["id"] == c[6]["vecchio"] and x["tipo"] == "progetto"), None)
+        e = e | {f"{x}_vecchio": (vecchio and vecchio[x] or {}).get("stato") for x in comune.RETI}
+    dove = altrove(c[1], e, q, ai, c[6])
+    for m in RETI_P:
+        if c[1] == m.R or dove.get(m.R, "no") is None:  # prima di mandare: lo stesso titolo e' gia' li'?
+            e = e | {f"gemello_{m.R}": m.gemello(e, vista(q["firma"]), q)}
+    return mostra(req, pagine.conferma(c[1], e, req.path_params["t"], c[5], req.scope["gettone"], ai.get("canale") or "", perche_no("togli", e, q),
+                                      *((da_sostituire(e).get(c[6]["vecchio"]), c[6]["modo"], canale_comune.ha_post(c[6]["vecchio"])) if c[1] == "sostituisci" else ()), data=(c[6] or {}).get("data"),
+                                      dove=dove, ai=ai))
+
+
+def altrove(a, e, q, ai, cambio):
+    """Dove altro puo' andare questo video con la stessa conferma: vedi tiktok_pagina.vanno."""
+    q = q | {"senza_telegram": senza_telegram()}
+    return {k: x for m in RETI_P for k, x in m.vanno(a, e, q, ai, (cambio or {}).get("data")).items()}
 
 
 def conferma(req):
@@ -565,6 +621,19 @@ def conferma(req):
         return rifiuto(req, "Il titolo è cambiato mentre confermavi. Riparti dal video.", via=via)
     if c[5] and m.get("guardato") != "si":
         return rifiuto(req, "Prima va guardato com'è finita l'ultima volta, poi si spunta la casella.", via=via)
+    dove = altrove(c[1], trova(c[2], a=c[1]), quadro(), collegamenti.quadro(), c[6])
+    for x in comune.ANCHE:                               # spuntata, ma intanto non si puo' piu': si dice, non si scarta in silenzio
+        if m.get(f"su_{x}") == "si" and dove.get(x, "Non è più fra le scelte.") is not None:
+            return rifiuto(req, f"Su {comune.RETI.get(x, 'Telegram')} adesso non si può mandare. {dove.get(x, 'Non è più fra le scelte.')} Riparti dal video.", via=via)
+    if dove:
+        c = (*c[:6], (c[6] or {}) | {"anche": [x for x in comune.ANCHE if m.get(f"su_{x}") == "si" and x in dove and not dove[x]]})
+    for pag in RETI_P:
+        if c[1] != pag.R and pag.R not in (c[6] or {}).get("anche", ()):   # si manda solo sul canale che si e' visto confermando
+            continue
+        mio = pag.canali(collegamenti.quadro())[1]
+        if not mio or m.get(pag.CAMPO) != mio["id"]:
+            return rifiuto(req, f"Il canale {pag.NOME} è cambiato mentre confermavi. Riparti dal video.", via=via)
+        c = (*c[:6], (c[6] or {}) | {pag.CAMPO: mio["id"]})
     if c[1] == "sostituisci":
         if c[6]["vecchio"] not in da_sostituire(trova(c[2])):
             return rifiuto(req, "Il video vecchio non è più nell'elenco del canale. Riparti dal video.", via=via)
@@ -694,9 +763,9 @@ def errore(req, e):
 
 
 stelle = Starlette(routes=[
-    *canale_web.rotte(sys.modules[__name__]), Route("/progetti", casa), Route("/v/{chiave}", video), Route("/f/{chiave}/{cosa}", file), Route("/s/{nome}", statico), Route("/stato.json", stato),
-    Route("/azione", azione, methods=["POST"]), Route("/conferma/{t}", domanda, methods=["GET"]), Route("/conferma", conferma, methods=["POST"]), Route("/lettura", lettura, methods=["POST"]), *numeri.rotte(mostra=mostra, quadro=quadro, ferma=ferma), *aiuto.rotte(mostra=mostra),
-    Route("/esci", esci, methods=["POST"]),
+    *canale_web.rotte(sys.modules[__name__]), *descrizioni_pagina.rotte(sys.modules[__name__]), Route("/progetti", casa), Route("/v/{chiave}", video), Route("/f/{chiave}/{cosa}", file), Route("/s/{nome}", statico), Route("/stato.json", stato),
+    Route("/azione", azione, methods=["POST"]), Route("/conferma/{t}", domanda, methods=["GET"]), Route("/conferma", conferma, methods=["POST"]), Route("/lettura", lettura, methods=["POST"]), *numeri.rotte(mostra=mostra, quadro=quadro, ferma=ferma), *consigli_pagina.rotte(mostra=mostra, quadro=quadro, ferma=ferma), *aiuto.rotte(mostra=mostra, tiktok=lambda: any(m.chiave_di(collegamenti.quadro()) for m in RETI_P)),
+    Route("/esci", esci, methods=["POST"]), *segnala_pagina.rotte(mostra=mostra),
     *account.rotte(mostra=mostra, accesso=accesso, tentativi=tentativi, colpi=colpi, biscotti=biscotti), *collegamenti.rotte(mostra=mostra, rifiuto=rifiuto, testi=scrivi.testi),
     *musica_pagina.rotte(mostra=mostra, rifiuto=rifiuto, manda_file=manda_file), *scrivi.rotte(mostra=mostra, rifiuto=rifiuto, dimentica=lambda: _vista.update(ora=-99))],
     exception_handlers={HTTPException: errore, Exception: lambda req, e: avviso(500, "Qualcosa non ha funzionato", "Ricarica la pagina.")})

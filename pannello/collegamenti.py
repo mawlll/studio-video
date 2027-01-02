@@ -7,17 +7,18 @@ from types import SimpleNamespace
 from starlette.exceptions import HTTPException
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
-import abbonamento, account
+import abbonamento, account, scadenza
 from avvisi import log
 from busta import riconosci, sigilla
 from comune import AZIONI_AI, ESITI, ESITI_AI, IDCHIAVE, RICHIESTA, RICHIESTE_AI, Rotto, battito, leggi_json, scrivi_json
 from guide import LETTE, LOCALI, SERVIZI
-import immagini_pagina
+import immagini_pagina, instagram_pagina, tiktok_pagina
 from immagini_pagina import CON_CHIAVE, MUTI
 from pagine import ROMA, quando
 from sicurezza import leggi_accesso
 
 C, _uno = SimpleNamespace(), threading.Lock()
+PUBBLICA = ("telegram", "buffer")                    # dove vanno i video: il loro gruppo in Collegamenti, con YouTube
 GRATIS = ("gemini", *MUTI)                          # come app/chiavi.py: gli altri non hanno un livello gratuito
 GOOGLE = r'^ya29\.|"ya29\.|refresh_token|^"?1//0|^4/0[\w-]'      # accessi di Google, non chiavi. Come app/chiavi.py
 OPENAI = r'^eyJ[\w-]+\.[\w-]+\.|"auth_mode"|"id_token"|"account_id"|^rt_[\w-]{20}'      # accesso di un conto ChatGPT (gettoni o auth.json), non una chiave. Come app/chiavi.py
@@ -170,10 +171,22 @@ def leva(req, v):
     return "<p class='nota'>" + ("Sta nel file segreti/telegram.env sul PC: si toglie lì, <a href='/aiuto#telegram'>come si fa</a>." if v["servizio"] == "telegram" else "Sta nel file .env sul PC: si toglie lì, <a href='/aiuto#env'>come si fa</a>.") + "</p>"
 
 
+def di_buffer(q):
+    """Su quali canali si va. Instagram si nomina solo se in Buffer c'e' un suo canale."""
+    ig = f"Instagram: {instagram_pagina.dove(q)}" if instagram_pagina.chiave_di(q) else ""
+    return " ".join(x for x in (tiktok_pagina.dove(q) if tiktok_pagina.chiave_di(q) or not ig else "", ig) if x)
+
+
+def scelte_buffer(q, g):
+    return tiktok_pagina.scegli_canale(q, g) + instagram_pagina.scegli_canale(q, g)
+
+
 def riga_conto(v, c):
     """Una frase: oggi, quanto resta, quando riparte."""
     if v["servizio"] == "telegram":
         return "Non scrive testi: manda i post sul canale."
+    if v["servizio"] == "buffer":
+        return "Non scrive testi: manda gli Short su TikTok e Instagram."
     if v["servizio"] in CON_CHIAVE:
         return CON_CHIAVE[v["servizio"]]
     if not c:
@@ -279,24 +292,32 @@ def allarmi(q):
 
 def elenco(req):
     q = quadro()
-    c, r, foto = conti_di(q), "", ""
+    c, r, foto, fuori = conti_di(q), "", "", ""
     for v in q["collegamenti"]:
         x = (f'<li><h3><a href="/collegamenti/{v["id"]}">{t(v["nome"])}</a></h3><p class="chi_e">{servizio(v)}{", " + finale(v) if finale(v) else ""}{(", messo sul PC" if v["servizio"] == "telegram" else ", messa sul PC") if v["origine"] == "file" else ""}</p>'
-              f'<p class="segni">{segno(v, c.get(v["id"]))}</p><p>{f"<b>{abbonamento.come(abbonamento.di(q, v['id']))}.</b> " if v["tipo"] == "abbonamento" else ""}{riga_conto(v, c.get(v["id"]))}{" " + canale(q)[1] if v["servizio"] == "telegram" else ""}</p>{leva(req, v)}</li>')
-        r, foto = (r, foto + x) if v["servizio"] in CON_CHIAVE else (r + x, foto)
-    if r:
-        r = f'<ul class="chiavi">{r}</ul>'
-    elif q["ora"]:
-        r = "<p>Ancora nessun servizio. Per montare i video non serve: serve per farsi scrivere i testi, per la voce e per Telegram.</p>"
-    else:
-        r = "<p>L'elenco non è ancora pronto: ricarica fra qualche secondo.</p>"
+              f'<p class="segni">{segno(v, c.get(v["id"]))}</p><p>{f"<b>{abbonamento.come(abbonamento.di(q, v['id']))}.</b> " if v["tipo"] == "abbonamento" else ""}{riga_conto(v, c.get(v["id"]))}{" " + canale(q)[1] if v["servizio"] == "telegram" else " " + di_buffer(q) if v["servizio"] == "buffer" else ""}</p>{scade(v)}{leva(req, v)}</li>')
+        if v["servizio"] in CON_CHIAVE:
+            foto += x
+        elif v["servizio"] in PUBBLICA:
+            fuori += x
+        else:
+            r += x
+    pronto = "<p>L'elenco non è ancora pronto: ricarica fra qualche secondo.</p>"
+    r = f'<ul class="chiavi">{r}</ul>' if r else "<p>Ancora nessun servizio. Per montare i video non serve: serve per farsi scrivere i testi e per la voce.</p>" if q["ora"] else pronto
+    fuori = f'<ul class="chiavi">{fuori}</ul>' if fuori else "<p>Telegram e TikTok non sono ancora collegati: <a href='/collegamenti/nuovo#pubblicazione'>collegali qui</a>.</p>" if q["ora"] else pronto
     altro = ""
     via = ((q["conti"] or {}).get("scollegate") or {}).get("mese")
     if via and (via["richieste"] or via["voce"] or via["spesa"]):
         altro += f"<p class='nota'>Chiavi tolte, questo mese: {quanto(via)}. Sono già nel totale.</p>"
-    return C.mostra(req, f"""{allarmi(q)}<h1>Collegamenti</h1><p class="lancio"><a class="bottone" href="/collegamenti/nuovo">Collega un servizio</a></p>{totale(q)}{r}
-<p class="nota">{STIMA}{f" Prezzi letti a {t(q['conti']['prezzi_letti'])}. Aggiornato {quando(q['ora'])}." if q["conti"] else ""}</p>{immagini_pagina.gruppo(q, req.scope["gettone"], foto)}{altro}
-<section><h2>YouTube</h2><p>Il canale si collega dal PC, una volta sola: <a href="/aiuto#youtube">ecco i passi</a>.</p></section>""")
+    return C.mostra(req, f"""{allarmi(q)}<h1>Collegamenti</h1><p class="lancio"><a class="bottone" href="/collegamenti/nuovo">Collega un servizio</a></p>
+<section class="gruppo" id="ai"><h2>Servizi AI</h2>{totale(q)}{r}
+<p class="nota">{STIMA}{f" Prezzi letti a {t(q['conti']['prezzi_letti'])}. Aggiornato {quando(q['ora'])}." if q["conti"] else ""}</p>{altro}</section>
+{immagini_pagina.gruppo(q, req.scope["gettone"], foto)}
+<section class="gruppo" id="pubblicazione"><h2>Pubblicazione</h2>{fuori}<h3>YouTube</h3><p>Il canale si collega dal PC, una volta sola: <a href="/aiuto#youtube">ecco i passi</a>.</p></section>""")
+
+
+def scade(v):
+    return f"<p>{x}</p>" if v["servizio"] == "buffer" and (x := scadenza.frase(v)) else ""
 
 
 def tetti(v=None, gemini=False):
@@ -305,6 +326,14 @@ def tetti(v=None, gemini=False):
     voce = f"""<label class="casella"><input type="checkbox" name="voce" value="si"{" checked" if v and v.get("voce") else ""}> Usala anche per la voce dei video, quando le chiavi gratuite sono finite</label>""" if gemini else ""
     return f"""<fieldset data-solo="pagamento"><legend>Tetto di spesa, in dollari</legend><p class="nota">Vale solo per le chiavi a pagamento. Arrivati lì, da qui non parte più niente.</p>
 <div class="fila"><label>Al giorno<input name="tetto_giorno" inputmode="decimal" value="{f(g)}" maxlength="8"></label><label>Al mese<input name="tetto_mese" inputmode="decimal" value="{f(m)}" maxlength="8"></label></div>{voce}</fieldset>"""
+
+
+def data_scadenza(v):
+    """Il campo per correggere la scadenza: proposta quella che si stima."""
+    if v["servizio"] != "buffer" or not (x := scadenza.di(v)):
+        return ""
+    return (f'<label>La chiave scade il<input type="date" name="scade" value="{x[0].isoformat()}"></label>'
+            "<p class='nota'>Buffer non lo dice ai programmi: è un anno da quando l'hai incollata. Se in Buffer hai scelto un'altra durata (30 giorni è quella di serie), scrivi qui la data che leggi là.</p>")
 
 
 def scheda(req, avviso="", stato=200):
@@ -321,7 +350,7 @@ def scheda(req, avviso="", stato=200):
     if v["modificabile"]:
         solo = v["servizio"] not in GRATIS
         r += f"""<section><h2>Impostazioni</h2><form method="post" action="/collegamenti/azione" class="modulo"><input type="hidden" name="gettone" value="{g}"><input type="hidden" name="chi" value="{i}">
-<label>Nome<input name="nome" value="{t(v["nome"])}" maxlength="40" required></label>{"" if muta else tipo(v["tipo"], solo) + tetti(v, v["servizio"] == "gemini")}<button name="cosa" value="modifica">Salva</button></form></section>
+<label>Nome<input name="nome" value="{t(v["nome"])}" maxlength="40" required></label>{data_scadenza(v)}{"" if muta else tipo(v["tipo"], solo) + tetti(v, v["servizio"] == "gemini")}<button name="cosa" value="modifica">Salva</button></form></section>
 <section><h2>Togli</h2><p>Da qui sparisce la chiave. Sul sito del servizio resta valida: {t(SERVIZI[v["servizio"]]["spegni"])}</p>{bottone("togli", "Togli questa chiave")}</section>"""
     elif v["tipo"] == "abbonamento":
         p = abbonamento.di(q, i)
@@ -332,7 +361,8 @@ def scheda(req, avviso="", stato=200):
         r += "<p class='nota'>L'indirizzo si cambia solo sul PC, nel file .env: <a href='/aiuto#env'>come si fa</a>.</p>"
     if v["servizio"] in SERVIZI and (x := SERVIZI[v["servizio"]]["tetto"]):
         r += f'<p class="nota">Metti un tetto anche sul sito: <a href="{x[0]}" target="_blank" rel="noreferrer noopener">{SERVIZI[v["servizio"]]["nome"]}</a>, {t(x[1])}.</p>'
-    dati = f"<p>{canale(q)[1]}</p>" if tele else f"<p>{CON_CHIAVE[v['servizio']]}</p>" if muta else f'<section><h2>Conti</h2>{tabella(v, c) if c else "<p>Conti non disponibili.</p>"}{"" if v["tipo"] == "abbonamento" else f'<p class="nota">{STIMA}</p>'}</section>'
+    dati = f"<p>{canale(q)[1]}</p>" if tele else f"<p>{di_buffer(q)}</p>{scelte_buffer(q, g)}" if v["servizio"] == "buffer" else f"<p>{CON_CHIAVE[v['servizio']]}</p>" if muta else f'<section><h2>Conti</h2>{tabella(v, c) if c else "<p>Conti non disponibili.</p>"}{"" if v["tipo"] == "abbonamento" else f'<p class="nota">{STIMA}</p>'}</section>'
+    dati = scade(v) + dati
     return C.mostra(req, f"""{allarmi(q)}{f"<p class='allarme' role='alert'>{t(avviso)}</p>" if avviso else ""}<p class="indietro"><a href="/collegamenti">Collegamenti</a></p><h1>{t(v["nome"])}</h1>
 <p class="chi_e">{servizio(v)}{", " + finale(v) if finale(v) else ""}</p><p class="segni">{segno(v, c)}</p>{f"<p class='allarme'>{riga_conto(v, c)}</p>" if c and c.get("guasta") else ""}{dati}{r}""", stato)
 
@@ -369,16 +399,22 @@ def scegli(req):
     """Passo 1. Tutti i passi sono pagine: si salta avanti e indietro quando si vuole."""
     q = quadro()
     c = conti_di(q)
-    r = ""
+    r, fuori = "", ""
     for k, s in SERVIZI.items():
         if k in CON_CHIAVE:
             continue
-        r += f'<li><a href="/collegamenti/nuovo/{k}"><b>{s["nome"]}</b><span>{s["per"]}</span>{gia(k, q, c)}</a>{chiavette(req, k, q)}</li>'
+        x = f'<li><a href="/collegamenti/nuovo/{k}"><b>{s["nome"]}</b><span>{s["per"]}</span>{gia(k, q, c)}</a>{chiavette(req, k, q)}</li>'
+        if k in PUBBLICA:
+            fuori += x
+            continue
+        r += x
         for i, p in abbonamento.PIANI.items():
             if p["accanto"] == k:
                 r += abbonamento.scelta(q, i)
     return C.mostra(req, f"""{passi(1)}<h1>Quale servizio?</h1><p>Se non sai da dove partire: Gemini, gratis, fa sia i testi sia la voce.</p>
-<ul class="scelte">{r}<li><a href="/collegamenti/nuovo/locale"><b>Ollama e altri programmi sul PC</b><span>Testi. Gratis, i testi non escono di casa.</span>{gia("locale", q, c)}</a></li></ul>{immagini_pagina.scelte(SERVIZI, lambda k: gia(k, q, c), lambda k: chiavette(req, k, q))}""")
+<section class="gruppo" id="ai"><h2>Servizi AI</h2><ul class="scelte">{r}<li><a href="/collegamenti/nuovo/locale"><b>Ollama e altri programmi sul PC</b><span>Testi. Gratis, i testi non escono di casa.</span>{gia("locale", q, c)}</a></li></ul></section>
+<section class="gruppo">{immagini_pagina.scelte(SERVIZI, lambda k: gia(k, q, c), lambda k: chiavette(req, k, q))}</section>
+<section class="gruppo" id="pubblicazione"><h2>Pubblicazione</h2><ul class="scelte">{fuori}</ul><p class='nota'>YouTube si collega dal PC: <a href="/aiuto#youtube">ecco i passi</a>.</p></section>""")
 
 
 def passi(n, s=""):
@@ -400,9 +436,10 @@ def guida(req):
     if k not in SERVIZI:
         raise HTTPException(404)
     s = SERVIZI[k]
-    return C.mostra(req, f"""{passi(2, k)}<h1>{s["nome"]}: crea {"il bot" if k == "telegram" else "la chiave"}</h1><div class="prima"><h2>Prima di cominciare</h2><ul class="punti_">{"".join(f"<li>{t(x)}</li>" for x in s["prima"])}</ul></div>
-<p class="lancio"><a class="bottone piano" href="{s["url"]}" target="_blank" rel="noreferrer noopener">Apri {s["sito"]}</a></p>
-<ol class="istruzioni">{"".join(f"<li>{t(x)}</li>" for x in s["passi"])}</ol>
+    passo = lambda x: f"<li>{t(x)}</li>" if isinstance(x, str) else f'<li><b>{t(x[0])}</b><br>{t(x[1])}{f"""<br><a href="{x[2]}" target="_blank" rel="noreferrer noopener">{t(x[3])}</a>""" if len(x) > 2 else ""}</li>'
+    return C.mostra(req, f"""{passi(2, k)}<h1>{s.get("titolo") or s["nome"] + ": crea " + ("il bot" if k == "telegram" else "la chiave")}</h1><div class="prima"><h2>Prima di cominciare</h2><ul class="punti_">{"".join(f"<li>{t(x)}</li>" for x in s["prima"])}</ul></div>
+{f"""<p class="lancio"><a class="bottone piano" href="{s["url"]}" target="_blank" rel="noreferrer noopener">Apri {s["sito"]}</a></p>""" if s["url"] else ""}
+<ol class="istruzioni">{"".join(map(passo, s["passi"]))}</ol>
 <p class="lancio"><a class="bottone" href="/collegamenti/nuovo/{k}/chiave">Ho {"il token" if k == "telegram" else "la chiave"}</a></p>{'<p class="nota">I passi sul PC, col numero del canale privato: <a href="/aiuto#telegram">Aiuto</a>.</p>' if k == "telegram" else ""}
 {f'<p class="nota">Consigliato: metti un tetto di spesa anche sul sito. <a href="{s["tetto"][0]}" target="_blank" rel="noreferrer noopener">Aprilo qui</a>: {t(s["tetto"][1])}.</p>' if s["tetto"] else ""}
 <p class="nota">{t(s["guai"])}</p><p class="nota">Istruzioni lette dalle pagine ufficiali a {s.get("lette", LETTE)}: i nomi dei bottoni possono cambiare.</p>""")
@@ -419,7 +456,7 @@ def chiave(req, errore="", stato=200, m=None, dubbio=False):
     sicuro = f'<label class="casella"><input type="checkbox" name="sicuro" value="si"> Ho controllato: è proprio di {s["nome"]}</label>' if dubbio else ""
     return C.mostra(req, f"""{passi(3, k)}<h1>{s["nome"]}: incolla {"il token" if tele else "la chiave"}</h1>{f"<p class='allarme' role='alert'>{t(errore)}</p>" if errore else ""}
 <form method="post" action="/collegamenti/aggiungi" class="modulo" autocomplete="off"><input type="hidden" name="gettone" value="{req.scope["gettone"]}"><input type="hidden" name="servizio" value="{k}">
-<label>{"Token" if tele else "Chiave"}<input name="chiave" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="400" required data-chiave="{k}"></label><p class="nota" data-forma></p>{sicuro}
+{'<label>Account ID<input name="conto" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required></label>' if k == "cloudflare" else ""}<label>{"Token" if tele or k == "cloudflare" else "Chiave"}<input name="chiave" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="400" required data-chiave="{k}"></label><p class="nota" data-forma></p>{sicuro}
 <label>Nome, per riconoscerla<input name="nome" value="{t(m.get("nome") or libero(k))}" maxlength="40" required></label>
 {"" if muta else tipo(m.get("tipo", "gratuita"), k not in GRATIS) + tetti(v, k == "gemini")}
 {"" if muta else f'<label class="casella"><input type="checkbox" name="predefinita" value="si"{" checked" if m.get("predefinita") else ""}> Usala come predefinita per i testi</label>'}
@@ -476,6 +513,10 @@ async def aggiungi(req):
     forma = riconosci(segreto)
     if (forma and k not in forma) and m.get("sicuro") != "si":
         return no(f"Questa sembra una chiave di {' o '.join(SERVIZI[x]['nome'] for x in forma)}, non di {SERVIZI[k]['nome']}. Per sicurezza non l'ho tenuta: controlla e incollala di nuovo.", dubbio=True)
+    if k == "cloudflare":                                # account e token nella stessa busta
+        if not re.fullmatch(r"[0-9a-f]{32}", conto := m.pop("conto", "").strip().lower()):
+            return no("L'Account ID è fatto di 32 fra numeri e lettere da a a f. Il token va incollato di nuovo.")
+        segreto = f"{conto}:{segreto}"
     tipo_ = m.get("tipo") if k in GRATIS and k not in MUTI else "gratuita" if k in MUTI else "pagamento"
     d = {"servizio": k, "nome": m.get("nome", "").strip(), "tipo": tipo_}
     if tipo_ not in ("gratuita", "pagamento") or not d["nome"]:
@@ -516,6 +557,9 @@ async def azione(req):
         raise HTTPException(404)
     if cosa == "modifica":
         d = {"nome": m.get("nome", "").strip()}
+        if v["servizio"] == "buffer" and "scade" in m:
+            x = scadenza.di(v | {"scade": None})         # la data stimata proposta e non toccata non si salva
+            d["scade"] = "" if x and m["scade"] == x[0].isoformat() else m["scade"].strip()
         if v["servizio"] not in MUTI:
             d["tipo"] = m.get("tipo") if v["servizio"] in GRATIS else "pagamento"
         if d["nome"] != v["nome"] and doppio(v["servizio"], d["nome"], i=i):
@@ -575,8 +619,8 @@ def richiesta(req):
     v = next((x for x in tutte() if x["id"] == i), None) if RICHIESTA.fullmatch(i) else None
     if not v:
         raise HTTPException(404)
-    req.scope["sezione"] = "/scrivi" if v["azione"] in ("scrivi", "salva") else "/collegamenti"
-    nome = {"scrivi": {"titolo_descrizione_tag": "Titolo, descrizione e tag", "traduzione": "Traduzione"}.get(v.get("compito"), "Copione")}.get(v["azione"], AZIONI_AI.get(v["azione"], ("Richiesta",))[0])
+    req.scope["sezione"] = "/consigli" if v.get("compito") == "rapporto" or v["azione"] in ("butta", "temi") else "/scrivi" if v["azione"] in ("scrivi", "salva") else "/collegamenti"
+    nome = {"scrivi": {"titolo_descrizione_tag": "Titolo, descrizione e tag", "traduzione": "Traduzione", "rapporto": "Report dei consigli", "proponi": "Proposte di argomenti"}.get(v.get("compito"), "Copione")}.get(v["azione"], AZIONI_AI.get(v["azione"], ("Richiesta",))[0])
     if v["stato"] in ("coda", "in_corso"):
         lento = " Un modello sul PC può metterci qualche minuto." if v["azione"] == "scrivi" else ""
         return C.mostra(req, f"""<section class="adesso" data-ai="{i}" data-stato="{v["stato"]}"><h1>{nome}</h1><p role="status">{("In fila." if v["stato"] == "coda" else "Al lavoro." + lento)}</p><progress aria-label="Al lavoro"></progress></section>
@@ -588,6 +632,12 @@ def richiesta(req):
             d = None
         if d:
             return C.testi(req, v, d)
+    if v["azione"] == "temi":
+        if v["stato"] == "fatto":
+            return RedirectResponse("/consigli#temi", 303)
+        return C.mostra(req, f'<h1>Non salvato</h1><p>{t(v["testo"])}</p><p><a href="/consigli#temi">Torna ai temi</a></p>')
+    if v["azione"] == "butta":
+        return C.mostra(req, f'<h1>{"Report eliminato" if v["stato"] == "fatto" else "Non eliminato"}</h1><p>{t(v["testo"])}</p><p><a href="/consigli">Torna ai consigli</a></p>')
     bene, g = v["stato"] == "fatto", req.scope["gettone"]
     testo = f"<p>{t(v['testo'])}</p>" if v["testo"] else ""
     seguito, tappe = '<p><a href="/collegamenti">Collegamenti</a></p>', ""
@@ -604,8 +654,10 @@ def richiesta(req):
         if v["chi"]:
             suo = next((x["servizio"] for x in quadro()["collegamenti"] if x["id"] == v["chi"]), "")
             tele = suo == "telegram"
-            testo += f"<p>{canale(quadro())[1]}</p>" if tele else ""
+            testo += f"<p>{canale(quadro())[1]}</p>" if tele else scelte_buffer(quadro(), g) if suo == "buffer" else ""
             seguito = f'<p class="lancio">{"<a class=bottone href=/scrivi>Scrivi un testo</a>" if bene and suo not in MUTI else ""}<a class="bottone piano" href="/collegamenti/{v["chi"]}">Vedi {t(v["nome"]) or "la chiave"}</a></p>'
+    elif v["azione"] in ("canale_tiktok", "canale_instagram") and bene:
+        nome = "Canale scelto"
     elif v["azione"] == "fonte" and bene:
         nome, seguito = "Salvato", '<p><a href="/collegamenti#immagini">Torna alle immagini</a></p>'
     elif bene:
@@ -620,4 +672,4 @@ def richiesta(req):
 def rotte(**k):
     C.__dict__.update(k)
     return [Route("/collegamenti", elenco), Route("/collegamenti/nuovo", scegli), Route("/collegamenti/nuovo/{servizio}", guida), Route("/collegamenti/nuovo/{servizio}/chiave", chiave),
-            Route("/collegamenti/aggiungi", aggiungi, methods=["POST"]), Route("/collegamenti/azione", azione, methods=["POST"]), Route("/collegamenti/fonte", immagini_pagina.rotta(manda), methods=["POST"]), Route("/collegamenti/{id}", scheda), Route("/ai/{id}", richiesta)]
+            Route("/collegamenti/aggiungi", aggiungi, methods=["POST"]), Route("/collegamenti/azione", azione, methods=["POST"]), Route("/collegamenti/fonte", immagini_pagina.rotta(manda), methods=["POST"]), Route("/collegamenti/tiktok", tiktok_pagina.rotta(manda, quadro), methods=["GET", "POST"]), Route("/collegamenti/instagram", instagram_pagina.rotta(manda, quadro), methods=["GET", "POST"]), Route("/collegamenti/{id}", scheda), Route("/ai/{id}", richiesta)]

@@ -103,8 +103,12 @@ def lancia(argomenti, tempo, giro, uno):
     o None se non ha ancora detto niente. Se `giro` torna False il comando si ferma. Quello della voce prima si avvisa
     e finisce la lettura gia' chiesta, che puo' essere a pagamento: ucciderlo la butterebbe via."""
     amb = {k: os.environ[k] for k in ("PATH", "HOME", "PLAYWRIGHT_BROWSERS_PATH", "LANG", "PROGETTI", "USCITE") if k in os.environ}
+    if argomenti[0] in ("youtube.py", "tg.py", "tiktok.py", "instagram.py"):      # leggono i blocchi di «Descrizioni»
+        amb |= {k: os.environ[k] for k in ("CODA",) if k in os.environ}
     if argomenti[0] == "tg.py":                          # il bot messo dalla pagina sta nell'archivio dei collegamenti
         amb |= {k: os.environ[k] for k in ("COLLEGAMENTI", "TG_CANALE") if os.environ.get(k)}
+    if argomenti[0] in ("tiktok.py", "instagram.py"):    # la chiave di Buffer e il canale scelto
+        amb |= {k: os.environ[k] for k in ("COLLEGAMENTI",) if os.environ.get(k)}
     if argomenti[0] in ("immagini.py", "consigli.py"):                    # chiavi delle fonti, conto delle richieste, contatto per Wikimedia; Gemini per il controllo: quella a pagamento solo per riconoscerla e non usarla
         # e quello che serve a riconoscere il servizio scelto per i testi, se non costa: scrive le parole da cercare (chi_scrive in app/immagini.py)
         amb |= {k: os.environ[k] for k in ("CODA", "WIKIMEDIA_CONTATTO", "OLLAMA_URL", "OLLAMA_MODELLO", "LOCALI", "FUSO", "CLAUDE_CODA", "GEMINI_CODA", "CODEX_CODA", *CHIAVI) if os.environ.get(k)}

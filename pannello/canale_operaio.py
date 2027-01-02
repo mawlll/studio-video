@@ -10,20 +10,32 @@ from comando import occupa
 from comune import ESITI, RICHIESTA, SCADE, pulisci, scrivi_json
 
 APP = os.environ.get("APP", "/app")
-TEMPO = {"canale_aggiorna": 900, "canale_modifica": 300, "canale_ripristina": 300}
-SENZA_YOUTUBE = ("voce", "monta", "elimina", "rimetti", "svuota")                     # non toccano il permesso: un'anteprima puo' stare accanto
+TEMPO = {"canale_aggiorna": 900, "canale_modifica": 300, "canale_ripristina": 300, "canale_blocchi": 300}
+GRUPPO = 10                                    # video per comando: fra un gruppo e l'altro passa chi vuole togliere un video
+PIANI = cc.RICHIESTE / "descrizioni" / "piani"      # l'elenco confermato nella pagina, col nome della richiesta
+SENZA_YOUTUBE = ("voce", "monta", "elimina", "rimetti", "svuota", "tiktok", "tiktok_annulla", "tiktok_sblocca", "tiktok_stati", "tiktok_numeri", "instagram", "instagram_annulla", "instagram_sblocca", "instagram_stati")                     # non toccano il permesso: un'anteprima puo' stare accanto
 TEMPO_ANTEPRIMA, TIENI = 60, 7 * 86400
 DA_POTARE = re.compile(rf"{RICHIESTA.pattern}(\.json|\.part|\.json\.part)")
 MUTO = {"ok": False, "tipo": "muto", "errore": "Il programma si è fermato senza rispondere."}
 
 
 def interrotto(azione):
+    if azione == "canale_blocchi":
+        return "incerto", "Interrotto a metà: alcuni video possono essere già cambiati. Rifai l'aggiornamento: non duplica niente."
     return (("errore", "Interrotto a metà: resta l'elenco di prima.") if azione == "canale_aggiorna" else
             ("incerto", "Interrotto a metà: non si sa se la modifica è passata. Rifai l'anteprima: mostra i testi come sono adesso."))
 
 
 def giudica(azione, r):
     """(stato, testo). Una modifica senza una risposta chiara e' incerta, mai «non riuscita»."""
+    if azione == "canale_blocchi":
+        n, no = r.get("cambiati") or 0, len(r.get("saltati") or [])
+        fatto = f"Descrizioni cambiate in {n} video." + (f" {no} non toccati: il perché è nei dettagli." if no else "")
+        if r["ok"]:
+            return "avvisi" if no else "fatto", fatto
+        if r["tipo"] in ("muto", "interno"):
+            return interrotto(azione)
+        return "incerto" if r["tipo"] == "incerta" else "errore", f"{r.get('errore') or 'Non riuscito.'} {fatto} Rifacendolo si riprende da qui, senza doppioni."
     if r["ok"]:
         if azione == "canale_aggiorna":
             n = r.get("conteggi") or {}
@@ -87,7 +99,7 @@ class Canale:
     # ---- il comando
 
     def chiama(self, argomenti, dati, tempo, giro=lambda: None, smetti=lambda: False, uno=None):
-        amb = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "USCITE", "SEGRETI", "FUSO") if k in os.environ}
+        amb = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "USCITE", "SEGRETI", "FUSO", "PROGETTI", "CODA") if k in os.environ}
         p = subprocess.Popen([sys.executable, f"{APP}/canale.py", *argomenti], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              start_new_session=True, cwd=APP, env=amb | {"PUNTI_DA": "pagina", "PYTHONDONTWRITEBYTECODE": "1"}, pass_fds=uno.fd if uno else ())
         fuori = []
@@ -118,8 +130,9 @@ class Canale:
         """Una richiesta di coda/richieste/. Stesse regole delle altre: un segno, una volta sola, prima si scrive e poi si parte."""
         azione, oggetto, quando = d["azione"], d.get("oggetto"), d.get("quando")
         m = OGGETTO.fullmatch(oggetto) if isinstance(oggetto, str) else None
-        giusta = set(d) == {"azione", "oggetto", "quando", "guardato"} and type(quando) in (int, float) and (oggetto == TUTTO if azione == "canale_aggiorna" else bool(m))
+        giusta = set(d) == {"azione", "oggetto", "quando", "guardato"} and type(quando) in (int, float) and (oggetto == TUTTO if azione in ("canale_aggiorna", "canale_blocchi") else bool(m))
         p = cc.anteprima(m[1], m[2]) if giusta and m else None
+        piano = self._piano(i) if giusta and azione == "canale_blocchi" else None
         segno = ESITI / "presi" / i
         segno.parent.mkdir(exist_ok=True)
         try:
@@ -128,6 +141,7 @@ class Canale:
         except FileExistsError:
             nuova = False
         perche = ("Richiesta non valida." if not giusta or p and "canale_" + p["azione"] != azione else "L'anteprima non c'è più: rifalla." if m and not p else
+                  "L'elenco confermato non c'è più: rifallo." if azione == "canale_blocchi" and giusta and not piano else
                   "Interrotta prima di partire: ripetila." if not nuova else
                   "Richiesta troppo vecchia: non è partita." if not time.time() - SCADE <= quando <= time.time() + 60 else
                   cc.blocco(p, reg.voci, quando) if p else None)
@@ -139,10 +153,46 @@ class Canale:
         except OSError:
             nuova and self.togli(segno)
             raise
+        if piano:
+            self.togli(PIANI / f"{i}.json")
         if not perche:
             self.togli(f)
-            self._esegui(v, p, reg, uno)
+            if azione == "canale_blocchi":
+                self._blocchi(v, piano, reg, uno)
+            else:
+                self._esegui(v, p, reg, uno)
         return self.togli(f)
+
+    def _piano(self, i):
+        try:
+            d = leggi_json(PIANI / f"{i}.json", 64_000)
+        except Rotto:
+            return None
+        return d if d and set(d) - {"solo"} == {"cfg", "video"} and d.get("solo") in (None, "collegamenti") and isinstance(d["video"], list) and 0 < len(d["video"]) <= 200 and all(isinstance(x, dict) for x in d["video"]) else None
+
+    def _blocchi(self, v, piano, reg, uno):
+        """A gruppi: ogni gruppo e' un comando a se'. Al primo guasto ci si ferma: rifarlo riprende, senza doppioni."""
+        tutti, somma = piano["video"], {"ok": True, "cambiati": 0, "saltati": [], "punti": 0}
+        try:
+            for n in range(0, len(tutti), GRUPPO):
+                with self.posto(v):
+                    r = self.chiama(["blocchi", "--si"], piano | {"video": tutti[n:n + GRUPPO]}, TEMPO[v["azione"]], self.batti, uno=uno)
+                for k in ("cambiati", "punti"):
+                    somma[k] += r[k] if type(r.get(k)) is int else 0
+                somma["saltati"] += [x for x in r.get("saltati") or [] if isinstance(x, list) and len(x) == 2]
+                if not r["ok"]:
+                    somma |= {"ok": False, "tipo": r["tipo"], "errore": r.get("errore")}
+                    break
+                v["avanzamento"] = min(99, (n + GRUPPO) * 100 // len(tutti))
+                with contextlib.suppress(OSError):
+                    reg.salva()
+                self.davanti(reg)
+            stato, testo = giudica(v["azione"], somma)
+            v |= {"punti": somma["punti"], "righe": [pulisci(f"{i}: {perche}", 300) for i, perche in somma["saltati"]][:40]}
+        except Exception:
+            log.error("errore dell'operaio sulle descrizioni", exc_info=True)
+            stato, testo = interrotto(v["azione"])
+        reg.chiudi(v, stato, testo)
 
     def _esegui(self, v, p, reg, uno):
         a = v["azione"]

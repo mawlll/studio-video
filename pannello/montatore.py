@@ -1,4 +1,4 @@
-"""Montatore: unico lavoro «studio.py monta <nome>». Senza rete e senza segreti: legge riprese e immagini, che possono essere di chiunque.
+"""Montatore: «studio.py monta <nome>», o «tiktok_copia.py <nome>» per la copia da mandare su TikTok. Senza rete e senza segreti: legge riprese e immagini, che possono essere di chiunque.
 L'ordine arriva dall'operaio in coda/montaggio/lavoro.json; se l'operaio lo toglie, il montaggio si ferma. L'esito va in esito.json."""
 import math, os, signal, sys, threading, time
 from pathlib import Path
@@ -8,6 +8,8 @@ from comando import lancia, occupa
 import fotografo, musicista
 from comune import MONTAGGIO, NOME, RICHIESTA, Rotto, leggi_json, scrivi_json
 
+FA = {"monta": lambda n: ["studio.py", "monta", n], "tiktok": lambda n: ["tiktok_copia.py", n],
+      "instagram": lambda n: ["tiktok_copia.py", n, "--riusa"]}      # stessa copia pulita: se c'e' gia' non si rimonta
 LAVORO, ESITO, TEMPO = MONTAGGIO / "lavoro.json", MONTAGGIO / "esito.json", 5400
 fine = threading.Event()
 
@@ -24,15 +26,15 @@ def solo_i_miei():
 
 
 def ordine():
-    """(id, nome); None se non c'e' lavoro; False se adesso non si legge."""
+    """(id, nome, cosa); None se non c'e' lavoro; False se adesso non si legge."""
     try:
         d = leggi_json(LAVORO, 2048)
     except Rotto:
         return False
     if not d:
         return None
-    i, n = d.get("id"), d.get("nome")
-    return (i, n) if isinstance(i, str) and isinstance(n, str) and RICHIESTA.fullmatch(i) and NOME.fullmatch(n) else False
+    i, n, c = d.get("id"), d.get("nome"), d.get("cosa", "monta")
+    return (i, n, c) if isinstance(i, str) and isinstance(n, str) and isinstance(c, str) and c in FA and RICHIESTA.fullmatch(i) and NOME.fullmatch(n) else False
 
 
 def batti():
@@ -54,7 +56,7 @@ def consegna(i, **d):
                 return None
 
 
-def monta(i, nome):
+def monta(i, nome, cosa):
     uno = occupa()
     if not uno:                                          # l'operaio sta ancora parlando con YouTube o Telegram
         return
@@ -72,9 +74,9 @@ def monta(i, nome):
                     detto = fatte
                 except OSError:
                     pass
-            return ordine() in (False, (i, nome))        # None o un altro ordine: ci si ferma
+            return ordine() in (False, (i, nome, cosa))        # None o un altro ordine: ci si ferma
         try:
-            codice, righe, fermato = lancia(["studio.py", "monta", nome], TEMPO, giro, uno)
+            codice, righe, fermato = lancia(FA[cosa](nome), TEMPO, giro, uno)
         except OSError:
             log.error("montaggio non partito", exc_info=True)
             codice, righe, fermato = None, [], True

@@ -5,6 +5,9 @@
 !sicurezza.py
 !pagine.py
 !web.py
+!tiktok_testo.py
+!tiktok_pagina.py
+!instagram_pagina.py
 !account.py
 !qr.py
 !busta.py
@@ -18,6 +21,13 @@
 !abbonamento.py
 !statici/**
 !aiuto.py
+!scadenza.py
 !canale_comune.py
 !canale_pagine.py
 !canale_web.py
+!descrizioni.py
+!descrizioni_pagina.py
+!consigli_pagina.py
+!temi.py
+!segnala.py
+!segnala_pagina.py

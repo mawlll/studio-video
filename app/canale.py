@@ -5,6 +5,8 @@
   python canale.py modifica <id> --si      < {modifica} scrive su YouTube; senza --si e' un'anteprima
   python canale.py storia <id>                          copie di prima: {"copie": [{ora, esito, titolo}]}, dalla piu' nuova
   python canale.py ripristina <id> <ora> [--si] < {"impronta"}   rimette i testi di quella copia, come una modifica normale
+  python canale.py blocchi --si        < {"cfg", "video": [{"id", "impronta"}], "solo"?: "collegamenti"}   mette, cambia o toglie i blocchi di «Descrizioni» nei video indicati
+                                     (con «solo» cambia soltanto la riga che collega Short e video lunghi)
 
 {modifica} = {"impronta", "titolo"?, "descrizione"?, "tag"?: [...], "traduzioni"?: {"en": {"titolo"?, "descrizione"?}}, "lingua_audio"?: "it"}
 impronta: quella del video in elenco.json, o dell'anteprima. Obbligatoria con --si: se nel frattempo i testi sono cambiati si ferma (tipo «cambiato»).
@@ -20,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import progetto, youtube
+import descrizioni, progetto, youtube
 
 VIDEO, ORA = re.compile(r"[A-Za-z0-9_-]{11}"), re.compile(r"\d{8}-\d{6}-\d{6}")
 LINGUA = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}")
@@ -609,6 +611,113 @@ def ripristina(i, quando, d, si=False, yt=None):
     return modifica(i, d, si, yt, da_copia=v)
 
 
+# ---- i blocchi di «Descrizioni» nei video gia' caricati ----
+PARTI_BLOCCHI = PARTI + ",paidProductPlacementDetails"
+BLOCCHI_VIDEO = 200
+
+
+def _blocchi_video(yt, mio, cfg, v, solo=False):
+    """Un video: (cosa, testo) con cosa in «cambiato», «uguale», «saltato». Rifarlo non duplica niente."""
+    from googleapiclient.errors import HttpError
+    from google.auth.exceptions import TransportError
+    i = v["id"]
+    x = next((x for x in _voci(_esegui(yt.videos().list(part=PARTI_BLOCCHI, id=i))) if x.get("id") == i and isinstance(x.get("snippet"), dict)), None)
+    if not x or x["snippet"].get("channelId") != mio:
+        return "saltato", "non è più sul canale"
+    t = _testi(x)
+    if impronta(t) != v["impronta"]:
+        return "saltato", "i testi sono cambiati su YouTube: aggiorna il canale e riguarda l'anteprima"
+    if t["lingua_audio"] == SENZA_PAROLE:
+        return "saltato", "è segnato «senza parole»: YouTube non lascia cambiarlo da un programma"
+    chiavi = (i, youtube.di_chi(i))
+    m = descrizioni.messe(progetto.USCITE, i, cfg)
+    vecchi, c = (m or {}).get("legami") or [], descrizioni.legame(cfg, chiavi)
+    if solo:
+        nuova, c, no = descrizioni.solo_legame(t["descrizione"], cfg, m, chiavi)
+    else:
+        nuova, no = descrizioni.nuova(t["descrizione"], cfg, m, chiavi)
+    if no:
+        return "saltato", no
+    pezzi = ([p for p in (m or {}).get("ora") or [] if p not in vecchi] + ([c] if c else []) if solo else
+             [p for q in descrizioni.parti(cfg, "youtube", chiavi) for p in q])
+    legami = [c] if c else []
+    ora_ = (x.get("paidProductPlacementDetails") or {}).get("hasPaidProductPlacement") is True
+    voluto, nostro = descrizioni.pagato(cfg, chiavi), bool(m and m["pagato"])
+    # la dichiarazione si toglie solo se l'avevamo messa noi
+    segna_ = None if solo else True if voluto and not ora_ else False if not voluto and ora_ and nostro else None
+    finale = {"pagato": segna_ if segna_ is not None else nostro, "visto": segna_ if segna_ is not None else ora_, "legami": legami}
+    uguale = _uguale("descrizione", nuova, t["descrizione"])
+    try:
+        if uguale and segna_ is None:
+            youtube.ricorda(i, pezzi, **finale)
+            return "uguale", ""
+        youtube.ricorda(i, m["ora"] if m else [], forse=pezzi, pagato=nostro or segna_ is True, visto=ora_, legami=vecchi + legami)      # PRIMA di scrivere: se si perde la risposta si riconoscono tutti e due
+    except OSError as e:
+        raise Guasto("disco", f"Non riesco a segnare sul PC cosa sto per scrivere ({type(e).__name__}): non scrivo.") from None
+    diff = [] if uguale else [{"campo": "descrizione", "lingua": None, "prima": t["descrizione"], "dopo": nuova}]
+    esito = _copia(i, x, diff)[1] if diff else lambda e: None
+    b = _corpo(x, t, diff) if diff else {"id": i}
+    if segna_ is not None:
+        b["paidProductPlacementDetails"] = {"hasPaidProductPlacement": segna_}
+    richiesta = yt.videos().update(part=",".join(k for k in ("snippet", "paidProductPlacementDetails") if k in b), body=b)
+    if getattr(richiesta, "http", None) is not None:
+        richiesta.http = _UnaVolta(richiesta.http)
+    try:
+        _esegui(richiesta, SCRITTURA)
+    except HttpError as e:
+        if e.resp.status >= 500:
+            raise Guasto("incerta", "La risposta di YouTube si è persa: rifare l'aggiornamento, che riconosce quello che è passato.") from None
+        esito("rifiutata")
+        g = _guasto(e)
+        if g.tipo != "rifiuto":
+            raise g
+        return "saltato", str(g)
+    except (TransportError, *youtube.rete(), ValueError):
+        raise Guasto("incerta", "La risposta di YouTube si è persa: rifare l'aggiornamento, che riconosce quello che è passato.") from None
+    esito("fatta")
+    youtube.ricorda(i, pezzi, **finale)
+    if diff:
+        x["snippet"]["description"] = nuova
+        _ritocca_elenco(i, x)
+    return "cambiato", ""
+
+
+def blocchi(d, yt=None):
+    voci = d.get("video")
+    if not (isinstance(voci, list) and 0 < len(voci) <= BLOCCHI_VIDEO and all(isinstance(v, dict) and isinstance(v.get("id"), str) and VIDEO.fullmatch(v["id"]) and isinstance(v.get("impronta"), str) for v in voci)):
+        raise Guasto("dati", "Richiesta non valida.")
+    try:
+        cfg = descrizioni.leggi()
+    except descrizioni.Storto as e:
+        raise Guasto("dati", str(e)) from None
+    if descrizioni.impronta(cfg) != d.get("cfg"):
+        raise Guasto("cambiato", "I blocchi sono cambiati dopo l'elenco che hai confermato: riguardalo e conferma di nuovo.")
+    if d.get("solo") not in (None, "collegamenti"):
+        raise Guasto("dati", "Richiesta non valida.")
+    mio = _collegato()
+    r = {"cambiati": 0, "uguali": 0, "saltati": []}
+    with _blocco():
+        yt = yt or youtube.servizio()
+        for v in voci:
+            try:
+                cosa, perche = _blocchi_video(yt, mio, cfg, v, d.get("solo") == "collegamenti")
+            except Guasto as e:
+                e.altro |= r
+                raise
+            except Exception as e:
+                from googleapiclient.errors import HttpError
+                if not isinstance(e, HttpError):
+                    raise
+                g = _guasto(e)                     # la lettura: quota finita o rete
+                g.altro |= r
+                raise g from None
+            if cosa == "saltato":
+                r["saltati"].append([v["id"], perche])
+            else:
+                r["cambiati" if cosa == "cambiato" else "uguali"] += 1
+    return r
+
+
 # ---- tutto il canale ----
 
 class _Fermo(urllib.request.HTTPRedirectHandler):
@@ -867,6 +976,8 @@ def _entrata(ammesse):
 def _comando(a):
     c, si = a[0] if a else "", a[-1:] == ["--si"]
     r = a[1:-1] if si else a[1:]
+    if a == ["blocchi", "--si"]:
+        return blocchi(_entrata(("cfg", "video", "solo")))
     if len(r) != {"aggiorna": 0, "ripristina": 2}.get(c, 1) or r and not VIDEO.fullmatch(r[0]) or len(r) == 2 and not ORA.fullmatch(r[1]) or si and c not in ("modifica", "ripristina"):
         raise Guasto("dati", "Comando non valido.")
     if c == "aggiorna":

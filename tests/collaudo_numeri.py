@@ -372,10 +372,14 @@ def pagina():
     ok("vent'anni: mai piu' di 60 colonne, nessun giorno perso", all(len(g := gg(a, fine)) <= 60 and g[0][0] == a and g[-1][1] == fine and all((q[0] - p[1]).days == 1 for p, q in zip(g, g[1:])) for a in (date(2005, 2, 14), date(2016, 5, 31), date(2021, 1, 1), date(2024, 11, 30), fine)))
     ok("tacche tonde e intere", all(s[0] == 0 and s[-1] >= m and len(s) <= 6 and all(type(k) is int for k in s) for m in [*range(1, 400), 999, 1001, 12345, 9 * 10 ** 8] for s in [numeri.scala(m)]))
     # consigli
-    fc, parte = t / "uscite/consigli.json", lambda x: x[x.index('id="consigli"'):x.index('id="ai"')]
+    import consigli_pagina
+    fc = t / "uscite/consigli.json"
+    def parte():                                          # le idee della settimana stanno in «Consigli»
+        x = consigli_pagina.pagina(S(query_params={}, scope={"gettone": "G", "path": "/consigli"})).body.decode()
+        return x[x.index('id="consigli"'):x.index('</main>')]
     def cons(z):
-        fc.write_text(z if isinstance(z, str) else json.dumps(z)); return parte(vedi(d))
-    ok("consigli mai letti: lo dice", "Non sono ancora pronti" in parte(vedi(d)))
+        fc.write_text(z if isinstance(z, str) else json.dumps(z)); return parte()
+    ok("consigli mai letti: lo dice", "Non sono ancora pronti" in parte())
     k = consigli_finti()
     x = cons(k); ok("consigli: idee, miei video, video altrui", all(y in x for y in ("Idee per i prossimi video", "I tuoi ultimi video", "Ricerca: viti legno", "839", "1.200", "Scritte da Gemini")) and x.count("Scrivi il copione") == 3)
     ok("consigli: numero nascosto = ?, nessuna percentuale", "<td>?</td>" in x and "%" not in re.sub(r'href="[^"]*"', "", x))
@@ -694,15 +698,15 @@ def occhi():
                     break
                 time.sleep(.5)
             vedi("video")
-            if not giro:                                 # il menu: otto voci intere, una riga in alto, quella attiva si vede
-                for w2 in (320, 360, 393, 719, 720, 1280):
+            if not giro:                                 # il menu: dieci voci intere, una riga in alto, quella attiva si vede
+                for w2 in (320, 360, 393, 719, 720, 800, 899, 900, 1280):
                     w = w2; pg.set_viewport_size({"width": w, "height": h}); pg.goto(casa_ + "/progetti"); tel = w < 720
                     ok(f"{w} menu: {'il bottone dice dove si e' + chr(39) if tel else 'le voci in riga'}", pg.locator(".menu").is_visible() == tel and pg.locator(".barra").is_visible() != tel and (not tel or pg.inner_text(".menu summary b") == "Progetti sul PC"))
                     if tel:
                         pg.click(".menu summary")
                     v = pg.evaluate("""[...document.querySelectorAll('header nav a')].filter(a=>a.offsetParent).map(a=>{const s=getComputedStyle(a),r=document.createRange();r.selectNodeContents(a);
                         return [a.textContent,a.offsetHeight,r.getClientRects().length,a.getAttribute('aria-current')==='page',s.backgroundColor+s.boxShadow,a.getBoundingClientRect().right<=innerWidth]})""")
-                    ok(f"{w} menu: otto voci da dito, su una riga, dentro lo schermo {[x[:3] for x in v]}", [x[0] for x in v] == ["Canale", "Progetti sul PC", "Numeri", "Scrivi", "Musica", "Collegamenti", "Account", "Aiuto"] and all(x[1] >= 44 and x[2] == 1 and x[5] for x in v))
+                    ok(f"{w} menu: dieci voci da dito, su una riga, dentro lo schermo {[x[:3] for x in v]}", [x[0] for x in v] == ["Canale", "Progetti sul PC", "Numeri", "Consigli", "Scrivi", "Descrizioni", "Musica", "Collegamenti", "Account", "Aiuto"] and all(x[1] >= 44 and x[2] == 1 and x[5] for x in v))
                     ok(f"{w} menu: una sola attiva, con un aspetto suo", [x[0] for x in v if x[3]] == ["Progetti sul PC"] and sum(x[4] == v[1][4] for x in v) == 1)
                     vedi("menu")
                     if tel:
@@ -723,6 +727,7 @@ def occhi():
                 ok(f"{w} {k}: un disegno solo per grafico", pg.evaluate("[...document.querySelectorAll('.grafico')].every(g=>[...g.querySelectorAll('svg')].filter(s=>getComputedStyle(s).display!='none').length==1)"))
                 scritte(k)
                 vedi(f"numeri_{k}")
+            pg.goto(casa_ + "/consigli"); vedi("consigli")
             pg.goto(casa_ + "/numeri"); s = pg.locator(".visite .grafico svg:visible")
             s.scroll_into_view_if_needed(); q = s.locator(".voce").nth(52).locator(".tocca").bounding_box(); pg.mouse.move(q["x"] + q["width"] / 2, q["y"] + 60)
             fu = pg.locator(".visite .fumetto"); testo = fu.inner_text(); b = fu.bounding_box()
@@ -730,11 +735,11 @@ def occhi():
             if foto and giro < 2:
                 pg.screenshot(path=foto / f"{w}_fumetto.png")
             s.focus(); pg.keyboard.press("Home"); primo = fu.inner_text(); pg.keyboard.press("ArrowRight"); ok(f"{w} anche con le frecce", primo != fu.inner_text() != testo); pg.keyboard.press("Escape"); ok(f"{w} Esc lo chiude", not fu.is_visible())
-            pg.locator("#consigli .idee .bottone").nth(1).click(); pg.wait_for_url("**/scrivi?argomento=*"); vedi("scrivi_da_idea"); campo = lambda: pg.input_value("[name=argomento]"); idea_ = pg.url
+            pg.goto(casa_ + "/consigli"); pg.locator("#consigli .idee .bottone").nth(1).click(); pg.wait_for_url("**/scrivi?argomento=*"); vedi("scrivi_da_idea"); campo = lambda: pg.input_value("[name=argomento]"); idea_ = pg.url
             ok(f"{w} idea nel modulo, formato lungo", campo().startswith("Colla e viti insieme.") and pg.input_value("[name=formato]") == "lungo" and pg.input_value("[name=secondi]") == "180")
             pg.fill("[name=argomento]", "Idea corretta da me"); pg.wait_for_timeout(600); pg.goto(casa_ + "/numeri"); pg.goto(idea_)
             ok(f"{w} idea corretta e riaperta: la correzione resta", campo() == "Idea corretta da me" and "Ho rimesso" in pg.inner_text(".bozza"))
-            pg.goto(casa_ + "/numeri"); pg.locator("#consigli .idee .bottone").first.click(); pg.wait_for_url("**/scrivi?argomento=Tre*")
+            pg.goto(casa_ + "/consigli"); pg.locator("#consigli .idee .bottone").first.click(); pg.wait_for_url("**/scrivi?argomento=Tre*")
             ok(f"{w} altra idea: il testo di prima non si perde", campo() == "Idea corretta da me"); pg.click(".bozza button:has-text('Butta e usa')"); ok(f"{w} poi si usa l'idea", campo().startswith("Tre viti") and pg.locator(".bozza").count() == 0)
             pg.goto(casa_ + "/numeri")
             pg.click(".visite summary"); ok(f"{w} tabella: 52 settimane e i giorni prima", pg.locator(".visite .tabella tr").count() == 54 and pg.locator(".visite .tabella table").is_visible()); vedi("tabella")

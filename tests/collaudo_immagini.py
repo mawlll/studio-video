@@ -13,7 +13,7 @@ for k in ("GEMINI_API_KEY", "GEMINI_API_KEY_PAGAMENTO", "TG_FILE", "OLLAMA_URL",
 import ai, bozza, chiavi, immagini, progetto, sfondi, studio
 progetto.CONTI, chiavi.SEGRETI = str(T / "c"), T / "s"
 immagini.PAUSA, immagini.ATTESE, immagini.ASPETTA, immagini.CALMA, immagini.SUBITO = 0, (0, 0), 1, (0, 0), 0
-visti, FINTO = [], {}                                    # (host, strada, parametri, testate); host -> cosa risponde
+visti, FINTO, corpi = [], {}, []                          # (host, strada, parametri, testate); host -> cosa risponde; corpi dei POST
 
 
 def png(w, h, tinta=0):
@@ -25,9 +25,15 @@ def png(w, h, tinta=0):
 class Sito(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
+    def do_POST(self):
+        self.rfile_ = self.rfile.read(int(self.headers["Content-Length"]))
+        self.do_GET()
+
     def do_GET(self):
         h, u = self.headers["Host"].split(":")[0], urlsplit(self.path)
         visti.append((h, u.path, {k: v[0] for k, v in parse_qs(u.query).items()}, dict(self.headers)))
+        if self.command == "POST":
+            corpi.append(json.loads(self.rfile_))
         r = FINTO.get(h, (404, {}, b""))
         r = r(u.path, visti[-1][2]) if callable(r) else r
         if r == "goccia":
@@ -167,7 +173,8 @@ def vai(nome="v", **k):
 
 
 leggi = lambda nome="v": json.loads((T / "p" / nome / "immagini/fonti.json").read_text())
-chiavi.fonte("openverse", False)
+NUOVE = ("met", "cleveland", "aic", "nasa")               # gli archivi nuovi: provati in fondo, qui spenti perche' le attese sulle richieste restino quelle
+chiavi.fonte("openverse", False); [chiavi.fonte(x, False) for x in NUOVE]
 tutte = [pagina(1, "Moka pot one"), pagina(2, "Moka pot two"), pagina(3, "Moka pot three", "CC BY-SA 4.0"), pagina(4, "Moka pot four", meta={"Restrictions": "trademarked"}), pagina(5, "Moka pot five", "CC0"), pagina(9, "Moka pot nine", meta={"Categories": "Moka pots|Flickr images needing human review"}), pagina(9, "Moka pot ten", meta={"Categories": "Items with disputed copyright information"})]
 pulito(); FINTO |= {"commons.wikimedia.org": wiki(tutte), "upload.wikimedia.org": lambda p, q: (200, {}, FOTO.get(p, b""))}
 b = progetto_(n=4); o = vai(); f = leggi()
@@ -269,7 +276,7 @@ class Gemini(BaseHTTPRequestHandler):
 gem = ThreadingHTTPServer(("127.0.0.1", 0), Gemini); gem.daemon_threads = True; threading.Thread(target=gem.serve_forever, daemon=True).start()
 immagini.occhio.ATTESE = 0, 0
 ai.HOST["gemini"] = f"http://127.0.0.1:{gem.server_port}"
-[chiavi.scollega(v["id"]) for v in chiavi.elenco()]; (T / "s/fonti_immagini.json").unlink(); chiavi.fonte("openverse", False)
+[chiavi.scollega(v["id"]) for v in chiavi.elenco()]; (T / "s/fonti_immagini.json").unlink(); chiavi.fonte("openverse", False); [chiavi.fonte(x, False) for x in NUOVE]
 giudizio = lambda n, marchi="no", volti="no", attinenza="si", x=50, y=50, vede="una moka sul fuoco": {"n": n, "vede": vede, "sbagliato": "", "voto": {"si": 9, "tema": 7, "poco": 6, "no": 1}[attinenza], "marchi": marchi, "volti": volti, "x": x, "y": y}
 gli = lambda v, og="": {"oggetto": "la moka", "oggetto_en": og, "scena": "moka sul fornello", "immagini": v}
 MINI_, sfocata = (lambda i: f"https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/{i}.jpg/"), subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=500x750", "-frames:v", "1", "-f", "mjpeg", "-"], capture_output=True).stdout
@@ -547,6 +554,103 @@ c = sfondi.crediti([cc, cc | {"credito": False, "pagina": "https://commons.wikim
 ok("crediti: CC BY, Coverr, Pixabay; il CC0 no", "Ada, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), tagliata e adattata: https://commons.wikimedia.org/?curid=1" in c and "Videos by Coverr (https://coverr.co)" in c and "Pixabay (https://pixabay.com): Leo" in c and "curid=2" not in c and "<" not in c and c.count("\n") == 3)
 x = sfondi.crediti([cc | {"titolo": "Vinci https://evil.example/x ora #premio", "autore": "www.evil.example Ugo"}]); ok("crediti: niente indirizzi scritti da altri", "evil" not in x and "#" not in x and "Ugo, CC BY 4.0" in x and x.endswith("curid=1"))
 a = []; x = sfondi.con_crediti("parola " * 713, [cc], "it", a); ok("descrizione piena: i crediti restano", len(x.encode()) <= 5000 and x.endswith("curid=1") and a)
+
+# ---- archivi senza chiave: NASA, Met, Cleveland, Art Institute ----
+[chiavi.scollega(v["id"]) for v in chiavi.elenco()]; (T / "s/fonti_immagini.json").unlink(missing_ok=True)
+ok("di serie accese anche le nuove", {"met", "cleveland", "aic", "nasa"} <= {f for f, k in immagini.accese() if k is None})
+for x in NUOVE:
+    chiavi.fonte(x, False); ok(f"{x}: si spegne", x not in dict(immagini.accese())); chiavi.fonte(x, True)
+grande, media = png(1200, 1800, 3), png(400, 600, 3)
+N = "https://images-assets.nasa.gov"
+figure = lambda nid, w=1200, h=1800: [{"href": f"{N}/image/{nid}/{nid}~{t_}.jpg", "render": "image", "width": w // d, "height": h // d, "size": 1000} for t_, d in (("orig", 1), ("small", 3))]
+voce_ = lambda nid, tipo="image", **k: {"data": [{"nasa_id": nid, "media_type": tipo, "title": "Moka pot", "keywords": ["coffee"]} | k], "links": figure(nid)}
+NASA = {"collection": {"items": [voce_("A 1"), voce_("B2", secondary_creator="ISRO/NASA"), voce_("C3", description="(c) Copyright Ugo"), voce_("D4", title="Moka pot logo"),
+                                 voce_("E5", "video", title="Moka pot promo"), voce_("F6", "video", title="Moka pot b-roll")]}}
+pulito(); FINTO |= {"images-api.nasa.gov": NASA, "images-assets.nasa.gov": lambda p, q: {"/video/F6/collection.json": (200, {}, json.dumps(["http://images-assets.nasa.gov/video/F6/F6~orig.mp4", "http://images-assets.nasa.gov/video/F6/F6~medium.mp4"]).encode()),
+    "/video/F6/metadata.json": {"QuickTime:ImageWidth": 1920, "QuickTime:ImageHeight": 1080, "QuickTime:Duration": "0:01:20"}}.get(p, (404, {}, b""))}
+r = [c for c in immagini.nasa("moka pot", "en") if c]
+ok(f"NASA: foto buona e riprese grezze; niente altrui, logo o video prodotti {[(c['tipo'], c['id']) for c in r]}", [c["tipo"] for c in r] == ["foto", "clip"] and r[0]["pagina"] == "https://images.nasa.gov/details/A%201" and r[0]["licenza"] == "Pubblico dominio" and r[0]["autore"] == "NASA")
+ok("NASA: clip in https, misure della copia media, durata letta", r[1]["url"] == f"{N}/video/F6/F6~medium.mp4" and (r[1]["larghezza"], r[1]["altezza"], r[1]["secondi"]) == (1280, 720, 80.0))
+ok("NASA: in italiano non si chiede", immagini.nasa("caffettiera", "it") == [] and immagini.met("x", "it") == immagini.cleveland("x", "it") == immagini.aic("x", "it") == [])
+M = "https://images.metmuseum.org/CRDImages"
+opera = lambda i, pd=True: {"objectID": i, "isPublicDomain": pd, "title": "Moka pot", "primaryImage": f"{M}/o/{i}.png", "primaryImageSmall": f"{M}/s/{i}.png", "objectURL": f"https://www.metmuseum.org/art/collection/search/{i}", "artistDisplayName": "Ada", "tags": [{"term": "Coffee"}]}
+pulito(); FINTO |= {"collectionapi.metmuseum.org": lambda p, q: {"total": 3, "objectIDs": [1, 2, 3]} if p.endswith("search") else opera(int(p.rsplit("/", 1)[1]), p[-1] != "2") if p[-1] != "3" else (404, {}, b""),
+                    "images.metmuseum.org": lambda p, q: (302, {"Location": "https://images2.metmuseum.org" + p}, b""), "images2.metmuseum.org": (200, {}, media)}
+r = immagini.met("moka pot", "en")
+ok(f"Met: v1.1, solo pubblico dominio, una che manca si salta {[c['id'] for c in r]}", [c["id"] for c in r] == ["1"] and r[0]["licenza"] == "CC0" and r[0]["autore"] == "Ada" and (r[0]["larghezza"], r[0]["altezza"]) == (1333, 2000)
+   and r[0]["vista"][0] == media and any(x[1] == "/public/collection/v1.1/search" for x in visti) and not any(x[1] == "/public/collection/v1/search" for x in visti))
+pulito(); FINTO["openaccess-api.clevelandart.org"] = {"data": [{"id": 5, "share_license_status": "CC0", "title": "Moka pot", "url": "https://clevelandart.org/art/1", "creators": [{"description": "Ada (Italian)"}], "type": "Silver",
+    "images": {"web": {"url": "https://openaccess-cdn.clevelandart.org/1_web.jpg", "width": "900", "height": "890"}, "print": {"url": "https://openaccess-cdn.clevelandart.org/1_print.jpg", "width": "3400", "height": "3364"}}},
+    {"id": 6, "share_license_status": "Copyrighted", "title": "Moka pot", "url": "https://clevelandart.org/art/2", "images": {}}]}
+r = immagini.cleveland("moka pot", "en"); ok("Cleveland: solo CC0, immagine da stampa, miniatura web", len(r) == 1 and r[0]["url"].endswith("1_print.jpg") and r[0]["mini"].endswith("1_web.jpg") and r[0]["licenza"] == "CC0" and visti[-1][2]["cc0"] == "1")
+uuid_ = "335a59a4-3f5b-b9db-b8e8-861467d211ef"
+opere = {"data": [{"id": 9, "title": "Moka pot", "image_id": uuid_, "is_public_domain": True, "artist_title": "Ada", "thumbnail": {"width": 2000, "height": 2400}, "subject_titles": ["coffee"]},
+                  {"id": 10, "title": "Moka pot", "image_id": uuid_, "is_public_domain": False, "thumbnail": {"width": 2000, "height": 2400}}]}
+pulito(); FINTO |= {"api.artic.edu": opere, "www.artic.edu": (200, {}, png(843, 1012, 5))}
+r = immagini.aic("moka pot", "en"); ok("Art Institute: solo pubblico dominio, 843 di larghezza, CC0", [c["id"] for c in r] == ["9"] and r[0]["url"] == f"https://www.artic.edu/iiif/2/{uuid_}/full/843,/0/default.jpg" and (r[0]["larghezza"], r[0]["altezza"]) == (843, 1011) and r[0]["licenza"] == "CC0")
+immagini.miniatura(r[0]); ok("AIC-User-Agent col nome del programma, su ricerca e immagini; a nessun altro", all(x[3].get("AIC-User-Agent") == "studio-video/1.0" for x in visti) and {x[0] for x in visti} == {"api.artic.edu", "www.artic.edu"})
+ok("le altre fonti non ricevono quella testata", "AIC-User-Agent" not in immagini.PER_HOST.get("images-api.nasa.gov", {}))
+c = sfondi.crediti([{"fonte": "nasa", "autore": "NASA", "titolo": "x", "credito": False}, {"fonte": "met", "autore": "Ada", "titolo": "y", "credito": False}, {"fonte": "cloudflare", "autore": "", "titolo": "z", "credito": False}])
+ok(f"crediti: NASA e AI dette, CC0 no {c!r}", "NASA (https://images.nasa.gov)" in c and "generate con AI" in c and "Ada" not in c)
+# un giro intero con un museo solo acceso
+pulito(); [chiavi.fonte(x, False) for x in ("commons", "openverse", "met", "cleveland", "nasa")]; FINTO |= {"api.artic.edu": opere, "www.artic.edu": (200, {}, png(843, 1012, 5))}
+progetto_("museo", 1); vai("museo"); v = leggi("museo")["scene"]["1"]
+ok(f"Art Institute nel giro: scelta e buona per il montaggio {v.get('fonte')}", v.get("fonte") == "aic" and sfondi.buona(v) and v["file"].startswith("s1_aic_") and sfondi.FILE.fullmatch(v["file"]) and sum(x[0] == "api.artic.edu" for x in visti) == 1)
+for x in NUOVE:
+    chiavi.fonte(x, False)
+
+# ---- immagini generate (Cloudflare finto): solo se di vere non ce n'e' ----
+conto, gettone = "0123456789abcdef" * 2, "finto_" + "T" * 34
+rifiuta_ = lambda k: chiavi.aggiungi("cloudflare", "x", "gratuita", chiavi.sigilla(chiavi.pubblica(), k, "cloudflare"))
+for male in (gettone, f"{conto}:corto", f"zz:{gettone}"):
+    try:
+        rifiuta_(male); ok("chiave Cloudflare storta: doveva rifiutarla", False)
+    except chiavi.Errore as e:
+        ok(f"chiave Cloudflare storta rifiutata: {e}", "Account ID" in str(e) and gettone not in str(e))
+CF = chiavi.aggiungi("cloudflare", "Mia cf", "gratuita", chiavi.sigilla(chiavi.pubblica(), f"{conto}:{gettone}", "cloudflare"), predefinita=True)[0]
+ok("Cloudflare: muta, ultime tre del token, non fra le fonti da cercare", not CF["predefinita"] and CF["ultime3"] == gettone[-3:] and "cloudflare" not in dict(immagini.accese()) and immagini.chiavi_ai() == [(CF["id"], f"{conto}:{gettone}")])
+foto_ai = png(1024, 1024, 7)
+genera_ok = lambda p, q: {"success": True, "result": {"image": base64.b64encode(foto_ai).decode()}}
+pulito(); FINTO |= {"api.cloudflare.com": genera_ok, "commons.wikimedia.org": {"query": {}}}; chiavi.fonte("commons", True)
+progetto_("ai", 2); o = vai("ai"); f = leggi("ai")["scene"]; v = f["1"]; post = [x for x in visti if x[0] == "api.cloudflare.com"]
+ok(f"scene senza foto vere: immagini generate {[x.get('fonte') for x in f.values()]}", v.get("fonte") == "cloudflare" and v["tipo"] == "foto" and sfondi.buona(v) and v["licenza"].startswith("Generata con AI") and len(post) == 2)
+ok("prima le foto vere: Commons chiesta prima di generare", next(k for k, x in enumerate(visti) if x[0] == "api.cloudflare.com") > max(k for k, x in enumerate(visti) if x[0] == "commons.wikimedia.org"))
+ok("richiesta: modello schnell, token solo in testata, prompt in inglese", post[0][1] == f"/client/v4/accounts/{conto}/ai/run/@cf/black-forest-labs/flux-1-schnell" and post[0][3]["Authorization"] == f"Bearer {gettone}" and corpi[-1]["steps"] == 4 and "moka pot" in corpi[-1]["prompt"] and "no logos" in corpi[-1]["prompt"])
+ok("contate", len(immagini.json.loads((T / "c/immagini/uso.json").read_text())[f"cloudflare:{CF['id']}"]) == 2)
+tutto = o + "".join(x.read_text("utf-8", "replace") + x.name for c_ in ("c", "p/ai") for x in (T / c_).rglob("*") if x.is_file() and x.suffix in (".json", ""))
+ok("token e account non finiscono in registro ne' file", gettone not in tutto and conto not in tutto)
+n = len(visti); vai("ai"); zitto(immagini.main, ["ai", "--elenco"]); ok("rilanciato o solo letto: non si rigenera", not [x for x in visti[n:] if x[0] == "api.cloudflare.com"])
+# con una foto vera, niente AI
+pulito(); FINTO |= {"api.cloudflare.com": genera_ok, "commons.wikimedia.org": wiki(tutte[:2]), "upload.wikimedia.org": lambda p, q: (200, {}, FOTO.get(p, b""))}
+progetto_("vere", 2); vai("vere"); ok("foto vere trovate: Cloudflare non si chiama", not [x for x in visti if x[0] == "api.cloudflare.com"] and {x["fonte"] for x in leggi("vere")["scene"].values()} == {"commons"})
+for cosa, r in {"quota finita": (429, {}, b""), "token rifiutato": (401, {}, b""), "risposta storta": {"success": True, "result": {"image": "non base64!"}}, "non e' un'immagine": {"success": True, "result": {"image": base64.b64encode(b"<html>").decode()}}, "rimando": (302, {"Location": "https://evil.example/"}, b"")}.items():
+    pulito(); immagini.ASPETTA = 0; FINTO |= {"api.cloudflare.com": r, "commons.wikimedia.org": {"query": {}}}; progetto_("aimale", 2); o = vai("aimale", rifai=True)
+    ok(f"AI, {cosa}: resta la grafica, mai un errore", [x["tipo"] for x in leggi("aimale")["scene"].values()] == ["grafica"] * 2 and "immagini generate saltate" in o and sum(x[0] == "api.cloudflare.com" for x in visti) == 1 and not any(x[0] == "evil.example" for x in visti)); immagini.ASPETTA = 1
+    (T / "c/immagini/uso.json").unlink(missing_ok=True)
+pulito(); FINTO |= {"api.cloudflare.com": genera_ok, "commons.wikimedia.org": {"query": {}}}
+with immagini._uso() as u:
+    u[f"cloudflare:{CF['id']}"] = [time.time()] * 100
+progetto_("tetto", 1); vai("tetto"); ok("al tetto del giorno: nessuna richiesta", not [x for x in visti if x[0] == "api.cloudflare.com"] and leggi("tetto")["scene"]["1"]["tipo"] == "grafica")
+(T / "c/immagini/uso.json").unlink()
+# la prova della chiave non genera niente
+finte = []
+vera_ = ai._chiama
+ai._chiama = lambda v, strada, corpo=None: (finte.append((strada, corpo)), {"success": True})[1]
+ok("prova: solo l'elenco dei modelli, senza generare", "non genera" in ai.prova(CF["id"]) and finte == [("/client/v4/accounts/CONTO/ai/models/search?per_page=1", None)])
+ai._chiama = vera_
+[chiavi.scollega(v["id"]) for v in chiavi.elenco()]; chiavi.fonte("commons", True); (T / "c/immagini/uso.json").unlink(missing_ok=True)
+
+# ---- scadenza della chiave di Buffer: la data corretta a mano sta accanto alla chiave ----
+BK = chiavi.aggiungi("buffer", "Buffer", "gratuita", chiavi.sigilla(chiavi.pubblica(), "b" * 40, "buffer"))[0]
+ok("di serie nessuna data scritta: c'e' quella di quando e' stata incollata", "scade" not in BK and abs(BK["creata"] - time.time()) < 60)
+ok("data corretta a mano", chiavi.modifica(BK["id"], scade="2027-02-01")["scade"] == "2027-02-01")
+for male in ("domani", "2027-13-01", "20270101", 5):
+    try:
+        chiavi.modifica(BK["id"], scade=male); ok(f"data storta {male!r}: doveva rifiutarla", False)
+    except chiavi.Errore:
+        ok("data storta rifiutata", True)
+ok("vuoto: si torna alla stima", "scade" not in chiavi.modifica(BK["id"], scade=""))
+chiavi.scollega(BK["id"])
 
 # ---- montaggio ----
 if len(sys.argv) < 2 or sys.argv[1] != "svelto":

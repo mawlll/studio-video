@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import collaudo_pannello as P
+import buffer_finto, collaudo_pannello as P
 from collaudo_pannello import PAGINA, PAROLA, STUDIO, TOTP, accesso, ambiente, codice, dati, esito, ok, parla
 
 QUI = Path(__file__).resolve().parent
@@ -15,7 +15,7 @@ FILE_G, FILE_T = "AIza" + "DaFileGratis" * 3, "987654321:" + "DaFileTelegram" * 
 TRACCE = ("FintaGemini", "FintaOpenai", "FintaClaude", "FintaGrok", "FintaDeep", "FintoTelegram", "DaFileGratis", "DaFileTelegram")
 PORTA = 8099
 PIX = "12345678-" + "fa17c0de" * 3
-TRACCE += ("fa17c0de",)
+TRACCE += ("fa17c0de", "bufferFinta", "Zq7Zq7")
 SCENE = [{"detto": "parola " * 24, "forma": x, "scritta": f"Il cielo {i}", "testi": ["Uno", "Due"]} for i, x in enumerate(("titolo", "elenco", "titolo", "elenco"))]
 FINE = {"detto": "Se ti è piaciuto metti mi piace e iscriviti al canale.", "forma": "titolo", "scritta": "Iscriviti al canale", "testi": ["Il cielo ti aspetta: lascia un mi piace"]}      # l'invito finale di serie
 COPIONE = {"titolo": "Perche' il cielo e' blu", "descrizione": "La luce e l'aria.", "tag": ["cielo", "luce", "aria"], "scene": SCENE + [FINE]}
@@ -132,15 +132,15 @@ def motori():
     # il tetto e' uno solo per voce e testi
     uno = "AIzaPagaUno" + "x" * 30
     v = chiavi.voce(p1[0]["id"])
-    a = credito.prenota(uno, 100, 5000)                      # 0,045 dollari di voce
+    a = credito.prenota(uno, 100, 2500)                      # 0,045 dollari di voce (prezzo dal 2027, il doppio del 2026)
     ok("tetto: la voce parte", bool(a))
     m = "gemini-3.5-flash-lite"
     costo = conti_ai.dollari("gemini", m, 0, 1_000_000)
     n = int(.04 / costo * 1e6)
     q = conti_ai.prenota(v, m, "copione", 0, n)
     ok("tetto: anche i testi, finche' ci stanno", bool(q))
-    ok("tetto: 0,045 di voce piu' 0,04 di testi: altra voce da 0,045 no", credito.prenota(uno, 100, 5000) is None)
-    ok("tetto: 0,009 di voce si'", bool(credito.prenota(uno, 0, 1000)))
+    ok("tetto: 0,045 di voce piu' 0,04 di testi: altra voce da 0,045 no", credito.prenota(uno, 100, 2500) is None)
+    ok("tetto: 0,009 di voce si'", bool(credito.prenota(uno, 0, 500)))
     ok("tetto: una chiave non consuma quello di un'altra", bool(credito.prenota("AIzaPagaDue" + "x" * 30, 100, 5000)) and bool(credito.prenota("pagaDiEnv", 100, 5000)))
     vera = conti_ai._righe
     conti_ai._righe = lambda *a: (_ for _ in ()).throw(OSError())
@@ -281,6 +281,30 @@ def corsia():
         ok("il servizio ha ricevuto la chiave giusta", any(x[0] == "openai" and x[3].get("Authorization") == f"Bearer {CH['openai']}" for x in visti))
         v = voce(chiedi("prova", chi=tele)); ok(f"prova bot {v['testo']}", v["stato"] == "fatto" and "finto_bot" in v["testo"] and "Canale di prova" in v["testo"] and quadro()["canale"] == "@finto_canale")
         v = voce(chiedi("prova", chi=male)); ok(f"prova cattiva {v['testo']}", v["stato"] == "errore" and v["testo"] and not any(x in v["testo"] for x in TRACCE))
+        # TikTok, con Buffer: collegare, provare, scegliere il canale. Non si pubblica niente
+        UNO, DUE = buffer_finto.CANALE, buffer_finto.CANALE | {"id": "can_2", "name": "secondo", "displayName": "Secondo <b>"}
+        b = buffer_finto.Buffer(canali=(UNO, DUE, buffer_finto.ALTRO)); buffer_finto.nucleo(t / "app", b.base)
+        f = t / "app/ai.py"; f.write_text(f"import os; os.environ.update(TIKTOK_BASE={b.base!r}, TIKTOK_CARICO={b.base + '/uploads'!r})\n" + f.read_text())
+        tt, creati = lambda: quadro().get("tiktok"), lambda: [x for x in b.arrivi if x[0] in ("createPost", "apre", "deletePost")]
+        ok("senza Buffer: il quadro non ne parla", tt() is None and "tiktok" not in quadro())
+        v = voce(chiedi("canale_tiktok", {"canale": "can_1"})); ok(f"scegliere un canale senza Buffer: no | {v['testo']}", v["stato"] == "errore" and v["testo"])
+        falsa = voce(chiedi("aggiungi", {"servizio": "buffer", "nome": "Sbagliata", "tipo": "gratuita", "busta": busta.sigilla(pub, "chiaveSbagliata" * 3, "buffer")}))["nuovo"]
+        v = voce(chiedi("prova", chi=falsa)); ok(f"chiave di Buffer sbagliata: detto | {v['testo']}", v["stato"] == "errore" and "chiaveSbagliata" not in v["testo"] and "Buffer" in v["testo"] + str(tt()))
+        ok(f"chiave rifiutata: si legge tutta, con gli accenti | {v['testo']}", "scaduta" in v["testo"] and "[tolto]" not in v["testo"] and "perché è" in v["testo"] and "c'è più" in v["testo"])
+        voce(chiedi("scollega", chi=falsa)); ok("tolta la chiave, via anche il resto", tt() is None)
+        v = voce(chiedi("aggiungi", {"servizio": "buffer", "nome": "TikTok", "tipo": "gratuita", "busta": busta.sigilla(pub, buffer_finto.CHIAVE, "buffer")})); B = v["nuovo"]
+        ok(f"collegato: due canali TikTok, nessuno scelto {tt()}", v["stato"] == "fatto" and tt()["chiave"] == B and [(x["id"], x["scelto"]) for x in tt()["canali"]] == [("can_1", False), ("can_2", False)] and not tt()["guasto"])
+        time.sleep(1.1); C = voce(chiedi("aggiungi", {"servizio": "buffer", "nome": "Altra", "tipo": "gratuita", "busta": busta.sigilla(pub, "altraChiave" * 4, "buffer")}))["nuovo"]
+        ok(f"due chiavi: vale l'ultima, nel quadro come nell'invio {tt()}", tt()["chiave"] == C and tt()["guasto"] and not tt()["canali"]); voce(chiedi("scollega", chi=C)); ok("tolta l'ultima, torna quella di prima", tt()["chiave"] == B and len(tt()["canali"]) == 2)
+        v = voce(chiedi("prova", chi=B)); ok(f"prova: i canali trovati | {v['testo']}", v["stato"] == "fatto" and "Prova" in v["testo"] and "Secondo" in v["testo"] and not creati())
+        storte = [voce(chiedi("canale_tiktok", x)) for x in ({"canale": "yt_1"}, {"canale": "can_9"}, {"canale": "../x"}, {"canale": 5}, {}, {"canale": "can_1", "altro": 1})]
+        ok(f"canale non suo, o richiesta storta: no {[x['testo'] for x in storte]}", all(x["stato"] == "errore" for x in storte) and not any(x["scelto"] for x in tt()["canali"]))
+        v = voce(chiedi("canale_tiktok", {"canale": "can_2"})); ok(f"scelto | {v['testo']}", v["stato"] == "fatto" and [x["scelto"] for x in tt()["canali"]] == [False, True])
+        b.canali = [UNO, buffer_finto.ALTRO]; v = voce(chiedi("prova", chi=B)); ok(f"il canale scelto non c'e' piu': non si passa da soli all'altro {tt()}", [(x["id"], x["scelto"], bool(x["intoppo"])) for x in tt()["canali"]] == [("can_1", False, False), ("can_2", True, True)] and v["stato"] == "errore")
+        b.canali = [UNO | {"isDisconnected": True}]; voce(chiedi("canale_tiktok", {"canale": "can_1"})); voce(chiedi("prova", chi=B)); ok(f"canale scollegato da TikTok: detto {tt()['canali']}", tt()["canali"][0]["intoppo"])
+        b.canali = [UNO, DUE]; voce(chiedi("prova", chi=B)); voce(chiedi("canale_tiktok", {"canale": "can_1"})); ok("e quando torna, torna", [(x["scelto"], x["intoppo"]) for x in tt()["canali"]][0] == (True, None))
+        ok(f"a Buffer solo letture, e tutte giuste {creati()}", not creati() and not [x for x in b.arrivi if x[0] == "sbagliata"])
+        ok("la chiave non e' in nessun esito", not any(x in y.read_text("utf-8") for x in TRACCE for y in esiti.glob("*.json")))
         # scrivi, coi conti
         D = {"argomento": "Il cielo", "formato": "short", "secondi": 40}
         i = chiedi("scrivi", {"id": ID, "compito": "copione", "dati": D}); v = voce(i); r = leggi(esiti / f"ai/{i}.json")
@@ -436,6 +460,61 @@ def pagine():
     ok("elenco: ultime tre, stima", all(y in x for y in ("<b>...222</b>", "Sono stime", "0,0123 $", "restano 0,4877 $", "Predefinita per i testi")))
     x = s.chiedi(f"/collegamenti/{A}", b=b)[2]
     ok("scheda: oggi, mese, resta, azzeramento, errori", all(y in x for y in ("Questo mese", "Quanto resta", "3,50 $", "ripartono", "Ultimo errore: richieste di oggi finite", "Token scritti", "3.400")))
+    # tre gruppi, ogni voce in uno solo; Instagram non e' un servizio a parte: passa da Buffer
+    TK, CF, adesso = "e" * 8, "f" * 8, time.time()
+    prima = list(q["collegamenti"])
+    q["collegamenti"] += [voce(TK, "buffer", "gratuita", creata=adesso), voce(CF, "cloudflare", "gratuita"), voce("1" * 8, "pixabay", "gratuita")]
+    comune.scrivi_json(esiti / "collegamenti.json", q)
+    def gruppi(via):
+        s.libera(); x = s.chiedi(via, b=b)[2]
+        pezzi = re.split(r'<section class="gruppo"', x)[1:]
+        return x, {re.search(r"<h2[^>]*>([^<]*)</h2>", y)[1]: y for y in pezzi}
+    x, gr = gruppi("/collegamenti")
+    ok(f"collegamenti: tre gruppi col titolo {list(gr)}", list(gr) == ["Servizi AI", "Immagini e video", "Pubblicazione"])
+    dove = {i: [n for n, y in gr.items() if f'href="/collegamenti/{i}"' in y] for i in (v["id"] for v in q["collegamenti"])}
+    ok(f"ogni voce in un gruppo solo {dove}", all(len(v) == 1 for v in dove.values()) and dove[A] == dove["ollama"] == ["Servizi AI"] and dove[CF] == dove["1" * 8] == ["Immagini e video"] and dove[TK] == dove["c" * 8] == ["Pubblicazione"])
+    ok("YouTube in Pubblicazione, spese in Servizi AI", "YouTube" in gr["Pubblicazione"] and "Totale del mese" in gr["Servizi AI"])
+    x, gr = gruppi("/collegamenti/nuovo")
+    qui = {k: n for n, y in gr.items() for k in re.findall(r'<li><a href="/collegamenti/nuovo/(\w+)">', y)}
+    ok(f"scegli un servizio: gli stessi gruppi, niente voce Instagram {qui}", list(gr) == ["Servizi AI", "Immagini e video", "Pubblicazione"] and "instagram" not in qui and set(qui) >= {"gemini", "openai", "claude", "grok", "deepseek", "locale", "pixabay", "coverr", "pexels", "cloudflare", "telegram", "buffer"}
+       and all(qui[k] == "Pubblicazione" for k in ("telegram", "buffer")) and all(qui[k] == "Immagini e video" for k in ("pixabay", "cloudflare")) and qui["gemini"] == qui["locale"] == "Servizi AI")
+    # scadenza della chiave di Buffer: stimata, corretta, vicina, passata
+    import scadenza
+    from datetime import date, timedelta
+    giorno = lambda n: (date.today() + timedelta(days=n)).isoformat()
+    ok("stima: un anno dal giorno in cui e' stata incollata (29 febbraio compreso)", scadenza.di({"creata": 1798801200}, date(2027, 1, 1)) == (date(2028, 1, 1), 365, True) and scadenza.di({"creata": 1835434800}, date(2028, 3, 1))[0] == date(2029, 2, 28))
+    ok("data scritta a mano: vince; senza niente: niente", scadenza.di({"creata": 1798801200, "scade": "2027-01-31"}, date(2027, 1, 1)) == (date(2027, 1, 31), 30, False) and scadenza.di({}) is None)
+    for n, cosa in ((31, None), (30, "fra 30 giorni"), (1, "domani"), (0, "oggi"), (-1, "è scaduta")):
+        q["collegamenti"][-3]["scade"] = giorno(n); comune.scrivi_json(esiti / "collegamenti.json", q)
+        s.libera(); x = s.chiedi("/collegamenti", b=b)[2]; s.libera(); casa_ = s.chiedi("/", b=b)[2]
+        if cosa is None:
+            ok("fra 31 giorni: solo la data, nessun avviso", "La chiave scade il " in x and "Scade presto" not in x and "chiave di Buffer" not in casa_)
+        else:
+            ok(f"scadenza a {n} giorni: avviso in Collegamenti e in prima pagina", cosa in x and ("Scaduta" if n < 0 else "Scade presto") in x and "chiave di Buffer" in casa_ and cosa in casa_ and f"href='/collegamenti/{TK}'" in casa_)
+    del q["collegamenti"][-3]["scade"]; comune.scrivi_json(esiti / "collegamenti.json", q)
+    s.libera(); r = s.chiedi(f"/collegamenti/{TK}", b=b); oggi_ = date.today(); fra_un_anno = oggi_.replace(year=oggi_.year + 1, day=min(oggi_.day, 28) if oggi_.month == 2 else oggi_.day).isoformat()
+    ok("scheda di Buffer: data proposta e modificabile", testate(r[1]) and f'name="scade" value="{fra_un_anno}"' in r[2] and "circa" in r[2])
+    ok("le altre schede non chiedono scadenze", 'name="scade"' not in s.chiedi(f"/collegamenti/{A}", b=b)[2])
+    for mandata, salvata in ((giorno(30), giorno(30)), (fra_un_anno, "")):
+        s.libera(); [f.unlink() for f in coda.glob("*.json")] if coda.exists() else None
+        comune.scrivi_json(esiti / "battito.json", {"ora": time.time(), "montaggio": True})
+        r = s.chiedi("/collegamenti/azione", {"gettone": g, "chi": TK, "cosa": "modifica", "nome": "TikTok", "scade": mandata}, b=b)
+        d = [json.loads(f.read_text()) for f in coda.glob("*.json")]
+        ok(f"salvare la scheda manda la data all'operaio {salvata!r}", r[0] == 303 and len(d) == 1 and d[0]["dati"].get("scade") == salvata)
+    [f.unlink() for f in coda.glob("*.json")]
+    # Cloudflare: account e token in una busta sola
+    s.libera(); r = s.chiedi("/collegamenti/nuovo/cloudflare/chiave", b=b); s.libera(); r0 = s.chiedi("/collegamenti/nuovo/cloudflare", b=b)
+    ok("Cloudflare: guida, due caselle, niente tetti", r0[0] == r[0] == 200 and testate(r[1]) and 'name="conto"' in r[2] and 'name="chiave"' in r[2] and "tetto_giorno" not in r[2] and "Workers AI" in r0[2])
+    CONTO, GETTONE = "0123456789abcdef" * 2, "finto_" + "Q" * 34
+    for conto_, atteso in (("xyz", 409), (CONTO.upper(), 303)):
+        comune.scrivi_json(esiti / "battito.json", {"ora": time.time(), "montaggio": True})
+        s.libera(); r = s.chiedi("/collegamenti/aggiungi", {"gettone": g, "servizio": "cloudflare", "nome": "CF", "conto": conto_, "chiave": GETTONE, "codice": codice()}, b=b)
+        d = [json.loads(f.read_text()) for f in coda.glob("*.json")]
+        ok(f"Cloudflare, account {conto_[:6]}: {r[0]}", r[0] == atteso and GETTONE not in r[2] and (not d if atteso == 409 else len(d) == 1 and chiavi.apri(d[0]["dati"]["busta"], "cloudflare") == f"{CONTO}:{GETTONE}" and GETTONE not in json.dumps(d) and "conto" not in d[0]["dati"]))
+    [f.unlink() for f in coda.glob("*.json")]
+    q["collegamenti"] = prima; comune.scrivi_json(esiti / "collegamenti.json", q); s.libera()
+    (esiti / "battito.json").unlink()            # da qui in poi l'operaio torna spento
+    import collegamenti; collegamenti._appena.clear()      # le richieste di questo pezzo non restano «in fila» per quelli dopo
     for via, c in (("/collegamenti/zzzzzzzz", 404), ("/collegamenti/nuovo/altro", 404), ("/collegamenti/nuovo/altro/chiave", 404), ("/scrivi/progetto/nulla", 404), ("/scrivi/progetto/..%2fsegreti", 404), ("/ai/1", 404), ("/ai/" + "1" * 19 + "-" + "a" * 16, 404), ("/collegamenti/azione", 404), ("/account/togli", 405)):
         ok(f"{via[:30]}: {c}", s.chiedi(via, b=b)[0] == c)
     ok("comandi senza gettone: no", s.chiedi("/collegamenti/azione", {"chi": A, "cosa": "prova"}, b=b)[0] == 403 and s.chiedi("/account/fuori", {}, b=b)[0] == 403)
@@ -744,13 +823,17 @@ def occhi():
                     time.sleep(.25)
             guai.clear()
             pg.fill("[name=utente]", "admin"); pg.fill("[name=password]", PAROLA); pg.click("button"); pg.wait_for_selector("header")
-            ok(f"{w} menu", pg.locator("header nav:has(a)").first.locator("a").all_text_contents() == ["Canale", "Progetti sul PC", "Numeri", "Scrivi", "Musica", "Collegamenti", "Account", "Aiuto"] and pg.locator(".barra [aria-current]").text_content() == pg.locator(".menu nav [aria-current]").text_content() == "Canale")
+            ok(f"{w} menu", pg.locator("header nav:has(a)").first.locator("a").all_text_contents() == ["Canale", "Progetti sul PC", "Numeri", "Consigli", "Scrivi", "Descrizioni", "Musica", "Collegamenti", "Account", "Aiuto"] and pg.locator(".barra [aria-current]").text_content() == pg.locator(".menu nav [aria-current]").text_content() == "Canale")
             for _ in range(60):                          # il primo quadro dell'operaio
                 pg.goto(casa_ + "/collegamenti")
                 if pg.locator(".chiavi li").count():
                     break
                 time.sleep(.5)
-            vedi("collegamenti"); pg.click("text=Collega un servizio"); vedi("servizi")
+            vedi("collegamenti")
+            ok(f"{w} tre riquadri col titolo", pg.locator(".gruppo h2").all_text_contents() == ["Servizi AI", "Immagini e video", "Pubblicazione"] and pg.evaluate("[...document.querySelectorAll('.gruppo')].every(x=>getComputedStyle(x).borderTopWidth==='6px')"))
+            pg.click("text=Collega un servizio"); vedi("servizi")
+            ok(f"{w} scegli un servizio: tre riquadri", pg.locator(".gruppo").count() == 3)
+            pg.goto(casa_ + "/collegamenti/nuovo/cloudflare/chiave"); vedi("cloudflare"); pg.go_back(); pg.wait_for_load_state("load")
             pg.click(".scelte a:has-text('OpenAI')" if giro else ".scelte a:has-text('Gemini')"); vedi("guida")
             pg.click("text=Ho la chiave"); pg.wait_for_selector("[name=chiave]"); pg.wait_for_load_state("load")
             pg.fill("[name=chiave]", CH["claude"]); ok(f"{w} prefisso riconosciuto scrivendo", "Claude" in pg.inner_text("[data-forma]"))

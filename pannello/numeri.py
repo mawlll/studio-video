@@ -7,8 +7,8 @@ from html import escape as t
 from urllib.parse import urlencode
 from types import SimpleNamespace
 from starlette.routing import Route
-import collegamenti
-from comune import IDVIDEO, STRANI, USCITE, Rotto, leggi_json, presto
+import collegamenti, tiktok_pagina
+from comune import IDVIDEO, STRANI, USCITE, Rotto, istante, leggi_json, presto
 from pagine import ROMA, SCOLLEGATO, fascia, in_cima, quando
 
 C = SimpleNamespace()
@@ -426,7 +426,7 @@ def leggi_consigli():
     def video(x):
         if not IDVIDEO.fullmatch(x["id"]) or not testo(x["titolo"], 200):
             raise ValueError
-        return SimpleNamespace(id=x["id"], titolo=testo(x["titolo"], 200), canale=testo(x.get("canale"), 100), uscito=date.fromisoformat(x["uscito"]), secondi=numero(x.get("secondi")),
+        return SimpleNamespace(id=x["id"], titolo=testo(x["titolo"], 200), canale=testo(x.get("canale"), 100), uscito=date.fromisoformat(x["uscito"]), quando=istante(x.get("quando")), secondi=numero(x.get("secondi")),
                                visite=numero(x.get("visite")), mi_piace=numero(x.get("mi_piace")), commenti=numero(x.get("commenti")))
     ora = d.get("ora")
     if type(ora) not in (int, float) or not 0 <= time.time() - ora < 30 * 86400:
@@ -496,8 +496,8 @@ def pagina(req):
     periodo = periodo if periodo in PERIODI else "12"
     q, ai = C.quadro(), collegamenti.quadro()
     ferma = C.ferma("statistiche", q)
-    return C.mostra(req, f"""{in_cima(q, req.scope["gettone"])}<h1>Numeri</h1>{fascia(q, ai)}<section class="visite">{canale(leggi(), periodo, req.scope["gettone"], ferma, q["collegato"])}</section>
-<section id="consigli"><h2>Consigli</h2>{consigli(leggi_consigli(), req.scope["gettone"], C.ferma("consigli", q))}</section>
+    return C.mostra(req, f"""{in_cima(q, req.scope["gettone"])}<h1>Numeri</h1>{fascia(q, ai)}<section class="visite">{canale(leggi(), periodo, req.scope["gettone"], ferma, q["collegato"])}</section>{tiktok_pagina.numeri(ai, req.scope["gettone"], C.ferma("tiktok_numeri", q))}
+<section id="consigli"><h2>Consigli</h2><p>Il report, le idee per i prossimi video e cosa esce sui tuoi argomenti stanno nella sezione <a href="/consigli">Consigli</a>.</p></section>
 <section id="ai"><h2>Uso dell'AI</h2>{intelligenza(ai)}</section>""")
 
 

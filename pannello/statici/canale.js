@@ -118,12 +118,29 @@
       if (uscito) return;
       const testi = adesso();
       if (!mandata && !("rimesso" in scritto.dataset) && serie(testi) === serie(prima)) return togli(chiave);
-      try { localStorage.setItem(chiave, serie({ testi, ora: Date.now(), via: scritto.dataset.bozza, titolo: testi.titolo || (testi.argomento || "").slice(0, 60), ...(mandata ? { mandata } : {}) })); } catch { }
+      const struttura = scritto.dataset.struttura;
+      // scene tolte o aggiunte stanno nei campi nascosti: per rimetterle serve il modulo intero
+      const tutto = struttura ? [...new FormData(scritto)].filter(([k]) => k !== "gettone" && k !== "sopra") : undefined;
+      try { localStorage.setItem(chiave, serie({ struttura, tutto, testi, ora: Date.now(), via: scritto.dataset.bozza, titolo: testi.titolo || (testi.argomento || "").slice(0, 60), ...(mandata ? { mandata } : {}) })); } catch { }
     };
     const b = leggi(chiave);
-    if (b && "invito" in prima && !("invito" in b.testi)) b.testi = Object.assign(Object.fromEntries(Object.keys(prima).filter(k => k === "invito" || k in b.testi).map(k => [k, prima[k]])), b.testi);      // bozza di prima che ci fosse la casella: resta accesa
+    const nuovi = b ? ["invito", "tema"].filter(k => k in prima && !(k in b.testi)) : [];      // bozza di prima che ci fossero la casella o il tema: restano come li da' la pagina
+    if (nuovi.length) b.testi = Object.assign(Object.fromEntries(Object.keys(prima).filter(k => nuovi.includes(k) || k in b.testi).map(k => [k, prima[k]])), b.testi);
+    // una proposta toccata: il suo testo va nel campo, e i dettagli gia' scritti restano sotto
+    if (b && "proposta" in scritto.dataset && "argomento" in b.testi && !b.testi.argomento.startsWith(prima.argomento)) b.testi = { ...b.testi, tema: prima.tema, formato: prima.formato, argomento: [prima.argomento, b.testi.argomento].filter(x => x.trim()).join("\n\n") };
     if ("rimesso" in scritto.dataset) salva();
-    else if (b && serie(b.testi) !== serie(prima)) {
+    else if (b && b.struttura && b.struttura !== scritto.dataset.struttura && Array.isArray(b.tutto)) {
+      const q = el("div", "", { className: "bozza" }), f = el("form", "", { method: "post", action: "/scrivi/foglio" });
+      const metto = (k, v) => f.append(el("input", "", { type: "hidden", name: k, value: v }));
+      b.tutto.forEach(([k, v]) => metto(k, v));
+      metto("gettone", scritto.elements.gettone.value);
+      metto("cosa", "rivedi");
+      f.append(el("button", "Rimetti le scene come le avevi", { type: "submit" }));
+      const via = el("button", "Butta", { type: "button", className: "piano" });
+      via.addEventListener("click", () => { togli(chiave); q.remove(); });
+      q.append(el("p", `Avevi tolto o aggiunto delle scene (${quando(b.ora)}) senza salvare.`), leggilo(b), f, via);
+      scritto.before(q);
+    } else if (b && serie(b.testi) !== serie(prima)) {
       const stessi = serie(Object.keys(b.testi)) === serie(Object.keys(prima)), q = el("div", "", { className: "bozza" });
       if (stessi) {
         metti(b.testi);
@@ -142,7 +159,7 @@
     let fra;
     const poi = () => { clearTimeout(fra); fra = setTimeout(() => { fra = 0; salva(); }, 300); };
     scritto.addEventListener("input", poi);
-    scritto.addEventListener("submit", () => { clearTimeout(fra); fra = 0; salva(location.pathname); });
+    scritto.addEventListener("submit", e => { clearTimeout(fra); fra = 0; salva(e.submitter?.value === "proponi" ? undefined : location.pathname); });      // chiedendo proposte il testo resta qui
     addEventListener("pagehide", () => { if (fra) { clearTimeout(fra); salva(); } });
   }
   document.querySelectorAll("[data-fogli]").forEach(posto => {

@@ -646,7 +646,9 @@ def occhi():
         while titolo(i) != mio and time.time() < fine: time.sleep(.2)
         yt(t, modo=""); time.sleep(4); pg.goto(bianco); ok(f"{chi} bozza: passata, tolta da sola", titolo(i) == mio and pg.locator("#bozze a").count() == 0 and not bozza())
         # confermata ma non riuscita
-        parti("Quinto titolo"); pg.fill("[name=titolo]", "Senza punti"); anteprima(); yt(t, modo="quota"); pg.click("button:text('Sì, cambia')"); pg.goto(bianco); time.sleep(6); yt(t, modo=""); pg.reload()
+        parti("Quinto titolo"); pg.fill("[name=titolo]", "Senza punti"); anteprima(); yt(t, modo="quota")
+        with pg.expect_navigation(): pg.click("button:text('Sì, cambia')")
+        pg.goto(bianco); time.sleep(6); yt(t, modo=""); pg.reload()
         ok(f"{chi} bozza: non riuscita, lo dice", "Modifica non riuscita" in pg.inner_text("#bozze")); vedi("bozza_non_riuscita", False); pg.click("#bozze a"); pg.wait_for_selector("form[data-rimesso]"); ok(f"{chi} bozza: e c'e' il testo", val("titolo") == "Senza punti")
         # una anteprima vecchia confermata non porta via un testo piu' nuovo
         parti("Sesto titolo"); pg.fill("[name=titolo]", "Quello vecchio"); anteprima(); vecchia = pg.url; pg.goto(bianco + f"/canale/{i}"); pg.fill("[name=titolo]", "Quello nuovo"); time.sleep(.5); pg.goto(vecchia); pg.click("button:text('Sì, cambia')"); pg.wait_for_selector("h1:text('Fatto')", timeout=40000)
@@ -705,7 +707,7 @@ def occhi():
             guai.clear(); entra()
             ok(f"{chi}: si apre su Canale, 70 video", "70 video" in pg.inner_text(".totali") and pg.locator(".menu nav a[aria-current]").text_content() == "Canale")
             if w < 720:                                  # il menu si apre anche senza JavaScript
-                pg.click(".menu summary"); ok(f"{chi}: menu aperto, otto voci", pg.locator(".menu nav a:visible").count() == 8 and pg.locator(".barra").is_hidden()); vedi("menu", False); pg.click(".menu summary")
+                pg.click(".menu summary"); ok(f"{chi}: menu aperto, dieci voci", pg.locator(".menu nav a:visible").count() == 10 and pg.locator(".barra").is_hidden()); vedi("menu", False); pg.click(".menu summary")
             rotte = pg.evaluate("Promise.all([...document.images].map(i=>(i.loading='eager',i.decode().then(()=>0,()=>1)))).then(x=>x.reduce((a,b)=>a+b,0))")
             ok(f"{chi}: copertine tutte aperte, da qui", rotte == 0 and pg.evaluate("[...document.images].every(i=>i.src.startsWith(location.origin))"))
             vedi("canale", False); vedi("canale_intera")

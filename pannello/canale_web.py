@@ -101,7 +101,7 @@ def casa(req):
     pagine = max(1, -(-len(r) // PER_PAGINA))
     f["pagina"] = min(f["pagina"], pagine)
     da = (f["pagina"] - 1) * PER_PAGINA
-    return w.mostra(req, cp.casa(e, q, collegamenti.quadro(), req.scope["gettone"], f, r, r[da:da + PER_PAGINA], pagine))
+    return w.mostra(req, cp.casa(e, q, collegamenti.quadro(), req.scope["gettone"], f, r, r[da:da + PER_PAGINA], pagine, progetti=w.vista().values()))
 
 
 def playlist(req):
@@ -111,7 +111,7 @@ def playlist(req):
         raise SenzaElenco
     if k and k not in e["playlist"]:
         raise HTTPException(404)
-    return w.mostra(req, cp.playlist(e, e["playlist"][k], w.quadro()) if k else cp.playlist_tutte(e, w.quadro()))
+    return w.mostra(req, cp.playlist(e, e["playlist"][k], w.quadro(), collegamenti.quadro(), w.vista().values()) if k else cp.playlist_tutte(e, w.quadro()))
 
 
 def copertina(req):

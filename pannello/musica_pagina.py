@@ -237,7 +237,7 @@ def scelta(v, base, gettone):
     voci = [("", "Nessuna")] + ([(ora, "Quella di prima, che non c'è più")] if ora and ora[9:] not in tutti else []) + [(f"libreria:{n}", f"{b['titolo']} ({durata(b['secondi'])})") for n, b in tutti.items()]
     tendina = lambda nome, voci, qui: f'<select name="{nome}">{"".join(f"""<option value="{t(k)}"{" selected" if k == qui else ""}>{t(x)}</option>""" for k, x in voci)}</select>'
     return (f'<h3 id="musica">Musica</h3><label>Musica sotto{tendina("musica", voci, ora)}</label>{nota_predefinito(base)}{sottofondo(v, base)}'
-            '<p class="nota">Una musica corta ricomincia da capo. Si abbassa da sola quando la voce parla.</p>'
+            '<p class="nota">Una musica corta ricomincia da capo, e nel video le due parti si fondono senza stacco. Si abbassa da sola quando la voce parla.</p>'
             + (caricatore(gettone) if MUSICA.is_dir() and ARRIVI.is_dir() else ""))
 
 

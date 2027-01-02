@@ -9,7 +9,7 @@ from comune import ESITI, IDVIDEO, RICHIESTA, RICHIESTE, SCADE, USCITE, Rotto, f
 
 CANALE = USCITE / "canale"
 CHIESTE, LETTE = RICHIESTE / "anteprime", ESITI / "anteprime"
-AZIONI_CANALE = {"canale_aggiorna": "Aggiorna il canale", "canale_modifica": "Modifica dei testi", "canale_ripristina": "Rimetti com'era"}
+AZIONI_CANALE = {"canale_aggiorna": "Aggiorna il canale", "canale_modifica": "Modifica dei testi", "canale_ripristina": "Rimetti com'era", "canale_blocchi": "Descrizioni sui video caricati"}
 TUTTO = "canale/tutto"                                   # oggetto di «aggiorna»; delle altre: <id del video>/<numero dell'anteprima>
 OGGETTO = re.compile(rf"({IDVIDEO.pattern})/({RICHIESTA.pattern})")
 COPIA = re.compile(r"\d{8}-\d{6}-\d{6}")                 # come app/canale.py

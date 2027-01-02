@@ -1,6 +1,8 @@
 """Cose che servono sia alla pagina sia all'operaio: elenco dei video, stati, azioni permesse. Solo lettura, niente segreti."""
 import hashlib, json, os, re, stat, time, unicodedata
+from datetime import datetime
 from pathlib import Path
+import descrizioni, tiktok_testo
 
 PROGETTI, USCITE, CODA = (Path(os.environ.get(k, d)) for k, d in (("PROGETTI", "/progetti"), ("USCITE", "/uscite"), ("CODA", "/coda")))
 RICHIESTE, ESITI, MONTAGGIO = CODA / "richieste", CODA / "esiti", CODA / "montaggio"
@@ -16,6 +18,7 @@ AZIONI = {
     "immagini": ("Cerca le immagini", 0, 0, False),     # con «scena»: un'altra per quella sola
     "monta": ("Monta il video", 0, 0, False),
     "carica": ("Carica privato", 452, 1, True),         # canale 1, sottotitoli 400, lettura 1, copertina 50
+    "tieni": ("Tengo versioni diverse", 0, 0, False),   # online resta il video di prima, qui quello cambiato: si segna e basta, operaio.py
     "sostituisci": ("Sostituisci", 110, 0, False),     # letture, due modifiche. Rifarla riprende da dove si era fermata
     "completa": ("Copertina e sottotitoli", 452, 0, False),
     "pubblica": ("Pubblica", 52, 0, True),              # letture 2, modifica 50
@@ -25,29 +28,41 @@ AZIONI = {
     "privato": ("Metti privato", 52, 0, False),         # letture 2, modifica 50
     "togli": ("Togli da Telegram", 0, 0, False),
     "annulla": ("Annulla", 0, 0, False),                # ferma «Pubblica» o «Manda su Telegram» ancora in fila
+    "tiktok": ("Manda su TikTok", 0, 0, False),         # la copia la fa il montatore, poi app/tiktok.py la da' a Buffer. Se rifarla lo dice il suo registro: tiktok_dubbio()
+    "tiktok_annulla": ("Annulla TikTok", 0, 0, False),  # lo toglie dalla coda di Buffer, prima che esca
+    "tiktok_sblocca": ("Segna com'è su TikTok", 0, 0, False),      # dopo un invio dall'esito ignoto, chi ha guardato dice se c'e' o no
+    "instagram": ("Manda su Instagram", 0, 0, False),   # come TikTok, con app/instagram.py: Reel, la stessa copia pulita e la stessa chiave di Buffer
+    "instagram_annulla": ("Annulla Instagram", 0, 0, False),
+    "instagram_sblocca": ("Segna com'è su Instagram", 0, 0, False),
     "ferma": ("Ferma", 0, 0, False),                    # ferma «Fai tutto»
     "elimina": ("Elimina", 0, 0, False),                # nel cestino, solo se mai pubblicato: cestino.py
     "rimetti": ("Rimetti", 0, 0, False),
     "svuota": ("Elimina per sempre", 0, 0, False),
 }
-FERMABILI = ("pubblica", "programma", "telegram", "sostituisci")
+FERMABILI = ("pubblica", "programma", "telegram", "sostituisci", "tiktok", "instagram")
+RETI = {"tiktok": "TikTok", "instagram": "Instagram"}   # dove si arriva con Buffer
+SU = {r: (r, f"{r}_annulla", f"{r}_sblocca") for r in RETI}
+SU_BUFFER = tuple(a for x in SU.values() for a in x)
+ANCHE = ("telegram", "tiktok", "instagram")                           # dove altro va un video con lo stesso «Pubblica»: seguito.py
 MODI = ("privato", "cancella")                           # «Sostituisci»: cosa si fa del video vecchio
 DA_SOLO = ("voce", "immagini", "monta", "carica")        # i passi di «Fai tutto», in ordine
-URGENTI = {"via", "privato", "togli", "annulla", "ferma"}                    # passano davanti alla fila, e non aspettano le azioni lunghe
-CONFERMA = URGENTI - {"annulla", "ferma"} | {"pubblica", "programma", "telegram", "elimina", "svuota", "sostituisci"}
+URGENTI = {"via", "privato", "togli", "annulla", "ferma", "tiktok_annulla", "tiktok_sblocca", "instagram_annulla", "instagram_sblocca"}                    # passano davanti alla fila, e non aspettano le azioni lunghe
+CONFERMA = {"via", "privato", "togli", "pubblica", "programma", "telegram", "elimina", "svuota", "sostituisci", "tiktok", "instagram"}
 DAL_CESTINO = ("rimetti", "svuota")                      # comandano un cassetto del cestino, non un video dell'elenco
 CESTINO, GIORNI, BUTTATO = ".cestino", 30, re.compile(r"([a-z0-9][a-z0-9_-]{0,60})\.(\d{10})")
 FRESCO = 120                                             # YouTube per un po' puo' ridare lo stato di prima: le letture cosi' vicine non contano
 # Letture di tutto il canale, senza un video: stessa forma di AZIONI. Non cambiano niente su YouTube
-LETTURE = {"stati": ("Aggiorna stati", 2, 0, False), "statistiche": ("Aggiorna i numeri", 7, 0, False), "consigli": ("Aggiorna i consigli", 6, 0, False)}
+LETTURE = {"stati": ("Aggiorna stati", 2, 0, False), "statistiche": ("Aggiorna i numeri", 7, 0, False), "consigli": ("Aggiorna i consigli", 6, 0, False),
+           "tiktok_numeri": ("Aggiorna i numeri di TikTok", 0, 0, False)}
 OGNI = 15 * 60                                           # ogni quanto l'operaio rilegge gli stati (1 punto ogni 50 video)
-RIPETI = {"stati": 60, "statistiche": 15 * 60, "consigli": 3600}           # prima di cosi' a mano non si rilegge: non cambierebbe niente
+RIPETI = {"stati": 60, "statistiche": 15 * 60, "consigli": 3600, "tiktok_numeri": 3600}           # prima di cosi' a mano non si rilegge: non cambierebbe niente
 PUNTI_GIORNO, CARICAMENTI_GIORNO = 10000, 100
 
 # Collegamenti e testi: fila a parte, non aspetta i montaggi. azione -> (nome per chi legge, serve l'id di un collegamento)
 RICHIESTE_AI, ESITI_AI = RICHIESTE / "ai", ESITI / "ai"
 AZIONI_AI = {"aggiungi": ("Collega", False), "modifica": ("Cambia", True), "scollega": ("Togli", True), "prova": ("Prova", True), "modelli": ("Leggi i modelli", True),
-             "scrivi": ("Scrivi", False), "salva": ("Salva il progetto", False), "fonte": ("Fonte di immagini", False)}
+             "canale_tiktok": ("Scegli il canale TikTok", False), "canale_instagram": ("Scegli il canale Instagram", False),
+             "scrivi": ("Scrivi", False), "salva": ("Salva il progetto", False), "fonte": ("Fonte di immagini", False), "butta": ("Elimina il report", False), "temi": ("Temi", False), "segnala": ("Segnala un problema", False)}
 IDCHIAVE = re.compile(r"[0-9a-f]{8}|ollama|claude-piano|gemini-piano|codex-piano|locale-[0-9a-f]{8}")      # come app/ai.py
 # --- la libreria della musica: la pagina lascia i file in coda/musica/, li apre solo il montatore (musicista.py)
 MUSICA, ARRIVI = Path(os.environ.get("MUSICA", "/musica")), CODA / "musica"
@@ -60,6 +75,8 @@ MATERIALE, FOTO_PESO = CODA / "materiale", 90 << 20
 FOTO_SECONDI, FOTO_CLIP = 600, 60                        # quanto puo' durare un video caricato, e quanti secondi se ne tengono
 HEIC = (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis")      # il nostro ffmpeg delle foto dell'iPhone apre solo un pezzetto
 PESO_AI = 400_000                                        # byte di una richiesta: ci sta il copione piu' lungo
+RAPPORTI = ESITI / "consigli"                            # i report di «Consigli»: li scrive e li toglie solo l'operaio
+RAPPORTO_DURA, RAPPORTI_TENUTI = 30 * 86400, 40          # citano numeri di YouTube, anche di canali altrui: come uscite/consigli.json, 30 giorni
 
 
 # --- l'unico filtro per quello che finisce in registri, file ed esiti: segreti e dati di casa via PRIMA di tagliare
@@ -82,6 +99,11 @@ def oscura(x):
     for r in SEGRETI:
         x = r.sub("[tolto]", x)
     return x
+
+
+def chiave_buffer(voci):
+    """L'id del collegamento a Buffer che si usa: l'ultimo aggiunto, come fa app/tiktok.py."""
+    return (max((v for v in voci if v["servizio"] == "buffer"), key=lambda v: v.get("creata") or 0, default=None) or {}).get("id")
 
 
 def pulisci(x, massimo=200):
@@ -236,6 +258,8 @@ def _progetto(n):
     # vuote: gia' cercate, e resta solo la grafica. Una mai cercata conta solo se il video e' gia' montato cosi'
     e["vuote"] = [(i, x) for i, x in e["scene_foto"] if scelte.get(i, {}).get("tipo") == "grafica" or i not in scelte and scelte and montato or i in e["rotte"]]
     e["da_rifare"] = bool(c and montato and e["scene_foto"] and _piu_nuovo(PROGETTI / n / "immagini/fonti.json", e["video"]))      # riempite dopo il caricamento: online c'e' ancora la versione di prima
+    e["diverse"] = e["da_rifare"] and tenute(n)          # il proprietario ha detto che gli va bene cosi'
+    e["da_rifare"] = e["da_rifare"] and not e["diverse"]
     e["con_vuote"] = bool(e["vuote"] or e["da_rifare"])
     e["da_confermare"] = [i for i, _ in e["scene_foto"] if scelte.get(i, {}).get("confermare") is True and i not in e["rotte"]]      # messe a mano, poi il testo e' cambiato
     e["con_foto"], e["da_guardare"] = len(vere), sum(v.get("controllata") is not True and v.get("fonte") != "mio" for v in vere)      # da_guardare: l'AI non le ha viste, tocca a chi pubblica
@@ -359,7 +383,8 @@ def cestino():
 def pubblicato(voci, chiave):
     """Fra le azioni segnate c'e' una pubblicazione, o un tentativo dall'esito ignoto."""
     # «Programma» riuscita non e' una pubblicazione: la data si puo' togliere, e finche' c'e' lo dice blocco()
-    return any(v["oggetto"] == chiave and v["azione"] in FERMABILI and v["stato"] in (("incerto",) if v["azione"] == "programma" else ("fatto", "avvisi", "incerto", "meta")) for v in voci)
+    # nemmeno TikTok: se e' in coda, uscito o incerto lo dice il suo registro, e lo guarda blocco()
+    return any(v["oggetto"] == chiave and v["azione"] in FERMABILI and v["azione"] not in RETI and v["stato"] in (("incerto",) if v["azione"] == "programma" else ("fatto", "avvisi", "incerto", "meta")) for v in voci)
 
 
 def prossimo(e):
@@ -513,7 +538,10 @@ def elementi():
         if os.path.lexists(PROGETTI / n / "video.json"):
             r[n] = _progetto(n)
     letti, veri = stati_veri()
+    fatti = {x: tiktok_fatti(x) for x in RETI}
     for e in r.values():
+        for x in RETI:
+            e[x] = _tiktok(fatti[x], e["nome"], x) if e["tipo"] == "progetto" else None
         # vale la lettura, ma mai una piu' vecchia (o quasi) di «Metti privato» e «Pubblica»; e mai riaprire «Pubblica» per un file scritto dopo
         v = veri.get(e["id"]) if letti > max(e["stato_ora"], e["sparito"]) + FRESCO else None
         if v and (e["stato"] == "privato" or e["stato"] == "pubblico" and letti > e["pubblico_da"] + FRESCO):
@@ -523,6 +551,237 @@ def elementi():
         # numero del messaggio = uscito; null = invio partito, esito ignoto (app/tg.py)
         e["telegram"] = None if tg is None or e["id"] in tg and tg[e["id"]] is None else e["id"] in tg
     return r
+
+
+# --- TikTok: uscite/tiktok_fatti.json, che scrive app/tiktok.py. Come per gli altri file di uscite/ non ci si fida della forma
+CANALE_TIKTOK = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,79}")
+LINK = {"tiktok": re.compile(r"https://(?:www\.|vm\.)?tiktok\.com/[\w@./?=&%-]{1,300}"), "instagram": re.compile(r"https://(?:www\.)?instagram\.com/[\w./?=&%-]{1,300}")}
+IN_BALLO = ("invio", "programmato", "in_corso")          # non e' ancora detta l'ultima parola: l'operaio va a guardare da solo
+
+
+def istante(x):
+    try:
+        return datetime.fromisoformat(x.replace("Z", "+00:00")).timestamp() if isinstance(x, str) and len(x) < 40 else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def tiktok_fatti(rete="tiktok"):
+    """Il registro di una rete di Buffer. {progetto: voce}; None se c'e' ma non si legge: allora non si manda e non si elimina."""
+    try:
+        d = leggi_json(USCITE / f"{rete}_fatti.json", 4 << 20) or {}
+    except Rotto:
+        return None
+    return d if all(isinstance(v, dict) and v.get("stato") in ("carico", "annullato", "pubblicato", "errore", *IN_BALLO) for v in d.values()) else None
+
+
+def _tiktok(tutti, n, rete="tiktok"):
+    """Com'e' andata su TikTok, pronta da mostrare; None = mai mandato."""
+    if tutti is None:
+        return {"stato": "rotto", "quando": None, "link": "", "testo": "", "canale": "", "storto": False, "ora": 0}
+    v, segno = tutti.get(n), os.path.lexists(USCITE / n / f"{rete}_mandato.json")
+    if not v:
+        return {"stato": "perso", "quando": None, "link": "", "testo": "", "canale": "", "storto": False, "ora": 0} if segno else None
+    if v["stato"] in ("pubblicato", "errore") and v.get("giro") and not segno:
+        return None                                      # e' di un progetto di prima con lo stesso nome: app/tiktok.py ricontrolla il video
+    parole = lambda k, quante: accenti(pulisci(v[k], quante)) if isinstance(v.get(k), str) else ""
+    l = v.get("link")
+    return {"stato": v["stato"], "quando": istante(v.get("quando")), "link": l if isinstance(l, str) and LINK[rete].fullmatch(l) else "", "testo": parole("testo", 500), "canale": parole("canale", 60),
+            "storto": v.get("storto") is True, "ora": v["ora"] if type(v.get("ora")) is int else 0}
+
+
+def tiktok_dubbio(e, rete="tiktok"):
+    """L'ultima volta non e' andata bene: si rimanda solo dopo aver guardato sulla rete."""
+    v = e.get(rete) or {}
+    return v.get("stato") == "errore" or v.get("stato") == "carico" and v["storto"]
+
+
+# ---- perche' un'azione non e' riuscita, dalle righe tecniche dei comandi: vale la prima che si trova
+MOTIVI_TELEGRAM = [
+    (r"failed to get HTTP URL content|wrong file identifier|wrong type of the web page|WEBPAGE_", "Telegram non è riuscito a scaricare la copertina da YouTube. Non è partito niente: riprova fra qualche minuto."),
+    (r"Too Many Requests|retry after|: 429\b", "Telegram dice che le richieste sono troppe. Non è partito niente: riprova fra qualche minuto."),
+    (r"not enough rights|CHAT_ADMIN_REQUIRED|CHAT_WRITE_FORBIDDEN|not a member|bot was kicked|: 403\b", "Il bot non ha il permesso di farlo nel canale. Si dà dalle impostazioni del canale Telegram, fra gli amministratori; poi riprova."),
+    (r"chat not found", "Telegram non trova il canale: va controllato il canale scelto."),
+    (r"Unauthorized|: 401\b", "Telegram rifiuta il bot: il suo codice è sbagliato o è stato annullato. Si ricollega nella pagina Collegamenti."),
+    (r"(caption|message) is too long", "Il testo del post è troppo lungo per Telegram: accorcia il titolo o la descrizione del video."),
+]
+MOTIVI = [
+    (r"uploadLimitExceeded", "YouTube dice che per oggi sono stati caricati troppi video: riprova domani."),
+    (r"invalid(Title|Description|Tags|VideoMetadata)", "YouTube non accetta il titolo, la descrizione o le etichette: correggili in «Scrivi» e riprova."),
+    (r"quota", "I punti di YouTube di oggi sono finiti. Si riprova domani dopo le 9."),
+    (r"invalid_grant|RefreshError|HttpError 401", "Il permesso di YouTube è scaduto. Il canale va ricollegato dal PC: i passi sono nella pagina Aiuto."),
+    (r"HttpError 403", "YouTube dice che per questa azione il permesso non basta. Guarda in YouTube Studio; se serve, il canale va ricollegato dal PC."),
+    (r"HttpError 5\d\d|backendError", "YouTube ha un guasto momentaneo: riprova più tardi."),
+    (r"ConnectionError|ConnectionReset|TimeoutError|gaierror|URLError|ServerNotFoundError|SSLError", "Non si riesce a raggiungere {chi}: controlla che il PC sia collegato a internet e riprova."),
+    (r"No space left|MemoryError", "Sul PC manca spazio o memoria: libera spazio e riprova."),
+]
+
+
+def perche(azione, righe):
+    """In parole semplici; "" se le righe non dicono niente di utile. Mai indirizzi ne' chiavi."""
+    tutto = "\n".join(str(r) for r in righe or [])
+    tele = re.findall(r"^Telegram rifiuta \w+: (.*)$", tutto, re.M)
+    for modello, testo in (MOTIVI_TELEGRAM if tele else []):
+        if re.search(modello, tele[-1], re.I):
+            return testo
+    if tele:
+        detto = pulisci(re.sub(r"\w+://\S+", "[indirizzo]", re.sub(r"^\d{3} (Bad Request: )?", "", tele[-1])), 200).rstrip(" .")
+        return "Telegram ha rifiutato: non è partito niente." + (f" Scrive: «{detto}»." if detto else "")
+    chi = "Telegram" if azione in ("telegram", "togli") or "Telegram" in tutto else "Buffer" if azione.startswith(tuple(RETI)) else "YouTube"
+    for modello, testo in MOTIVI:
+        if re.search(modello, tutto):
+            return testo.format(chi=chi)
+    # la frase scritta dal programma per chi legge; non il nome di un guasto, che non dice niente
+    u = next((r[8:].strip() for r in reversed(tutto.split("\n")) if r.startswith("ERRORE: ")), "")
+    if not u or re.match(r"\w*(Error|Exception)\b|\w+$", u):
+        return ""
+    u = accenti(pulisci(re.sub(r"\w+://\S+", "[indirizzo]", u), 300)).rstrip(" .")
+    return u[:1].upper() + u[1:] + "."
+
+
+SENZA_MOTIVO = "Il programma non ha scritto il motivo. Riprova fra poco; se si ripete, il PC va guardato."
+MUTI_ESITI = ("Non riuscito.", "Telegram ha detto no.", "YouTube ha detto no.")      # le voci scritte prima, senza motivo
+
+
+def testo_esito(v):
+    """Il testo di un'azione finita. Per quelle rimaste mute nel registro, il motivo si ricava adesso dalle righe."""
+    x = v.get("testo") or ""
+    return perche(v.get("azione") or "", v.get("righe")) or SENZA_MOTIVO if v.get("stato") == "errore" and x in MUTI_ESITI else x
+
+
+def accenti(x):
+    """I comandi del terminale scrivono «e'», «piu'», «perche'»: in pagina si scrive bene. «po'» resta com'e'."""
+    x = re.sub(r"(ch|\b[nN]|\bs)e'(?![\w'])", r"\1é", re.sub(r"\bE'(?![\w'])", "È", x))
+    return re.sub(r"\b(?!po')(\w*)([aeiou])'(?![\w'])", lambda m: m[1] + "àèìòù"["aeiou".index(m[2])], x)
+
+
+def cambiato_il(n):
+    """L'ultima modifica a testo o immagini del progetto."""
+    return max((f.stat().st_mtime for f in (PROGETTI / n / "video.json", PROGETTI / n / "immagini/fonti.json") if f.is_file()), default=0)
+
+
+def tenute(n):
+    """Il proprietario tiene versioni diverse (uscite/<n>/versioni.json, scritto da operaio.py). Vale fino alla modifica successiva. Stessa regola in app/tiktok_copia.py."""
+    try:
+        d = leggi_json(USCITE / n / "versioni.json")
+        return isinstance(d, dict) and type(d.get("fino")) in (int, float) and cambiato_il(n) <= d["fino"]
+    except (Rotto, OSError):
+        return False
+
+
+def anteprima_tiktok(e, rete="tiktok"):
+    """Cosa partirebbe: {testo, tolte, logo, no}. Stesse regole di app/tiktok_copia.py e app/tiktok.py, senza fare niente; `no` = perche' non si puo'."""
+    r, n = {"testo": "", "tolte": [], "logo": False, "no": None}, e["nome"]
+    out = USCITE / n
+    try:
+        d, s = leggi_json(PROGETTI / n / "video.json") or {}, leggi_json(out / "scheda.json") or {}
+        scene = [x for x in d["scene"] if isinstance(x, dict)]
+        if not e["video"]:
+            return r | {"no": "Il file del video non è più sul PC."}
+        _, r["tolte"] = tiktok_testo.inviti(scene)
+        r["restano"] = [i for i, x in enumerate(scene, 1) if i not in r["tolte"] and tiktok_testo.invita(x)]
+        if tiktok_testo.INVITO.search(_testo(d, "titolo")):
+            return r | {"no": f"Nel titolo c'è un invito a iscriversi: su {RETI[rete]} non ci va."}
+        fatto = e["video"].stat().st_mtime
+        r["nuova"] = cambiato_il(n) > fatto
+        if r["nuova"] and not tenute(n):
+            return r | {"no": "Testo o immagini sono cambiati dopo il montaggio: la copia per " + RETI[rete] + " non sarebbe più lo stesso video."}
+        c = PROGETTI / "canale"
+        r["logo"] = d.get("logo", True) is not False and ((c / "logo_short.png").exists() or c.exists() and c.stat().st_mtime > fatto)
+        r["testo"] = tiktok_testo.testo({"blocchi": descrizioni.parti(descrizioni.leggi(), rete, (n, e["id"])), "rete": RETI[rete],
+                                         "titolo": _testo(s, "titolo"), "descrizione": _testo(s, "descrizione"), "tag": [x for x in s.get("tag") or [] if isinstance(x, str)] if isinstance(s.get("tag"), list) else [],
+                                         "lingua": s["lingua"] if isinstance(s.get("lingua"), str) else None})
+    except (tiktok_testo.Storto, descrizioni.Storto) as x:
+        x = accenti(str(x))
+        r["no"] = x[:1].upper() + x[1:] + "."
+    except (Rotto, OSError, KeyError, TypeError, AttributeError):
+        r["no"] = f"I file di questo video non si leggono bene: la copia per {RETI[rete]} non si può preparare."
+    return r
+
+
+def copia_tiktok_pronta(e):
+    """La copia che app/tiktok_copia.py ha gia' preparato per il video di adesso. Si guardano date e peso, non il contenuto: quello lo ricontrolla app/tiktok.py prima di mandare."""
+    out = USCITE / e["nome"]
+    try:
+        d = leggi_json(out / "tiktok_copia.json")
+        if not isinstance(d, dict) or d.get("file") not in ("video.mp4", "tiktok.mp4"):
+            return False
+        vero, f = (out / "video.mp4").stat(), (out / d["file"]).stat()
+        dopo = cambiato_il(e["nome"])
+        if dopo > vero.st_mtime and d["file"] == "video.mp4":
+            return False                                 # cambiato dopo il montaggio: il video di prima non e' la copia
+        return f.st_size == d.get("peso") and (out / "tiktok_copia.json").stat().st_mtime >= max(vero.st_mtime, dopo)
+    except (Rotto, OSError):
+        return False
+
+
+def buffer_limiti(chiave):
+    """({finestra: {r, t, q, ora}}, fino a quando Buffer ha detto di aspettare): quello che app/tiktok.py ha letto con la chiave di adesso."""
+    try:
+        d = leggi_json(USCITE / "buffer_limiti.json")
+    except Rotto:
+        d = None
+    if not isinstance(d, dict) or d.get("chiave") != chiave or not isinstance(d.get("finestre"), dict):
+        return {}, 0
+    intero = lambda v: type(v) is int and 0 <= v < 10**11
+    return ({k: x for k, x in d["finestre"].items() if isinstance(x, dict) and all(intero(x.get(c)) for c in ("r", "t", "q", "ora"))},
+            d["attesa"] if intero(d.get("attesa")) else 0)
+
+
+def tiktok_usciti(tutti, giorni=None):
+    """{post: (progetto, voce, quando)} dei video mandati da qui e usciti; con `giorni`, solo i recenti."""
+    r, limite = {}, time.time() - (giorni or 0) * 86400
+    for nome, v in (tutti or {}).items():
+        quando = istante(v.get("quando")) or v.get("ora")
+        if v["stato"] == "pubblicato" and isinstance(v.get("post"), str) and v["post"] and type(quando) in (int, float) and (not giorni or quando >= limite):
+            r[v["post"]] = (nome, v, quando)
+    return r
+
+
+def _blocco_tiktok(azione, e, data, rete="tiktok"):
+    v, nome = e.get(rete) or {}, RETI[rete]
+    s = v.get("stato")
+    if azione == f"{rete}_annulla":
+        return None if s == "programmato" or s == "invio" and v["quando"] else f"Non è nella coda di {nome}: niente da annullare."
+    if azione == f"{rete}_sblocca":
+        return None if s == "invio" else f"Su {nome} non c'è niente in sospeso."
+    if not e["verticale"]:
+        return f"Su {nome} vanno solo gli Short."
+    if type(e["secondi"]) in (int, float) and not tiktok_testo.SECONDI[0] <= e["secondi"] <= tiktok_testo.SECONDI[1] + .5:
+        return f"Su {nome} vanno solo gli Short da 3 secondi a 3 minuti."
+    if s in FERMO[rete]:
+        return FERMO[rete][s]
+    if not e["id"]:
+        return "Prima va caricato su YouTube."
+    if e.get("vero", e["stato"]) != "pubblico":          # privato: solo insieme a un'uscita gia' programmata, e alla stessa ora
+        esce = istante(programmati().get(e["id"]))
+        if not esce or e.get("vero", e["stato"]) != "privato" or data is not None and istante(data) != esce:
+            return "Prima va reso pubblico."
+    return None
+
+
+def _fermo(rete):
+    return {"programmato": f"È già in coda per {RETI[rete]}.", "in_corso": f"Buffer lo sta già mandando su {RETI[rete]}.", "pubblicato": f"È già su {RETI[rete]}.",
+                    "invio": f"Non si sa se l'ultimo invio a {RETI[rete]} è uscito: prima va detto se c'è o no, alla voce {RETI[rete]}.",
+                    "rotto": f"Il registro di {RETI[rete]} (uscite/{rete}_fatti.json) non si legge: va guardato dal PC. Non va cancellato.",
+                    "perso": f"Risulta già mandato su {RETI[rete]}, ma il registro non lo ricorda: va guardato dal PC."}
+
+
+def _tiene(rete):
+    return {"programmato": f"È in coda per {RETI[rete]}: prima annullalo.", "in_corso": f"Sta uscendo su {RETI[rete]}: non si elimina.",
+                    "pubblicato": f"È su {RETI[rete]}: i video pubblicati da qui non si eliminano.", "invio": f"Non si sa se è uscito su {RETI[rete]}: prima va detto se c'è o no.", "rotto": _fermo(rete)["rotto"], "perso": _fermo(rete)["perso"]}
+
+
+FERMO, TIENE = {x: _fermo(x) for x in RETI}, {x: _tiene(x) for x in RETI}
+
+
+def seguiti():
+    """Dove deve ancora andare un video dopo «Pubblica» o «Programma»: lo scrive solo l'operaio (seguito.py). Se non si legge, niente."""
+    try:
+        d = (leggi_json(ESITI / "seguiti.json") or {}).get("seguiti")
+    except Rotto:
+        d = None
+    return {k: c for k, c in d.items() if isinstance(c, dict) and isinstance(c.get("anche"), list)} if isinstance(d, dict) else {}
 
 
 def ultimo_incerto(registro, azione, chiave):
@@ -557,8 +816,17 @@ def _nomi(d):
         return []
 
 
-def blocco(azione, e):
-    """Perche' l'azione adesso non si puo' fare, in parole semplici. None = si puo'."""
+def tiktok_no(rete="tiktok"):
+    """{progetto: a che punto e'}: i video che il proprietario ha tolto, e che vanno tolti anche dalla coda di TikTok (seguito.py)."""
+    try:
+        d = (leggi_json(ESITI / "seguiti.json") or {}).get("no" if rete == "tiktok" else f"no_{rete}")
+    except Rotto:
+        d = None
+    return {k: c for k, c in d.items() if isinstance(c, dict) and all(type(c.get(x)) in (int, float) for x in ("giri", "dopo"))} if isinstance(d, dict) else {}
+
+
+def blocco(azione, e, data=None):
+    """Perche' l'azione adesso non si puo' fare, in parole semplici. None = si puo'. `data`: solo per TikTok, l'ora chiesta."""
     if azione not in AZIONI:
         return "Azione sconosciuta."
     if azione in ("annulla", "ferma"):
@@ -570,10 +838,15 @@ def blocco(azione, e):
         return f"C'è già un progetto «{e['nome']}»: elimina quello, poi rimetti questo." if occupato else None
     if azione in DAL_CESTINO:
         return "Non è nel cestino."
+    if rete := next((x for x in RETI if azione in SU[x]), None):
+        return (e["problema"] if azione == rete else None) or _blocco_tiktok(azione, e, data, rete)
     if e["problema"]:
         return e["problema"]
     s = e["stato"]
     if azione == "elimina":
+        for rete in RETI:
+            if (x := (e.get(rete) or {}).get("stato")) in TIENE[rete]:
+                return TIENE[rete][x]
         if e["nome"] == "canale" or any(x.endswith(".stato.json") for x in _nomi(USCITE / e["nome"])):
             return "In questa cartella ci sono anche altre cose del canale: da qui non si elimina."
         if e["id"] in programmati():
@@ -581,6 +854,8 @@ def blocco(azione, e):
         return PUBBLICATO if e["uscito"] or e.get("vero", s) in ("pubblico", "youtube") or e["id"] and e["telegram"] is not False else None
     if s == "sparito" and azione != "togli" and not (azione == "via" and e["telegram"]):
         return "Su YouTube questo video non c'è più."
+    if azione == "tieni":
+        return None if e["da_rifare"] else "Non c'è più niente da segnare: guarda com'è adesso il video."
     if azione == "immagini":
         return (None if e["id"] and e["vuote"] else "È già su YouTube: cambiare qui le immagini non cambierebbe il video online." if e["id"] else None if e["sfondi"] else
                 "Questo progetto ha immagini o uno stile suoi, o nessuna scena adatta: qui non si cercano.")
@@ -617,10 +892,11 @@ def presto(azione, voci, adesso=None):
     """Perche' una lettura non riparte ancora, o None."""
     adesso = adesso or time.time()
     u = next((v for v in reversed(voci) if v["azione"] == azione and v["stato"] in ("in_corso", "fatto")), None)
+    da = "Buffer" if azione == "tiktok_numeri" else "YouTube"
     if u and u["stato"] == "in_corso":
-        return "Sto già leggendo da YouTube."
+        return f"Sto già leggendo da {da}."
     if u and 0 <= adesso - (u["fine"] or 0) < RIPETI[azione]:
-        return f"Letti da YouTube meno di {'un minuto' if RIPETI[azione] == 60 else f'{RIPETI[azione] // 60} minuti'} fa: aspetta un momento."
+        return f"Letti da {da} meno di {'un minuto' if RIPETI[azione] == 60 else f'{RIPETI[azione] // 60} minuti'} fa: aspetta un momento."
     if azione == "consigli":                             # quelli fatti da soli non stanno nel registro, e ogni giro costa ricerche e una richiesta all'AI
         try:
             d = leggi_json(USCITE / "consigli.json", 1 << 20) or {}
@@ -637,13 +913,12 @@ def bottoni_telegram(id_, descrizione):
     return [("Guarda su YouTube", f"https://youtu.be/{id_}" if id_ else None)] + ([("Guarda la playlist", playlist.group())] if playlist else [])
 
 
-def post_telegram(titolo, descrizione):
-    """Come lo compone app/tg.py."""
-    righe = [r for r in descrizione.splitlines() if r.strip() and not r.startswith("#")][:2]
-    tag = " ".join(re.findall(r"(?<!\S)#\w+", descrizione))
-    coda = "\n\n" + tag[:200] if tag else ""
-    testo = (titolo + "\n\n" + "\n".join(righe))[:800].encode("utf-16-le")[:2048 - len(coda.encode("utf-16-le"))]
-    return testo.decode("utf-16-le", "ignore") + coda
+def post_telegram(titolo, descrizione, chiavi=()):
+    """Come lo compone app/tg.py, coi blocchi di «Descrizioni» scelti per Telegram. `descrizione` senza quelli di YouTube."""
+    try:
+        return descrizioni.post_telegram(titolo, descrizione, *descrizioni.parti(descrizioni.leggi(), "telegram", chiavi))
+    except descrizioni.Storto as x:
+        return f"Così non parte: {x}."
 
 
 def brani():

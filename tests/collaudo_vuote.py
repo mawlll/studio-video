@@ -209,6 +209,7 @@ def pagina():
     ok("due strade per ogni scena, e una per tutte", q.count(">Riempi automaticamente</button>") == 2 and q.count("Riempi manualmente<input") == 2 and q.count("Riempi automaticamente tutte e 2</button>") == 1); ok("il motivo c'e', senza HTML suo", "&lt;b&gt;non ha risposto" in q and "<b>non ha" not in q)
     ok("in Progetti: il segno", "Scena vuota</span>" in vai("/progetti")); ok("script della pagina giusta, col nonce", 'src="/s/materiale.js"' in x and "materiale.js" not in vai("/aiuto"))
     fa = lambda **m: (s.libera(), s.web._vista.update(ora=-99), s.chiedi("/azione", {"gettone": g, "azione": "immagini", "oggetto": "tavola"} | m, b=b))[2]
+    fj = t / "progetti/tavola/immagini/fonti.json"; c_era = fj.read_bytes() if fj.exists() else None; fj.parent.mkdir(exist_ok=True); fj.write_text('{"scene": {}}'); os.utime(fj, (1000, 1000)); f1 = s.web.quadro()["firma"]; os.utime(fj, (2000, 2000)); f2 = s.web.quadro()["firma"]; ok("una scena salvata cambia la firma: la pagina aperta rifa' le immagini", f1 != f2 and f2 == s.web.quadro()["firma"]); fj.write_bytes(c_era) if c_era else fj.unlink()
     r = fa(scena="2"); ok(f"riempi la 2: in fila solo lei {coda()}", r[0] == 303 and [(y["azione"], y.get("scena")) for y in coda()] == [("immagini", 2)])
     x = vai(); ok("mentre cerca: lei aspetta, l'altra si puo' riempire", "Sto cercando" in x and x.count(">Riempi automaticamente</button>") == 1); ok("anche la 4, senza aspettare la 2", fa(scena="4")[0] == 303 and len(coda()) == 2); ok("due volte la stessa: no", fa(scena="4")[0] == 409); svuota()
     r = fa(vuote="tutte"); x = vai(); ok("mentre le cerca tutte: lo dice, senza allarme", "2 scene sono ancora vuote: sto cercando" in x and "Attenzione" not in x); ok("tutte: una richiesta sola, solo le vuote", r[0] == 303 and [(y.get("scena"), y.get("vuote")) for y in coda()] == [(None, True)]); svuota()
@@ -264,6 +265,10 @@ def pagina():
     (u / "caricato.json").write_text(json.dumps({"id": "CCCCCCCCCC1", "stato": "private", "fatti": ["miniatura", "sottotitoli"]})); x = vai(); ok("gia' su YouTube e vuota: si riempie, e si dice che online non cambia", "riempire qui non cambia il video online" in x and x.count(">Riempi automaticamente</button>") == 1 and x.count("Riempi manualmente<") == 1 and "Cambia</button>" not in x)
     r = fa(azione="pubblica"); ok("pubblica: la casella", "Va bene così, anche con la scena vuota" in r[2]); ok("le piene online non si toccano", fa(scena="1")[0] in (404, 409) and carica(**{"x-scena": "1"})[0] == 409); r = fa(scena="2"); ok("la vuota si'", r[0] == 303 and coda()[0]["scena"] == 2); svuota()
     os.utime(u / "video.mp4", (time.time() - 60,) * 2); metti({i: F(i) for i in (1, 2, 3, 4)}); x = vai(); ok("riempita dopo il caricamento: dice come rifarlo, da solo no", "Il video su YouTube è ancora quello di prima" in x and "Rifare questo video" in x and "Sostituisci" in x and not coda())
+    ok("col bottone per tenere versioni diverse", 'value="tieni"' in x and "tengo versioni diverse" in x)
+    r = fa(azione="tieni"); ok(f"tocco: in fila per l'operaio {coda()}", r[0] == 303 and [y["azione"] for y in coda()] == ["tieni"]); ok("con la richiesta in fila il bottone sparisce", 'value="tieni"' not in vai()); svuota()
+    (u / "versioni.json").write_text(json.dumps({"fino": time.time() + 5})); x = vai(); ok("tenute: niente allarme, resta detto cosa c'e' online", "ancora quello di prima" not in x and "Tieni versioni diverse" in x and 'value="tieni"' not in x)
+    ok("dopo: niente da segnare", fa(azione="tieni")[0] == 409)
     ok("nessun errore nei registri", "Traceback" not in s.schermo.getvalue()); esito()
 
 

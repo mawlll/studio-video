@@ -47,4 +47,5 @@ services:
       - ./progetti:/progetti:ro
       - ./uscite:/uscite
       - ./segreti:/segreti
+      - ./coda/richieste/descrizioni:/coda/richieste/descrizioni:ro      # solo i blocchi di «Descrizioni», per «carica» e «tg.py» dal PC
       - ./segreti_collegamenti:/segreti_collegamenti:ro      # il bot messo dalla pagina, per tg.py

@@ -95,8 +95,10 @@ def licenza(nome, indirizzo=""):
     return f"CC BY {m[1]}" + (f" {m[2].upper()}" if m[2] else ""), f"https://creativecommons.org/licenses/by/{m[1]}/" + (f"{m[2]}/" if m[2] else ""), True
 
 
-SERVIZI = {"pixabay": ("Pixabay", "https://pixabay.com"), "pexels": ("Pexels", "https://www.pexels.com"), "coverr": ("Coverr", "https://coverr.co")}
-LIBERE = {"commons": "Wikimedia Commons", "openverse": "Openverse"}
+SERVIZI = {"pixabay": ("Pixabay", "https://pixabay.com"), "pexels": ("Pexels", "https://www.pexels.com"), "coverr": ("Coverr", "https://coverr.co"),
+           "cloudflare": ("Cloudflare Workers AI", "https://developers.cloudflare.com/workers-ai/")}      # cloudflare non si cerca: genera
+LIBERE = {"commons": "Wikimedia Commons", "openverse": "Openverse", "met": "The Metropolitan Museum of Art", "cleveland": "Cleveland Museum of Art",
+          "aic": "Art Institute of Chicago", "nasa": "NASA Images"}
 FONTI = {k: v[0] for k, v in SERVIZI.items()} | LIBERE
 MIO = "mio"                                              # caricata dalla pagina da chi fa il video: non si giudica, non si cancella, niente crediti di altri
 
@@ -123,6 +125,10 @@ def crediti(usate, lingua="it"):
         if f in ci:
             nomi = [n for n in dict.fromkeys(riga(v.get("autore"), 40) for v in usate if v["fonte"] == f) if n]
             r.append(f"{'Immagini e clip da' if it else 'Images and clips from'} {SERVIZI[f][0]} ({SERVIZI[f][1]})" + (f": {', '.join(nomi)}" if nomi else ""))
+    if "nasa" in ci:                                     # la NASA chiede di essere indicata come fonte; il suo logo non si usa
+        r.append(f"{'Immagini e video' if it else 'Images and video'}: NASA (https://images.nasa.gov)")
+    if "cloudflare" in ci:
+        r.append("Alcune immagini sono generate con AI (FLUX.1 schnell)." if it else "Some images are AI generated (FLUX.1 schnell).")
     r = [riga(x, 600) for x in dict.fromkeys(r)]
     return ("Immagini:\n" if it else "Images:\n") + "\n".join(r) if r else ""
 

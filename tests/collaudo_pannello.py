@@ -1,5 +1,5 @@
 """Dashboard, dal PC:  python tests/collaudo_pannello.py  (circa sei minuti; servono le immagini youtube-pannello e youtube-studio).
-Lancia insieme otto parti in container senza segreti e (salvo «vicini», che accende il compose vero su una copia finta) senza rete; YouTube, Telegram e comandi sono finti.
+Lancia insieme undici parti in container senza segreti e (salvo «vicini», che accende il compose vero su una copia finta) senza rete; YouTube, Telegram e comandi sono finti.
 FOTO=<cartella> salva le immagini delle pagine; PANNELLO=<cartella> e COMPOSE=<file> provano un'altra copia; PARTI="rete operaio" solo quelle;
 PANNELLO_IMG=<immagine> (o PAGINA) e STUDIO=<immagine> al posto di youtube-pannello:latest e youtube-studio:latest."""
 import base64, hashlib, hmac, http.client, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
@@ -99,7 +99,7 @@ U = Path(os.environ["USCITE"]); io = Path(__file__).stem; a = sys.argv[1:]
 with open(U / "fatte.log", "a") as f: f.write(json.dumps([io, a, sorted(os.environ)]) + "\n")
 modo = (U / "modo").read_text() if (U / "modo").exists() else ""
 if modo not in ("permesso",) and (io in ("statistiche", "consigli") or a == ["stati"]): sys.exit()          # le letture da sole non disturbano le altre prove
-time.sleep({"lento": 4, "corto": 1.5, "eterno": 60}.get(modo, 0))
+time.sleep({"lento": 7 if a[:1] == ["completa"] else 4, "corto": 1.5, "eterno": 60}.get(modo, 0))
 if modo == "rifiuto": sys.exit("ERRORE: HttpError 403 quotaExceeded")
 if modo == "permesso" and io == "statistiche": sys.exit("ERRORE: statistiche: manca il permesso delle statistiche: rifare «collega»")
 if modo == "rete": sys.exit("ERRORE: TimeoutError  ")
@@ -184,9 +184,71 @@ def finti(t):
 
 
 def ambiente(t):
+    (Path(t) / "segreti").mkdir(exist_ok=True)
     (Path(t) / "segreti/permesso.json").write_text("{}")         # canale collegato (finto): senza, l'operaio non legge niente da solo
     return {"PROGETTI": f"{t}/progetti", "SEGRETI": f"{t}/segreti", "USCITE": f"{t}/uscite", "CODA": f"{t}/coda", "APP": f"{t}/app", "PANNELLO_FILE": f"{t}/segreti_pannello/pannello.json",
             "SICUREZZA_LOG": f"{t}/coda/sicurezza/pannello.log", "ERRORI_LOG": f"{t}/coda/sicurezza/errori.log", "AVVISI_ERRORI": "false", "ORIGINE": "http://localhost:8000", "ASCOLTA": "127.0.0.1", "HOME": "/tmp"}
+
+
+def frasi(comune, pagine):
+    """La frase in cima nomina ogni posto dove il video sta, in ogni combinazione; un'azione non riuscita dice perche', senza indirizzi ne' chiavi."""
+    import itertools
+    collegato = {"collegamenti": [{"servizio": "buffer", "id": "b", "creata": 1}]}
+    q = {"lavori": [], "catene": {}, "vivo": True, "seguiti": {}, "voci": [], "leggibile": True, "montaggio": True}
+    no = {"telegram": None, "tiktok": None, "instagram": "no", "ferma": "x", "pubblica": None, "completa": None}
+    rotte = []
+    for tg, tt, s in itertools.product((True, False, None), (None, "pubblicato", "programmato", "in_corso", "invio", "errore", "annullato", "rotto"), ("pubblico", "privato")):
+        e = {"chiave": "v", "nome": "v", "tipo": "progetto", "id": "AAAAAAAAAAA", "stato": s, "vero": s, "telegram": tg, "verticale": True, "problema": "", "mancano": [], "ripubblica": True, "da_guardare": 0, "vuote": [], "titolo": "V", "descrizione": "", "video": True, "copertina": False, "uscito": True, "scene_foto": [], "scelte": False, "parla": True, "scritti": False, "lingua": "it", "da_confermare": [], "con_foto": 0, "vecchie": 0, "da_cercare": [], "senza_voce": 0, "letture": 0,
+             "tiktok": tt and {"stato": tt, "quando": 4000000000 if tt == "programmato" else None, "link": "", "testo": "", "canale": "", "storto": False, "ora": 0}}
+        qui_ = s == "pubblico"
+        for ai in (collegato, {"collegamenti": []}):
+            frase, sotto, *_ = pagine.adesso(e, q, no | {"telegram": "no" if tg is None else None, "tiktok": None if ai is collegato and tt in (None, "annullato") and qui_ else "no"}, {}, "g", None, None, "", ai)
+            tutto, qui = frase + " " + sotto, s == "pubblico"
+            parole = {"pubblicato": "e su TikTok" if qui_ else "è su TikTok", "programmato": "coda", "in_corso": "mandando su TikTok", "invio": "uscito su TikTok", "errore": "su TikTok non è andata", "rotto": "andata su TikTok"}.get(tt)
+            bene = (parole.casefold() in (frase if qui else sotto).casefold() or not qui and tt == "pubblicato" and "lì resta pubblico" in sotto) if parole else "TikTok" not in tutto or ai is collegato
+            if qui:
+                finito = frase.startswith("Finito")
+                bene &= finito == (tg is True and (tt == "pubblicato" or tt in (None, "annullato") and ai is not collegato))
+                bene &= ("TikTok" in frase.split(". Manc")[-1] and ". Manc" in frase) == (tt in (None, "annullato") and ai is collegato)
+                bene &= (". Manc" in frase and "Telegram" in frase.split(". Manc")[-1]) == (tg is False)
+                bene &= ("il post è su Telegram" in frase.replace("se il post è su Telegram", "")) == (tg is True)
+            if not bene:
+                rotte.append((tg, tt, s, ai is collegato, frase, sotto[:200]))
+    ok(f"la frase in cima dice dove sta il video, in ogni combinazione {rotte[:3]}", not rotte)
+    # Buffer col solo Instagram: TikTok tace (il registro qui e' vuoto); negli altri casi parla come prima
+    import collegamenti, instagram_pagina, tiktok_pagina
+    letto = lambda canali, guasto=None: {"chiave": "b", "ora": 1, "canali": canali, "guasto": guasto}
+    uno = [{"id": "ig_1", "nome": "Prova IG", "scelto": False, "intoppo": None}]
+    solo = collegato | {"ora": 1, "guasto": "", "tiktok": letto([]), "instagram": letto(uno)}
+    d = collegamenti.di_buffer(solo)
+    ok(f"solo Instagram: TikTok tace {d}", tiktok_pagina.chiave_di(solo) is None and instagram_pagina.chiave_di(solo) == "b" and "TikTok" not in d and "Prova IG" in d and "Instagram con Buffer" in instagram_pagina.piano(solo))
+    ok("lettura fallita, non ancora letto o nessun canale: TikTok parla come prima", all(tiktok_pagina.chiave_di(solo | x) == "b" for x in ({"tiktok": letto([], "no")}, {"tiktok": None}, {"instagram": letto([])})))
+    vero, tiktok_pagina.tiktok_fatti = tiktok_pagina.tiktok_fatti, lambda rete: {"v": {}}
+    ok("con un invio passato TikTok resta", tiktok_pagina.chiave_di(solo) == "b")
+    tiktok_pagina.tiktok_fatti = vero
+    e = {"tiktok": {"stato": "programmato", "quando": 4000000000}}
+    for a, data in (("pubblica", None), ("programma", "2099-01-01T10:00:00Z")):
+        si, no_, mai = (tiktok_pagina.resta(a, e, data, d) for d in ({"tiktok": None}, {"tiktok": "Il montaggio è spento."}, {}))
+        ok(f"{a} con TikTok gia' in coda: la conferma dice che la toglie", "Se togli la spunta" in si and all("lo tolgo dalla coda" in x and "allarme" in x and "spunta" not in x for x in (no_, mai)))
+    segreto, indirizzo = "123456789:" + "Ab" * 20, "https://api.telegram.org/bot"
+    for azione, riga, atteso in (
+            ("telegram", "Telegram rifiuta sendPhoto: 400 Bad Request: failed to get HTTP URL content", "scaricare la copertina"),
+            ("telegram", "Telegram rifiuta sendPhoto: 400 Bad Request: not enough rights to send photos to the chat", "non ha il permesso"),
+            ("telegram", "Telegram rifiuta sendPhoto: 429 Too Many Requests: retry after 30", "troppe"),
+            ("telegram", "Telegram rifiuta sendPhoto: 401 Unauthorized", "Collegamenti"),
+            ("telegram", f"Telegram rifiuta sendPhoto: 400 Bad Request: strano {indirizzo}{segreto}/x", "Scrive: «strano [indirizzo]»"),
+            ("pubblica", "ERRORE: HttpError 400 uploadLimitExceeded", "troppi video"),
+            ("completa", "ERRORE: HttpError 503 backendError", "guasto momentaneo"),
+            ("pubblica", "ERRORE: ConnectionError", "raggiungere YouTube"),
+            ("telegram", "ERRORE: TimeoutError", "raggiungere Telegram"),
+            ("pubblica", "ERRORE: video non trovato sul canale: guardare in YouTube Studio", "Video non trovato sul canale"),
+            ("pubblica", "ERRORE: KeyError", ""), ("pubblica", f"boh {segreto}", "")):
+        r = comune.perche(azione, ["prima", riga])
+        ok(f"motivo di «{riga[:60]}»: {r!r}", (atteso in r if atteso else r == "") and segreto not in r and "http" not in r)
+    v = {"azione": "telegram", "stato": "errore", "testo": "Non riuscito.", "righe": ["Telegram rifiuta sendPhoto: 400 Bad Request: failed to get HTTP URL content"], "oggetto": "v", "titolo": "V", "fine": 1, "inizio": 1}
+    x = pagine.lavoro(v, False)
+    ok("una voce muta di prima mostra il motivo", "copertina" in x and "<p>Non riuscito.</p>" not in x)
+    ok("senza righe utili: si dice cosa fare", comune.testo_esito(v | {"righe": []}) == comune.SENZA_MOTIVO and comune.testo_esito(v | {"testo": "Punti di oggi finiti."}) == "Punti di oggi finiti.")
 
 
 # ------------------------------------------------------------------ parte «rete»: la pagina vista da chi attacca
@@ -197,6 +259,7 @@ def rete():
     sys.path.insert(0, "/pannello")
     import uvicorn, avvisi, comune, pagine, sicurezza as sic, web
     import contextlib, io, logging
+    frasi(comune, pagine)
     schermo = io.StringIO()
     with contextlib.redirect_stdout(schermo), contextlib.redirect_stderr(schermo):       # quello che finirebbe in «docker logs»
         avvisi.prepara("pannello"); sic.apri_registro()
@@ -407,6 +470,9 @@ def rete():
     y = chiedi(dove_, biscotto=b2); ok("conferma: da un'altra sessione non si vede", y[0] == 409 and b"Un video privato" not in y[2])
     z = dove_.rsplit("/", 1)[1]; s = chiedi("/conferma", "POST", {"gettone": g, "conferma": z}, biscotto=b)[0]; y = chiedi(dove_, biscotto=b)
     ok("conferma usata: la pagina lo dice, e niente riparte", s == 303 and y[0] == 409 and "già stata usata" in y[2].decode() and quante() == 2); [x.unlink() for x in coda.glob("*.json") if "pubblica" in x.read_text()]
+    z = re.search(r'name="conferma" value="([^"]+)"', chiedi("/azione", "POST", m | {"azione": "pubblica", "oggetto": "privato"}, biscotto=b)[2].decode())[1]
+    y = chiedi("/conferma", "POST", {"gettone": g, "conferma": z, "su_tiktok": "si"}, biscotto=b)
+    ok("rete spuntata che non si puo' piu': rifiuto detto, niente parte", y[0] == 409 and "Su TikTok adesso non si pu" in y[2].decode() and quante() == 1)
     y = chiedi("/azione", "POST", m | {"azione": "pubblica", "oggetto": "pubblico"}, biscotto=b)[2].decode(); ok("rifiuto: si torna a quel video", '<a href="/v/pubblico">Torna al video</a>' in y)
     x = [re.search(r"<title>(.*?)</title>", chiedi(k_, biscotto=b)[2].decode())[1] for k_ in ("/", "/progetti", "/v/privato", "/v/pronto")]; ok(f"ogni pagina ha il suo titolo {x[1:]}", len(set(x)) == 4 and "Un video privato" in x[2] and "<b>" not in x[3])
     # sostituire un video vecchio
@@ -573,7 +639,7 @@ def rete():
     def costi_(tutti=44, car=0, fin=None, voci=({"azione": "canale_aggiorna", "stato": "fatto", "punti": 26},)):
         h_ = pagine.costi({"punti": {"tutti": tutti, "pagina": tutti, "caricamenti": car, "finiti": fin, "ultima": time.time(), "dalle": None}, "voci": list(voci)})
         return {n_: (b_, c_) for a_, b_, c_ in re.findall(r'<tr><th scope="row">(.*?)</th><td>(.*?)</td><td>(.*?)</td></tr>', h_) for n_ in a_.split(", ")}
-    r = costi_(); ok("costi: gli stessi dell'operaio", all(r[x[0]][0] == str(x[1]) for x in (*comune.AZIONI.values(), *comune.LETTURE.values())))
+    r = costi_(); ok("costi: gli stessi dell'operaio", all(r[x[0]][0] == str(x[1]) for k, x in (comune.AZIONI | comune.LETTURE).items() if not k.startswith(("tiktok", "instagram"))) and not any("TikTok" in k or "Instagram" in k for k in r))
     ok("costi: quante volte ancora oggi", (r["Pubblica"], r["Carica privato"], r["Monta il video"], r["Aggiorna il canale"]) == (("52", "191"), ("452", "22"), ("0", "sempre"), ("26", str(9956 // 26))) and costi_(car=99)["Carica privato"][1] == "1")
     ok("costi: punti finiti o superati, zero volte", all((r := costi_(**k_))["Pubblica"][1] == "0" and r["Monta il video"][1] == "sempre" for k_ in ({"tutti": 12000}, {"fin": time.time()})) and "Aggiorna il canale" not in costi_(voci=()))
     x = chiedi("/progetti", biscotto=b)[2].decode(); ok("costi: in pagina, sotto i limiti", x.index("Caricamenti</dt>") < x.index("Quanto costa ogni azione") < x.index("Punti e caricamenti ripartono"))
@@ -1497,11 +1563,11 @@ def browser():
                 ok("annullata coi clic mentre si carica altro", json.loads((U / "privato/caricato.json").read_text())["stato"] == "private" and pg.locator("button:text-is('Annulla')").count() == 0 and pg.locator("button:text-is('Pubblica')").count() == 1)
                 pg.goto(bianco + "/v/pronto"); (U / "a_comando").unlink()
                 pg.wait_for_selector(".stato.privato", timeout=45000)
-                ok("finito da solo, con l'avviso", "youtube.com/verify" in pg.inner_text("main") and "«Pubblica» è in «Fai a mano»" in pg.inner_text(".ora"))
-                pg.locator(".mano[open]").count() or pg.click(".mano summary"); pg.click("button:text('Pubblica')")
+                ok("finito da solo, con l'avviso", "youtube.com/verify" in pg.inner_text("main") and "«Invia a YouTube», in «A che punto è»" in pg.inner_text(".ora"))
+                pg.click(".passi button:text('Pubblica su YouTube')")
                 ok("conferma col titolo", "faro" in pg.inner_text(".conferma b")); vedi("conferma")
                 ok("primo clic: ancora privato", json.loads((t / "uscite/pronto/caricato.json").read_text())["stato"] == "private")
-                pg.click("text=No, torna indietro"); pg.wait_for_selector(".mano[open]"); pg.click("button:text('Pubblica')"); pg.reload(); ok("conferma ricaricata: c'e' ancora", "faro" in pg.inner_text(".conferma b")); qui_ = pg.url; pg.click("button:text('pubblica')"); pg.wait_for_url(lambda x: x != qui_); pg.wait_for_selector(".passi")
+                pg.click("text=No, torna indietro"); pg.wait_for_selector(".passi"); pg.click("button:text('Pubblica')"); pg.reload(); ok("conferma ricaricata: c'e' ancora", "faro" in pg.inner_text(".conferma b")); qui_ = pg.url; pg.click("button:text('pubblica')"); pg.wait_for_url(lambda x: x != qui_); pg.wait_for_selector(".passi")
                 pg.go_back(); pg.wait_for_load_state("load"); ok(f"«Indietro» dopo la conferma: non sulla conferma gia' usata {pg.url}", "/conferma" not in pg.url and "Non si può" not in pg.inner_text("main")); pg.goto(bianco + "/v/pronto"); pg.wait_for_selector(".stato.pubblico", timeout=45000)
                 pg.click("button:text('Manda su Telegram')"); pg.click("button:text('manda')"); pg.wait_for_selector(".stato.tg", timeout=45000)
                 vedi("finito")
@@ -1511,7 +1577,7 @@ def browser():
                 pg.wait_for_selector(".segni .stato.privato", timeout=45000); vedi("a_meta")
                 ok("a meta': detto, e resta il pulsante che serve", "48 ore" in pg.inner_text(".lavori") and pg.locator(".allarme button").all_inner_texts() == ["Togli da Telegram"] and pg.locator("button:text-is('Metti privato')").count() == 0)
                 (t / "uscite/tg_no").unlink(); pg.click(".allarme button"); pg.click("button:text('Sì, togli')"); pg.wait_for_selector("main:not(:has(.stato.tg)):not(:has(.adesso)) .segni", timeout=45000); vedi("tolto")
-                ok("tolto da tutte e due: si puo' ripubblicare", pg.locator("#togli").count() == 0 and pg.locator("button:text-is('Pubblica')").count() == 1)
+                ok("tolto da tutte e due: si puo' ripubblicare", pg.locator("#togli").count() == 0 and pg.locator("button:text-is('Pubblica su YouTube')").count() == 1)
                 el_ = t / "uscite/canale/elenco.json"; el_.parent.mkdir(exist_ok=True)
                 el_.write_text(json.dumps({"ora": "2026-12-29T10:00:00+00:00", "canale": {"titolo": "C"}, "playlist": [], "video": [{"id": "ZAAAAAAAAA9", "titolo": "Il faro, prima versione", "descrizione": "", "impronta": "x", "tag": [], "playlist": [], "stato": "pubblico", "visite": 833, "data": "2026-12-01T10:00:00Z"}]}))
                 pg.reload(); pg.select_option("#sostituisci select", "ZAAAAAAAAA9"); pg.check("#sostituisci input[value=cancella]"); pg.locator("#sostituisci").scroll_into_view_if_needed(); vedi("sostituisci"); pg.click("#sostituisci button"); vedi("conferma_sostituisci")
@@ -1675,37 +1741,41 @@ def fuori():
         return subprocess.Popen(["docker", "run", "--rm", "--name", f"{sigla}_{nome}", *chiuso, *altro, "--entrypoint", "python", immagine, "/tests/collaudo_pannello.py", nome],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=amb)
     pezzi, studio = {}, STUDIO
-    parti = os.environ.get("PARTI", "rete avvisi operaio divisi tenuti togliere browser vicini").split()
+    parti = os.environ.get("PARTI", "rete avvisi operaio divisi tenuti togliere tiktok tiktok_no instagram browser browser_tiktok browser_instagram vicini").split()
     basta, fianco = threading.Event(), []
     try:
         for x in {"rete", "avvisi"} & set(parti):
             pezzi[x] = parte(x, PAGINA, "--network", "none")
-        for x in {"operaio", "divisi", "tenuti", "togliere"} & set(parti):
+        for x in {"operaio", "divisi", "tenuti", "togliere", "tiktok", "tiktok_no", "instagram"} & set(parti):
             pezzi[x] = parte(x, studio, "--network", "none", "-v", f"{QUI.parent / 'app'}:/app:ro", "-v", f"{QUI.parent / 'strumenti'}:/strumenti:ro")
-        if "browser" in parti:
-            servo = parte("servi", PAGINA, "--network", "none", "-v", f"{tmp}:/dati")
+        for suo in {"browser", "browser_tiktok", "browser_instagram"} & set(parti):      # la pagina in un contenitore, il browser in un altro sulla stessa rete interna
+            servo, cartella = "servi" + suo[7:], tmp if suo == "browser" else tmp.with_name(tmp.name + suo[7:])
+            cartella.mkdir(exist_ok=True); cartella.chmod(0o777)
+            parte(servo, PAGINA, "--network", "none", "-v", f"{cartella}:/dati")
             for _ in range(100):
-                if subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", f"{sigla}_servi"], capture_output=True, text=True).stdout.strip() == "true":
+                if subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", f"{sigla}_{servo}"], capture_output=True, text=True).stdout.strip() == "true":
                     break
                 time.sleep(.2)
-            pezzi["browser"] = parte("browser", studio, "--network", f"container:{sigla}_servi", "-v", f"{tmp}:/dati", *(["-v", f"{Path(os.environ['FOTO']).resolve()}:/foto"] if os.environ.get("FOTO") else []))
+            pezzi[suo] = parte(suo, studio, "--network", f"container:{sigla}_{servo}", "-v", f"{cartella}:/dati", "-v", f"{QUI.parent / 'app'}:/app:ro", *(["-v", f"{Path(os.environ['FOTO']).resolve()}:/foto"] if os.environ.get("FOTO") else []))
+        if "browser" in parti:
             fianco.append(threading.Thread(target=intera, args=(curiosa, tmp / "coda/esiti", basta)))
         if "vicini" in parti:
             fianco.append(threading.Thread(target=intera, args=(vicini, tmp, sigla)))
         [x.start() for x in fianco]
         tot = [0, 0]
         for nome, p in pezzi.items():
-            o = p.communicate(timeout=420)[0]
+            o = p.communicate(timeout=900)[0]
             u = re.fullmatch(r"(\d+)/(\d+) verdi", o.strip().splitlines()[-1] if o.strip() else "")
             print(f"{nome}: {u[0] if u else 'NON FINITO'}")
             if p.returncode or not u:
+                print("\n".join(r[:900] for r in o.splitlines() if r.startswith(("ROSSO", "ATTESA"))))
                 print("\n".join(r for r in o.splitlines() if "SICUREZZA {" not in r)[-3000:])
             tot = [tot[0] + (int(u[1]) if u else 0), tot[1] + (int(u[2]) if u else 1)]
     finally:
         basta.set(); [x.join() for x in fianco]
-        for x in ("rete", "avvisi", "operaio", "divisi", "tenuti", "togliere", "browser", "servi"):
+        for x in ("rete", "avvisi", "operaio", "divisi", "tenuti", "togliere", "tiktok", "tiktok_no", "browser", "servi", "browser_tiktok", "servi_tiktok", "instagram", "browser_instagram", "servi_instagram"):
             subprocess.run(["docker", "rm", "-f", f"{sigla}_{x}"], capture_output=True)
-        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True); shutil.rmtree(tmp.with_name(tmp.name + "_tiktok"), ignore_errors=True); shutil.rmtree(tmp.with_name(tmp.name + "_instagram"), ignore_errors=True)
     try:                                                 # il disegno da inquadrare: si rilegge come farebbe il telefono
         import cv2, numpy as np
         sys.path.insert(0, str(QUI.parent / "strumenti"))
@@ -1721,5 +1791,17 @@ def fuori():
     sys.exit(tot[0] + n - ko != tot[1] + n)
 
 
+def di_tiktok(quale, rete="tiktok"):
+    def parte():
+        sys.path.insert(0, str(QUI))
+        getattr(__import__(f"prove_{rete}"), quale)(sys.modules["__main__"])
+    return parte
+
+
 if __name__ == "__main__":
-    {"rete": rete, "avvisi": avvisi, "operaio": operaio, "divisi": operaio, "tenuti": operaio, "togliere": operaio, "servi": servi, "browser": browser}.get(sys.argv[1] if len(sys.argv) > 1 else "", fuori)()
+    parte_ = {"rete": rete, "tiktok": di_tiktok("operaio"), "tiktok_no": di_tiktok("negati"), "servi_tiktok": di_tiktok("servi"), "browser_tiktok": di_tiktok("browser"), "instagram": di_tiktok("operaio", "instagram"), "servi_instagram": di_tiktok("servi", "instagram"), "browser_instagram": di_tiktok("browser", "instagram"), "avvisi": avvisi, "operaio": operaio, "divisi": operaio, "tenuti": operaio, "togliere": operaio, "servi": servi, "browser": browser}.get(sys.argv[1] if len(sys.argv) > 1 else "", fuori)
+    try:
+        parte_()
+    except Exception:                                    # la pagina mette un suo excepthook, che scrive nel registro finto: qui l'errore si deve vedere
+        import traceback
+        traceback.print_exc(); sys.exit(1)

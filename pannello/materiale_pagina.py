@@ -123,9 +123,10 @@ def riquadro(e, scelte, no, q, gettone, vai):
     su = bool(e["id"])
     if not e["vuote"]:
         if not e["da_rifare"]:
-            return ""
+            return '<p class="nota" id="vuote">Tieni versioni diverse: su YouTube c\'è il video di prima. <a href="#rifai">Rifare questo video</a></p>' if e.get("diverse") else ""
         return """<section class="allarme vuote" id="vuote"><h2>Il video su YouTube è ancora quello di prima</h2><p>Hai cambiato le immagini dopo averlo caricato: lì non cambia niente da solo. Per metterle online serve una versione nuova:
-<a href="#rifai">Rifare questo video</a>. Si porta dietro le immagini di qui; montala e caricala, poi nella sua pagina tocca «Sostituisci».</p></section>"""
+<a href="#rifai">Rifare questo video</a>. Si porta dietro le immagini di qui; montala e caricala, poi nella sua pagina tocca «Sostituisci».</p>""" + (
+            "" if any(x["oggetto"] == e["chiave"] for x in q["lavori"]) else f"""<p>Oppure lascia online quello: TikTok e Instagram, se ancora mancano, avranno le immagini di adesso.</p><form method="post" action="/azione"><input type="hidden" name="gettone" value="{gettone}"><input type="hidden" name="oggetto" value="{e["chiave"]}"><button name="azione" value="tieni" class="piano">Va bene così: tengo versioni diverse</button></form>""") + "</section>"
     una, corre, voci = len(e["vuote"]) == 1, vive(e, q), ""
     if None in corre:                                    # le sta gia' cercando tutte: niente allarme finche' non ha finito
         return f"""<section class="nota" id="vuote"><p class="stato corso" role="status">{"Una scena è ancora vuota" if una else f"{len(e['vuote'])} scene sono ancora vuote"}: sto cercando, può volerci qualche minuto. Se non trovo niente te lo dico qui.</p></section>"""

@@ -17,7 +17,7 @@ Le scene senza parole da cercare (copioni di prima) le ricevono qui, con UNA ric
 Prima di scegliere, Gemini guarda le miniature (occhio.py): passa solo chi mostra proprio quello di cui parla la scena, se no si cerca ancora con altre parole; quella dell'immagine scelta resta accanto al file, per la pagina.
 Ambiente: COLLEGAMENTI (chiavi e interruttori), CONTI (richieste fatte e risposte conservate), WIKIMEDIA_CONTATTO (facoltativo: pagina o indirizzo
 che Wikimedia chiede ai programmi; va solo a loro), CODA (dove si parla col montatore)."""
-import contextlib, fcntl, hashlib, http.client, ipaddress, json, os, re, secrets, socket, ssl, stat, sys, threading, time
+import base64, contextlib, fcntl, hashlib, http.client, ipaddress, json, os, re, secrets, socket, ssl, stat, sys, threading, time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
@@ -39,10 +39,18 @@ SENZA = {"chiave", "spento"}               # solo qui un'immagine non guardata p
 # elenco chiuso: (dove si cerca, da dove si scarica). Si ricontrolla a ogni rimando
 HOST = {"commons": ("commons.wikimedia.org", {"upload.wikimedia.org", "thumb.wikimedia.org"}), "openverse": ("api.openverse.org", {"live.staticflickr.com", "upload.wikimedia.org", "thumb.wikimedia.org"}),
         "pixabay": ("pixabay.com", {"pixabay.com", "cdn.pixabay.com"}), "pexels": ("api.pexels.com", {"images.pexels.com", "videos.pexels.com"}),
-        "coverr": ("api.coverr.co", {"storage.coverr.co", "cdn.coverr.co"})}
-LIMITI = {"openverse": (10, 86400), "pixabay": (90, 60), "pexels": (180, 3600), "coverr": (45, 3600)}      # richieste, in quanti secondi
+        "coverr": ("api.coverr.co", {"storage.coverr.co", "cdn.coverr.co"}),
+        "nasa": ("images-api.nasa.gov", {"images-assets.nasa.gov"}), "nasa_file": ("images-assets.nasa.gov", set()),
+        "met": ("collectionapi.metmuseum.org", {"images.metmuseum.org", "images2.metmuseum.org"}), "cleveland": ("openaccess-api.clevelandart.org", {"openaccess-cdn.clevelandart.org"}),
+        "aic": ("api.artic.edu", {"www.artic.edu"}), "cloudflare": ("api.cloudflare.com", set())}
+LIMITI = {"openverse": (10, 86400), "pixabay": (90, 60), "pexels": (180, 3600), "coverr": (45, 3600),      # richieste, in quanti secondi
+          "aic": (50, 60), "cloudflare": (100, 86400)}      # AIC: 60 al minuto senza registrarsi. Cloudflare: 10.000 neuroni al giorno gratis, un'immagine ne costa circa 60: 100 stanno sotto
 CONSERVA = {"pixabay": 86400, "coverr": 3600}            # Pixabay: 24 ore, lo chiede lui. Coverr: gli indirizzi scadono
 PROGRAMMA = "studio-video/1.0"
+PER_HOST = {h: {"AIC-User-Agent": PROGRAMMA} for h in ("api.artic.edu", "www.artic.edu")}      # lo chiede l'Art Institute of Chicago: nome del programma, mai una persona
+SOBRIE = {"openverse", "nasa", "met", "cleveland", "aic"}      # poche richieste: una ricerca per scena, e una per il tema del video. I musei ne costano piu' d'una a ricerca
+AI_MODELLO, AI_PAGINA = "@cf/black-forest-labs/flux-1-schnell", "https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/"
+AI_PROVE, AI_GIRO = 2, 12                  # immagini generate al massimo per una scena, e in un giro intero
 
 
 class Guasto(Exception):
@@ -111,7 +119,7 @@ def scarica(url, ammessi, tetto, secondi, testate=None, dove=None, rimandi=3):
 ASPETTA = 45
 
 
-def _scarica(url, ammessi, tetto, secondi, testate, dove, rimandi):
+def _scarica(url, ammessi, tetto, secondi, testate, dove, rimandi, corpo=None):
     """Byte della risposta, o quanti ne ha scritti in `dove`. Solo https, porta 443, host nell'elenco, a ogni passo."""
     limite = time.monotonic() + secondi
     for _ in range(rimandi + 1):
@@ -129,8 +137,8 @@ def _scarica(url, ammessi, tetto, secondi, testate, dove, rimandi):
         guardia.daemon = True
         guardia.start()
         try:
-            c.request("GET", quote(p.path or "/", safe="/%:@!$&'()*+,;=~") + (f"?{quote(p.query, safe='/%:@!$&()*+,;=~?')}" if p.query else ""),
-                      headers={"User-Agent": chi_sono(p.hostname), "Accept": "*/*", "Accept-Encoding": "identity"} | (testate or {}))
+            c.request("GET" if corpo is None else "POST", quote(p.path or "/", safe="/%:@!$&'()*+,;=~") + (f"?{quote(p.query, safe='/%:@!$&()*+,;=~?')}" if p.query else ""), corpo,
+                      headers={"User-Agent": chi_sono(p.hostname), "Accept": "*/*", "Accept-Encoding": "identity"} | PER_HOST.get(p.hostname, {}) | (testate or {}))
             r = c.getresponse()
             if r.status in (301, 302, 303, 307, 308):
                 url = urljoin(url, r.getheader("Location") or "")
@@ -220,7 +228,7 @@ def finita(fonte, sigla=""):
             d[_conto(fonte, sigla)] = [time.time()] * LIMITI[fonte][0]
 
 
-def _json(fonte, strada, q, testate=None, segreto=None, sigla=""):
+def _json(fonte, strada, q, testate=None, segreto=None, sigla="", forma=dict):
     """Risposta di una ricerca, conservata. `segreto` = parametri con la chiave: mai nel nome del file ne' nel registro."""
     casa = deposito() / "risposte"
     casa.mkdir(exist_ok=True)
@@ -235,7 +243,7 @@ def _json(fonte, strada, q, testate=None, segreto=None, sigla=""):
         # con una chiave nessun rimando: non va portata altrove
         b = scarica(f"https://{host}{strada}?{urlencode(q | (segreto or {}))}", {host}, TETTO["api"], SECONDI["api"], testate, rimandi=0 if segreto or testate else 2)
         d = json.loads(b)
-        if not isinstance(d, dict):
+        if not isinstance(d, forma):
             raise ValueError
     except Guasto as g:
         if g.tipo == "limite":
@@ -243,7 +251,7 @@ def _json(fonte, strada, q, testate=None, segreto=None, sigla=""):
         raise
     except (ValueError, RecursionError):
         raise Guasto("risposta", "risposta incomprensibile") from None
-    if "error" not in d:
+    if forma is not dict or "error" not in d:
         with contextlib.suppress(OSError):
             scrivi(f, d)
     return d
@@ -437,7 +445,147 @@ def coverr(p, lingua, k):
     return r
 
 
-CERCA = {"pixabay": pixabay, "pexels": pexels, "coverr": coverr, "commons": commons, "openverse": openverse}
+# ---- archivi pubblici senza chiave: solo in inglese, e solo cio' che e' di pubblico dominio o CC0 ----
+ALTRUI = re.compile(r"\u00a9|copyright|courtesy|\b(?:ESA|ESO|JAXA|ISRO|CSA|Roscosmos|SpaceX|Getty|AFP|Reuters|Associated Press)\b", re.I)      # roba di altri dentro l'archivio della NASA
+LOGHI = re.compile(r"logo|insignia|meatball|emblem|\bpatch\b|\bseal\b", re.I)      # il marchio NASA non e' di pubblico dominio
+RIPRESE = re.compile(r"b[- _]?roll|time[- ]?lapse|footage", re.I)            # i video prodotti dalla NASA hanno logo e titoli: si prendono solo le riprese grezze
+
+
+def _int(x):
+    return x if type(x) is int and x > 0 else 0
+
+
+def nasa(p, lingua, chiavi_=None):
+    if lingua != "en":
+        return []
+    r, clip = [], 0
+    voci = _voci(_ogg(_json("nasa", "/search", {"q": p[:100], "media_type": "image,video", "page_size": "20"}).get("collection")).get("items"))
+    for v in voci:
+        d, link = _ogg((_voci(v.get("data")) or [{}])[0]), _voci(v.get("links"))
+        testi = " ".join(str(d.get(k) or "") for k in ("title", "description", "secondary_creator", "photographer", "nasa_id"))
+        nid = d.get("nasa_id")
+        if not isinstance(nid, str) or ALTRUI.search(testi) or LOGHI.search(f"{d.get('title')} {d.get('keywords')}"):
+            continue
+        i = nid if re.fullmatch(r"[\w.:-]{1,80}", nid) else hashlib.sha1(nid.encode()).hexdigest()[:16]
+        pagina, titolo = f"https://images.nasa.gov/details/{quote(nid, safe='')}", d.get("title")
+        testo = " ".join(map(str, d.get("keywords"))) if isinstance(d.get("keywords"), list) else ""
+        autore, lic = "NASA", ("Pubblico dominio", "", False)
+        figure = [x for x in link if x.get("render") == "image" and isinstance(x.get("href"), str) and x["href"].startswith("https://") and _int(x.get("width")) and _int(x.get("height"))]
+        mini = next((x["href"] for suffisso in ("~small.", "~thumb.", "~medium.") for x in figure if suffisso in x["href"]), None)
+        if d.get("media_type") == "image":
+            buone = [x for x in figure if x["href"].lower().endswith((".jpg", ".jpeg", ".png")) and (_int(x.get("size")) or 0) < TETTO["foto"] * .8 and max(x["width"], x["height"]) <= 4096]
+            if buone:
+                x = min(buone, key=lambda x: (max(x["width"], x["height"]) < 1600, abs(max(x["width"], x["height"]) - 2000)))
+                r.append(_candidata("nasa", "foto", i, x["href"], x["width"], x["height"], titolo, testo, autore, pagina, lic, mini=mini))
+        elif d.get("media_type") == "video" and clip < 3 and RIPRESE.search(f"{d.get('title')} {nid} {testo}"):
+            clip += 1
+            try:
+                base = f"/video/{quote(nid, safe='')}"
+                file = _json("nasa_file", f"{base}/collection.json", {}, forma=list)
+                m = _json("nasa_file", f"{base}/metadata.json", {})
+            except Guasto as g:
+                if g.tipo == "limite":
+                    raise
+                continue
+            u = next((x for x in file if isinstance(x, str) and x.endswith("~medium.mp4")), None)      # visto dal vivo il 01/01/2027: 1280 x 720
+            w, h = _int(m.get("QuickTime:ImageWidth")), _int(m.get("QuickTime:ImageHeight"))
+            t = re.fullmatch(r"(\d+):(\d\d):(\d\d)|([\d.]{1,8}) s", str(m.get("QuickTime:Duration")))
+            if u and w and h and t:
+                sec = int(t[1]) * 3600 + int(t[2]) * 60 + int(t[3]) if t[1] else float(t[4])
+                k = min(1, 1280 / max(w, h))
+                r.append(_candidata("nasa", "clip", i, re.sub(r"^http://", "https://", u), w * k, h * k, titolo, testo, autore, pagina, lic, sec, mini=mini))
+    return r
+
+
+def met(p, lingua, chiavi_=None):
+    if lingua != "en":
+        return []
+    r = []
+    ids = _json("met", "/public/collection/v1.1/search", {"q": p[:100], "hasImages": "true", "limit": "12"}).get("objectIDs")
+    for i in [x for x in ids if type(x) is int][:8] if isinstance(ids, list) else []:
+        if len(r) >= 5:
+            break
+        try:
+            v = _json("met", f"/public/collection/v1/objects/{i}", {})
+            u, piccolo = v.get("primaryImage"), v.get("primaryImageSmall")
+            if v.get("isPublicDomain") is not True or not isinstance(u, str) or not isinstance(piccolo, str) or not u or not piccolo:
+                continue
+            vista = piccola(_scarica(piccolo, HOST["met"][1], TETTO["mini"], SECONDI["mini"], None, None, 3))
+        except Guasto as g:
+            if g.tipo == "limite":
+                raise
+            continue
+        if not vista:
+            continue
+        w, h = guarda(vista[0])[2:]
+        k = 2000 / max(w, h)                             # il Met non dice le misure del file grande: si stimano dalle proporzioni della miniatura; quelle vere si leggono dopo lo scarico
+        c = _candidata("met", "foto", i, u, w * k, h * k, v.get("title"), f"{v.get('objectName') or ''} {' '.join(str(x.get('term')) for x in _voci(v.get('tags')))}", v.get("artistDisplayName"),
+                       v.get("objectURL"), sfondi.licenza("cc0"), mini=piccolo)
+        if c:
+            r.append(c | {"vista": vista})
+    return r
+
+
+def cleveland(p, lingua, chiavi_=None):
+    if lingua != "en":
+        return []
+    r = []
+    for v in _voci(_json("cleveland", "/api/artworks/", {"q": p[:100], "cc0": "1", "has_image": "1", "limit": "20"}).get("data")):
+        if v.get("share_license_status") != "CC0":
+            continue
+        foto = _ogg(v.get("images"))
+        grande, web = _ogg(foto.get("print")), _ogg(foto.get("web"))
+        x = grande if grande.get("url") else web
+        r.append(_candidata("cleveland", "foto", v.get("id"), x.get("url"), x.get("width"), x.get("height"), v.get("title"), f"{v.get('type') or ''}", (_voci(v.get("creators")) or [{}])[0].get("description"),
+                            v.get("url"), sfondi.licenza("cc0"), mini=web.get("url")))
+    return r
+
+
+def aic(p, lingua, chiavi_=None):
+    if lingua != "en":
+        return []
+    r = []
+    d = _json("aic", "/api/v1/artworks/search", {"q": p[:100], "query[term][is_public_domain]": "true", "fields": "id,title,image_id,is_public_domain,artist_title,thumbnail,subject_titles", "limit": "20"},
+              {"AIC-User-Agent": PROGRAMMA})
+    for v in _voci(d.get("data")):
+        img, t = v.get("image_id"), _ogg(v.get("thumbnail"))
+        w, h = _int(t.get("width")), _int(t.get("height"))
+        if v.get("is_public_domain") is True and isinstance(img, str) and re.fullmatch(r"[0-9a-f-]{36}", img) and w >= 843 and h:      # 843 e' la misura che chiedono loro
+            base = f"https://www.artic.edu/iiif/2/{img}/full"
+            r.append(_candidata("aic", "foto", v.get("id"), f"{base}/843,/0/default.jpg", 843, 843 * h / w, v.get("title"), " ".join(map(str, v.get("subject_titles") or [])), v.get("artist_title"),
+                                f"https://www.artic.edu/artworks/{v.get('id')}", sfondi.licenza("cc0"), mini=f"{base}/400,/0/default.jpg"))
+    return r
+
+
+CERCA = {"pixabay": pixabay, "pexels": pexels, "coverr": coverr, "commons": commons, "openverse": openverse, "met": met, "cleveland": cleveland, "aic": aic, "nasa": nasa}
+
+
+# ---- immagini generate: solo quando di vere non ce n'e' ----
+def genera(k, testo):
+    """Un'immagine da Cloudflare Workers AI (FLUX schnell): i byte, controllati come tutti. `k` = (sigla, «account:token»). Nessun rimando: il token va solo li'."""
+    sigla_, chiave = k
+    conto, _, gettone = chiave.partition(":")
+    if not re.fullmatch(r"[0-9a-f]{32}", conto) or not gettone:
+        raise Guasto("chiave", "Account ID o token non validi")
+    if not prenota("cloudflare", sigla_):
+        raise Guasto("limite", "limite di immagini generate di oggi raggiunto")
+    try:
+        b = _scarica(f"https://api.cloudflare.com/client/v4/accounts/{conto}/ai/run/{AI_MODELLO}", {"api.cloudflare.com"}, 8 * MB, 90,
+                     {"Authorization": f"Bearer {gettone}", "Content-Type": "application/json"}, None, 0, json.dumps({"prompt": testo[:600], "steps": 4, "seed": secrets.randbelow(2**31)}).encode())
+        d = json.loads(b)
+        if d.get("success") is not True:
+            raise ValueError
+        foto = base64.b64decode(d["result"]["image"], validate=True)
+    except Guasto as g:
+        if g.tipo == "limite":
+            finita("cloudflare", sigla_)
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise Guasto("risposta", "risposta incomprensibile") from None
+    g = guarda(foto)
+    if not g or g[1] != "foto" or min(g[2:]) < 480 or len(foto) > TETTO["foto"]:
+        raise Guasto("risposta", "l'immagine arrivata non va")
+    return foto
 
 
 # ---- quale ----
@@ -592,7 +740,15 @@ def accese():
     except (chiavi.Errore, OSError) as e:
         print(f"ATTENZIONE: collegamenti non letti, uso solo le fonti senza chiave ({e if isinstance(e, chiavi.Errore) else type(e).__name__})")
         mie, spente = {}, set()
-    return [(f, k) for f, k in mie.items()] + [(f, None) for f in LIBERE if f not in spente]
+    return [(f, k) for f, k in mie.items() if f in CERCA] + [(f, None) for f in LIBERE if f not in spente]      # chi genera non si interroga: Passo.genera
+
+
+def chiavi_ai():
+    """Le chiavi di chi genera immagini. Nessuna collegata, o archivio che non si legge: niente immagini generate."""
+    try:
+        return [(v["id"], chiavi.valore(v["id"])) for v in chiavi.elenco() if v["servizio"] == "cloudflare"]
+    except (chiavi.Errore, OSError):
+        return []
 
 
 def cerca(fonte, chiavi_, p, lingua):
@@ -646,6 +802,7 @@ class Passo:
         self.nome, self.tema, self.passa, self.cieche, self.visto = nome, "", {}, "", 0
         self.dette, self.mute, self.sospese = {}, {}, {}      # mute: miniature mancate di fila, per fonte. sospese: {scena: perche'} con una ripetuta provvisoria, che si tiene solo se non c'e' di meglio
         self.muto, self.rotti = False, set()             # muto: il montatore non risponde. rotti: file che non si aprono
+        self.generate, self.ai_ferma = 0, ""             # immagini chieste all'AI in questo giro; perche' non se ne chiedono piu'
         self.giro = 1                                    # tema: come l'AI chiama l'oggetto del video. passa: scene rimaste senza per un guasto che puo' passare
         try:
             v = json.loads((self.dove / sfondi.ARCHIVIO).read_text("utf-8"))
@@ -828,7 +985,7 @@ class Passo:
         r = {}
         for k, (p, lingua) in enumerate(tt[:4]):
             for fonte, chiavi_ in self.fonti:
-                if fonte in self.zitte or fonte == "openverse" and (k or self.giro == 2):      # dieci ricerche al giorno: una per scena, e una per il tema del video
+                if fonte in self.zitte or fonte in SOBRIE and (k or self.giro == 2):
                     continue
                 try:
                     trovate = cerca(fonte, chiavi_, p, lingua)
@@ -1001,6 +1158,61 @@ class Passo:
             perche = f"errore del programma ({type(e).__name__})"
         return {"tipo": "grafica", "chiave": chiave, "perche": perche, "data": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
+    def genera(self, i, s, limite):
+        """La voce per una scena rimasta senza foto e clip vere: un'immagine generata, se c'e' chi la genera. None = niente (resta com'era)."""
+        k = chiavi_ai()
+        if not k or self.ai_ferma:
+            return None
+        testo = next((t for t, lingua in sfondi.termini(self.d, s) if lingua == "en"), "") or ai._via(self.occhio.oggetto or self.tema) or riga(s.get("titolo") or self.d.get("titolo"), 120)
+        if not testo:
+            return None
+        richiesta = f"Realistic photograph of {riga(testo, 200)}. Natural light, sharp focus. No text, no letters, no logos, no watermarks, no recognizable faces."
+        for _ in range(AI_PROVE):
+            if self.generate >= AI_GIRO or time.monotonic() > limite:
+                return None
+            self.generate += 1
+            foto = None
+            for chiave in k:
+                try:
+                    foto = genera(chiave, richiesta)
+                    break
+                except Guasto as g:
+                    motivo = str(g)
+                    if g.tipo not in ("limite", "chiave"):
+                        break
+            if not foto:
+                self.ai_ferma = motivo
+                print(f"ATTENZIONE: immagini generate saltate: {motivo}", flush=True)
+                return None
+            g, impronta = guarda(foto), hashlib.sha256(foto).hexdigest()
+            visto, m = None, piccola(foto)
+            perche = self.occhio.chi()[1]
+            if not perche:
+                esito, perche = self.occhio.guarda(self.scheda(s), [m]) if m else (None, "miniatura")
+                x = esito[0] if esito else None
+                if x:
+                    if x["voto"] < occhio.BUONO or "si" in (x["marchi"], x["volti"]):
+                        print(f"scena {i}: l'AI scarta un'immagine generata ({riga(x['vede'], 80)}, voto {x['voto']})", flush=True)
+                        continue
+                    visto = {"controllata": True, "metro": occhio.METRO, "vede": riga(x["vede"], 80), "voto": x["voto"], "soggetto": [x["x"], x["y"]]}
+            if not visto:
+                if perche not in SENZA:
+                    return None                          # c'e' chi guarda ma adesso non puo': non entra, come le altre
+                visto = {"controllata": False, "perche_no": perche}
+            nome = f"s{i}_cloudflare_{impronta[:8]}.{g[0]}"
+            (self.dove / nome).write_bytes(foto)
+            v = {"tipo": "foto", "fonte": "cloudflare", "id": impronta[:16], "titolo": riga(testo, 80), "autore": "", "pagina": AI_PAGINA, "licenza": "Generata con AI (FLUX.1 schnell)", "licenza_url": AI_PAGINA,
+                 "credito": False, "secondi": 0, "file": nome, "larghezza": g[2], "altezza": g[3], "byte": len(foto), "sha256": impronta, "data": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                 "chiave": sfondi.chiave(self.d, s), "cercato": testo} | visto
+            if self.apre(v) is False:
+                self.butta(nome)
+                return None
+            if m:
+                v["mini"] = f"m{i}_{impronta[:8]}.{m[1]}"
+                (self.dove / v["mini"]).write_bytes(m[0])
+            return v
+        return None
+
     def possibili(self, i, s, no, limite):
         """[(scena, voce, cosa ne ha detto l'AI)] fra le immagini gia' accettate di questo video, la migliore per prima. Vanno bene per un'altra scena, non per forza per questa: l'AI le riguarda con questa davanti,
         dalle miniature salvate. Se l'AI c'e' ma adesso non puo', si tengono «non controllate» e il prossimo giro cerca ancora. Quelle caricate a mano a Google non vanno: con l'AI accesa non si riusano da sole."""
@@ -1155,7 +1367,7 @@ class Passo:
                 v = {"tipo": "grafica", "chiave": sfondi.chiave(self.d, s), "perche": perche} if perche else self.scena(i, s, self.fino_a(limite, len(mie) - n))
                 if v["tipo"] == "grafica":
                     if cambia and vecchia and vecchia["tipo"] != "grafica":
-                        v = self.resta(i, s, v, vecchia, comune, limite)
+                        v = self.genera(i, s, limite) or self.resta(i, s, v, vecchia, comune, limite)
                     elif (p := era.get(i)) and p.get("ripetuta") and p["chiave"] == v["chiave"] and p["file"] not in self.rotti and sfondi.file_di(self.casa, p):
                         self.sospese[i], v = v["perche"], p      # quella di adesso resta finche' non si sa se c'e' di meglio
                     elif (p := era.get(i)) and p["tipo"] == "grafica" and p["chiave"] == v["chiave"]:
@@ -1187,6 +1399,15 @@ class Passo:
                     self.sospese[i] = v["perche"]
                 else:
                     self.scelte[i] |= {"perche": v["perche"]}
+        # di vere non ce n'e': prima di ripetere l'immagine di un'altra scena, o di lasciarla vuota, una generata
+        for i, s in mie:
+            if manca(i) and self.scelte[i].get("perche") not in ("tempo finito", TROPPE) and (v := self.genera(i, s, limite)):
+                if i in self.passa:
+                    v["riprova"] = True                  # le fonti non rispondevano: il prossimo giro cerca di nuovo una foto vera
+                self.scelte[i] = v
+                self.sospese.pop(i, None)
+                self.salva()
+                print(racconta(i, v), flush=True)
         # le ultime, tutte insieme: cosi' si sceglie fra tutte quelle trovate
         mancano = {i: self.sospese.get(i) or self.scelte[i].get("perche") or "niente di adatto" for i, _ in mie if manca(i)}
         if mancano:

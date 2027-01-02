@@ -103,7 +103,7 @@ if (lavoro) {
 // Chiave incollata: la forma si guarda qui nel browser, prima di mandarla.
 const chiave = document.querySelector("[data-chiave]"), forma = document.querySelector("[data-forma]");
 if (chiave && forma) {
-  const nomi = { gemini: "Gemini, con chiave", openai: "OpenAI", claude: "Claude, a consumo", grok: "Grok", deepseek: "DeepSeek", telegram: "Telegram", pixabay: "Pixabay", coverr: "Coverr", pexels: "Pexels" };
+  const nomi = { gemini: "Gemini, con chiave", openai: "OpenAI", claude: "Claude, a consumo", grok: "Grok", deepseek: "DeepSeek", telegram: "Telegram", pixabay: "Pixabay", coverr: "Coverr", pexels: "Pexels", buffer: "TikTok, con Buffer", cloudflare: "Cloudflare Workers AI" };
   const forme = [[/^sk-ant-/, ["claude"]], [/^xai-/, ["grok"]], [/^(AIza|AQ\.)/, ["gemini"]], [/^\d{6,}:[\w-]{30,}$/, ["telegram"]], [/^\d{5,10}-[0-9a-f]{20,40}$/, ["pixabay"]], [/^sk-proj-/, ["openai"]], [/^sk-/, ["openai", "deepseek"]]];
   chiave.addEventListener("input", () => {
     const x = chiave.value.trim(), di = (forme.find(([r]) => r.test(x)) || [0, []])[1], qui = chiave.dataset.chiave;
@@ -121,9 +121,21 @@ if (tipi.length && tetti) {
   vedi();
 }
 
+// «Scrivi»: cambiando tema si mettono il suo formato e il suo esempio. Senza JavaScript restano quelli del tema con cui la pagina e' arrivata.
+const tema = document.querySelector("select[data-tema]");
+if (tema) tema.addEventListener("change", () => {
+  const o = tema.selectedOptions[0], f = tema.form.elements;
+  f.argomento.placeholder = o.dataset.esempio || "Es.: di cosa parla il video e i fatti veri da dire.";
+  if (o.dataset.formato && f.formato.value !== o.dataset.formato) {
+    f.formato.value = o.dataset.formato;
+    f.secondi.value = o.dataset.formato === "lungo" ? "180" : "40";
+  }
+});
+
 // Un foglio corretto e non salvato non si perde per un tocco sbagliato.
 const foglio = document.querySelector("[data-foglio]");
 if (foglio) {
+  salvato = !("cambiato" in foglio.dataset);      // scene tolte o aggiunte: non ancora salvate
   foglio.addEventListener("input", () => { salvato = false; });
   addEventListener("beforeunload", e => { if (!salvato) e.preventDefault(); });
 }

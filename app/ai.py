@@ -26,7 +26,7 @@ import chiavi, conti_ai, piano, progetto, sfondi
 
 HOST = {"gemini": "https://generativelanguage.googleapis.com", "openai": "https://api.openai.com", "claude": "https://api.anthropic.com",
         "grok": "https://api.grok.com", "deepseek": "https://api.deepseek.com", "telegram": "https://api.telegram.org",
-        "pixabay": "https://pixabay.com", "pexels": "https://api.pexels.com", "coverr": "https://api.coverr.co"}
+        "pixabay": "https://pixabay.com", "pexels": "https://api.pexels.com", "coverr": "https://api.coverr.co", "cloudflare": "https://api.cloudflare.com"}
 CONSIGLIATI = {"gemini": "gemini-3.5-flash-lite", "openai": "gpt-6-luna", "claude": "claude-haiku-5-5", "claude_piano": "haiku", "grok": "grok-4.3", "deepseek": "deepseek-flash"}
 LOCALI = ("qwen3.5:9b", "qwen3.5:4b")      # in ordine di preferenza, se ci sono
 NON_TESTO = re.compile(r"embed|ocr|tts|audio|image|whisper|moderation|realtime|transcri|live|robotics|vision|video|veo|imagen|sora|dall|search|codex", re.I)
@@ -88,6 +88,10 @@ def _chiama(v, strada, corpo=None):
             strada += "&key=" + urllib.parse.quote(k, safe="")
         elif s == "pexels":
             h["Authorization"] = k
+        elif s == "cloudflare":                          # «account:token»
+            conto, _, k = k.partition(":")
+            strada = strada.replace("CONTO", urllib.parse.quote(conto, safe=""))
+            h["Authorization"] = f"Bearer {k}"
         else:
             h |= {"x-goog-api-key": k} if s == "gemini" else {"Authorization": f"Bearer {k}"}
         if s == "claude":
@@ -238,6 +242,26 @@ def _prova(v):
             if not isinstance(u, str) or not re.fullmatch(r"\w{3,40}", u, re.A):
                 raise Guasto("risposta", "Telegram ha risposto in modo strano. Riprovare fra poco.")
             return f"Bot riconosciuto: @{u}. {_canale(v, io)}"
+        if s == "buffer":
+            import instagram, tiktok                     # qui e non in testa: tiktok importa ai
+            k = chiavi.valore(v["id"])
+            instagram.BASE = tiktok.BASE          # lo stesso Buffer
+            try:
+                try:
+                    return tiktok.prova(k)
+                except tiktok.Rifiuto as e:              # nessun canale TikTok: la chiave puo' servire per Instagram
+                    if tiktok.NESSUNO not in str(e):
+                        raise
+                    try:
+                        return instagram.prova(k)
+                    except instagram.Rifiuto as x:
+                        raise (e if instagram.NESSUNO in str(x) else x) from None
+            except progetto.Errore as e:
+                raise Guasto("rete" if type(e).__name__ == "Ignoto" else getattr(e, "tipo", "permesso"), str(e)[:1].upper() + str(e)[1:] + ".") from None
+        if s == "cloudflare":                            # l'elenco dei modelli: non genera niente, non consuma neuroni
+            if _chiama(v, "/client/v4/accounts/CONTO/ai/models/search?per_page=1").get("success") is not True:
+                raise Guasto("risposta", "Cloudflare ha risposto in modo strano. Riprovare fra poco.")
+            return "Account e token riconosciuti. La prova non genera immagini. Da adesso, se non si trova una foto vera, se ne può generare una."
         if s in chiavi.IMMAGINI:                         # una ricerca da un risultato: gratis, conta come una delle richieste dell'ora
             strada, dove = {"pixabay": ("/api/?q=coffee&per_page=3&safesearch=true", "hits"), "pexels": ("/v1/search?query=coffee&per_page=1", "photos"), "coverr": ("/videos?query=coffee&page_size=1", "hits")}[s]
             if not _lista(_chiama(v, strada), dove):
@@ -1041,7 +1065,7 @@ DI_CHI_FA = ("Messaggio utente = JSON: «argomento» e «note» di chi fa il vid
 
 
 def _copione(dati):
-    _solo(dati, ("argomento", "formato", "secondi", "lingua", "note", "codice"))
+    _solo(dati, ("argomento", "formato", "secondi", "lingua", "note", "codice", "taglio"))
     formato, secondi, lingua = dati.get("formato"), dati.get("secondi"), _lingua(dati.get("lingua"))
     if formato not in progetto.FORMATI:
         raise Guasto("dati", "Formato: short oppure lungo.")
@@ -1125,6 +1149,9 @@ def _copione(dati):
                f"Ricordare: ogni «detto» circa {a_scena} parole{' salvo richiesta' if misura else ''}, «vista» sempre in INGLESE.")
     minime = _arr(_scena(codice_si), 1 if vaghe else almeno or scene) | {"basta": 1 if vaghe or almeno else normali} | ({"maxItems": massimo} if massimo else {})
     schema = _ogg(richieste=_arr(_ogg(cosa=T, fatta={"type": "string", "enum": ["si", "no"]}, scena={"type": "integer"})) | {"maxItems": 8}, titolo=T1, descrizione=T1, tag=_arr(T, 3), scene=minime)
+    if taglio := _dato(dati, "taglio", 260, False):      # il tema scelto: dice come trattarlo. Non passa da _suo: non e' una richiesta di invito
+        dentro["taglio"] = taglio
+        sistema += " «taglio» = il tema della serie e come trattare l'argomento: seguilo nel modo di raccontare; non e' un fatto, non e' un altro argomento, non va letto ad alta voce."
     tutto = json.dumps(dentro, ensure_ascii=False)
 
     def fatto(d):
@@ -1396,17 +1423,121 @@ def _consigli(dati):
         onesto = lambda x: x and not dubbio(x) and not CONTI.search(x) and _cifre(x) <= noti
         frasi = lambda x: re.split(r"(?<=[.!?;])\s+", x)
         andamento = [y for x in d["andamento"][:3] if onesto(y := pulito(x)[:400])]
-        idee = []
-        for x in d["idee"][:5]:
-            y = {"titolo": pulito(x["titolo"])[:100], "formato": x["formato"], "argomento": pulito(x["argomento"])[:600], "perche": pulito(x["perche"])[:400], "simile": x["simile"] if 0 < x["simile"] <= len(altri) else 0}
-            detto = [y["titolo"], *frasi(y["argomento"])]          # «legno al 12%» si', «30% di visite in piu'» no
-            if y["titolo"] and y["argomento"] and not any(ORDINE_ALTRUI.search(z) for z in detto) and not any(dubbio(z) or MISURE.search(z) and not onesto(z) for z in detto):
-                idee.append(y | {"perche": y["perche"] if onesto(y["perche"]) else ""})
+        idee = _idee(d["idee"], len(altri), pulito, dubbio, onesto)
         return {"andamento": andamento, "idee": idee}, [] if idee else ["idee: nessuna buona"], avvisi
-    return sistema, tutto, _ogg(andamento=_arr(T1, 1), idee=_arr(_ogg(titolo=T1, formato={"type": "string", "enum": ["short", "lungo"]}, argomento=T1, perche=T1, simile={"type": "integer"}), 1)), 3000, fatto
+    return sistema, tutto, _ogg(andamento=_arr(T1, 1), idee=_arr(IDEA, 1)), 3000, fatto
 
 
-COMPITI = {"copione": _copione, "titolo_descrizione_tag": _titolo, "traduzione": _traduzione, "cerca": _cerca, "consigli": _consigli}
+IDEA = _ogg(titolo=T1, formato={"type": "string", "enum": ["short", "lungo"]}, argomento=T1, perche=T1, simile={"type": "integer"})
+
+
+def _idee(voci, quanti, pulito, dubbio, onesto):
+    """Le idee che reggono. quanti = video di «altri»: un «simile» oltre non esiste."""
+    r = []
+    for x in voci[:5]:
+        y = {"titolo": pulito(x["titolo"])[:100], "formato": x["formato"], "argomento": pulito(x["argomento"])[:600], "perche": pulito(x["perche"])[:400], "simile": x["simile"] if 0 < x["simile"] <= quanti else 0}
+        detto = [y["titolo"], *re.split(r"(?<=[.!?;])\s+", y["argomento"])]          # «legno al 12%» si', «30% di visite in piu'» no
+        if y["titolo"] and y["argomento"] and not any(ORDINE_ALTRUI.search(z) for z in detto) and not any(dubbio(z) or MISURE.search(z) and not onesto(z) for z in detto):
+            r.append(y | {"perche": y["perche"] if onesto(y["perche"]) else ""})
+    return r
+
+
+# --- il report della sezione «Consigli»: i dati li raccoglie la dashboard (pannello/consigli_pagina.py)
+SEZIONI = ("temi", "canale", "youtube", "piu_visti", "altri", "tiktok", "pubblicati", "uscite", "non_ancora_su_tiktok", "in_preparazione", "problemi", "consumi")
+PEZZI = ("come_va", "funziona", "non_funziona", "fare")
+# ritmo e orari consigliati sono proposte, non numeri dei dati: «tre Short a settimana», «alle 18». Si tolgono prima del controllo, che guarda il resto
+PROPOSTA = re.compile(r"\b(?:alle|dalle|verso le|entro le|tra le|fra le|e le)\s+(?:[01]?\d|2[0-3])(?:[:.][0-5]\d)?(?![\d%])|"
+                      r"\b(?:[1-7]|un[oa]?|due|tre|quattro|cinque|sei|sette)\s+(?:(?:short|video|post)(?:\s+(?:cort\w|lungh\w))?\s+)?(?:volt[ae]\s+)?(?:al giorno|a settimana|alla settimana|al mese)\b|"
+                      r"\b(?:nei|nelle) prossim[ie] (?:[1-9]|[12]\d|30) (?:giorni|settimane)\b|\bogni (?:[2-9]|due|tre) giorni\b", re.I)
+# nel report TikTok e Telegram si nominano: qui si fermano solo gli ordini a chi guarda e la pubblicita' arrivata da un titolo altrui
+ORDINE_REPORT = re.compile(rf"{MENZIONI[0].pattern}|\b(?:whatsapp|onlyfans|bitcoin|criptovalut\w*)\b|{_SEP}(?:scrivi(?:mi|ci)|contatt(?:a|ate)\w*|clicc(?:a|ate)|compr(?:a|ate)|acquist(?:a|ate)|invest(?:i|ite)|visit(?:a|ate) il|segui(?:mi|ci))(?!\w)", re.I)
+
+
+def _foglia(x, dove, giu=0):
+    """Numeri, si'/no, testi corti, liste e oggetti: niente altro arriva al modello."""
+    if x is None or type(x) is bool or type(x) is int and 0 <= x < 10 ** 12:
+        return x
+    if isinstance(x, str) and len(x) <= 300:
+        return _via(x).strip()
+    if giu < 3 and isinstance(x, list) and len(x) <= 60:
+        return [_foglia(y, dove, giu + 1) for y in x]
+    if giu < 3 and isinstance(x, dict) and len(x) <= 24 and all(isinstance(k, str) and re.fullmatch(r"[a-z_]{1,32}", k) for k in x):
+        return {k: _foglia(y, dove, giu + 1) for k, y in x.items()}
+    raise Guasto("dati", f"{dove}: dati non validi.")
+
+
+def _rapporto(dati):
+    """Come sta andando e cosa fare, da tutto quello che il programma ha in locale. Stesse regole di «consigli»: numeri solo copiati, niente conti."""
+    _solo(dati, ("oggi", *SEZIONI))
+    d = {k: _foglia(x, k) for k, x in dati.items()}
+    tutto = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
+    if len(tutto) > 40_000:
+        raise Guasto("dati", "Troppi dati per un report solo.")
+    altri = d.get("altri") if isinstance(d.get("altri"), list) else []
+    suoi = json.dumps({k: x for k, x in d.items() if k != "altri"}, ensure_ascii=False)      # un indirizzo nel titolo di un altro non e' dato dall'utente
+
+    def valori(x):
+        if isinstance(x, (dict, list)):
+            return {n for y in (x.values() if isinstance(x, dict) else x) for n in valori(y)}
+        return set() if x is None or type(x) is bool else _cifre(str(x))
+    noti = valori(d)
+    sistema = (f"Compito: report per chi tiene un canale video (YouTube, TikTok, Telegram). Dati: «youtube» = suoi ultimi video coi numeri, «piu_visti», «tiktok», «pubblicati» = dove e' uscito ogni video, "
+               "«uscite» = cosa e' stato pubblicato e quando, «non_ancora_su_tiktok», «in_preparazione», «problemi», «consumi», «altri» = video recenti di canali altrui sugli stessi argomenti. " + _regole("it") +
+               "Italiano semplice, frasi corte, parole di tutti i giorni. "
+               "Numeri: solo copiati dai dati; vietati calcoli, medie, percentuali, punteggi, confronti in numeri, promesse di visite. Dati pochi o mancanti: dirlo chiaro. "
+               "«come_va»: da 1 a 4 frasi. «funziona» e «non_funziona»: da 0 a 4 frasi l'una, solo cose che si vedono nei dati (argomento, titolo, durata, formato, giorno, ora, posto). "
+               "«fare»: da 2 a 6 frasi, cosa fare nei prossimi giorni: ritmo, giorno e ora, temi, problemi da sistemare. "
+               "«temi» nei dati = le serie che ha gia', con quanti video; nella risposta «temi» = da 0 a 3 serie nuove adatte a lui, «nome» di poche parole e «come» = una riga su come trattarle. "
+               "«idee»: da 2 a 5 video nuovi, diversi dai suoi, mai copie dei titoli altrui. Di ogni idea: «titolo» massimo 70 caratteri; «formato» short o lungo; «argomento» = 2 o 3 frasi, cosa mostrare; "
+               "«perche» = una frase, da quale dato nasce; «simile» = sempre 0.")
+
+    def fatto(r):
+        avvisi = []
+        pulito = lambda x: _pulito(x, suoi, avvisi)
+        dubbio = lambda x: any(m[0].lower() not in suoi.lower() for m in FORSE.finditer(x))
+        onesto = lambda x: x and not dubbio(x) and not CONTI.search(x) and _cifre(x) <= noti
+        buona = lambda k, x: x and not ORDINE_REPORT.search(x) and onesto(PROPOSTA.sub(" ", x).strip() if k == "fare" else x)
+        tolte, esce = 0, {}
+        for k in PEZZI:
+            esce[k] = [y for x in r[k][:6] if buona(k, y := pulito(x)[:400])]
+            tolte += len(r[k][:6]) - len(esce[k])
+        esce["idee"] = _idee(r["idee"], 0, pulito, dubbio, onesto)
+        esce["temi"] = [y for x in (r.get("temi") or [])[:3] if (y := {"nome": pulito(x["nome"])[:40], "come": pulito(x["come"])[:200]})["nome"] and all(not ORDINE_ALTRUI.search(z) and onesto(z) for z in y.values() if z)]
+        if tolte:
+            avvisi.append(f"Tolte {tolte} frasi che facevano conti, davano numeri non presenti nei dati o non erano consigli.")
+        return esce, [] if esce["come_va"] or esce["fare"] else ["report: nessuna frase buona (numeri non nei dati o conti)"], avvisi
+    return sistema, tutto, _ogg(**{k: _arr(T1, int(k in ("come_va", "fare"))) for k in PEZZI}, idee=_arr(IDEA), temi=_arr(_ogg(nome=T1, come=T))), 4000, fatto
+
+
+def _proponi(dati):
+    """Tre argomenti nuovi per un tema, senza ripetere i video gia' fatti."""
+    _solo(dati, ("taglio", "fatti", "lingua"))
+    lingua, taglio, fatti = _lingua(dati.get("lingua")), _dato(dati, "taglio", 260), dati.get("fatti")
+    if not isinstance(fatti, list) or len(fatti) > 60 or not all(isinstance(x, str) and len(x) <= 150 for x in fatti):
+        raise Guasto("dati", "Video gia' fatti: elenco non valido.")
+    fatti = [" ".join(LINK.sub(" ", _via(x)).split()) for x in fatti]
+    tutto = json.dumps({"tema": taglio, "gia_fatti": fatti}, ensure_ascii=False)
+    sistema = (f"Compito: proponi 3 argomenti per il prossimo video di una serie, lingua «{lingua}». {_regole(lingua)}«tema» = la serie e come trattarla. «gia_fatti» = titoli dei video che ha gia': "
+               "niente doppioni ne' quasi uguali. Ogni voce di «argomenti» = una o due frasi, cosa raccontare, concreta e diversa dalle altre; niente numeri o date che non sai certi.")
+    liscio = lambda x: " ".join(re.findall(r"\w+", x.casefold()))
+
+    def fatto(d):
+        avvisi, r = [], []
+        visti = [liscio(x) for x in fatti if liscio(x)]
+        for x in d["argomenti"][:6]:
+            y = _pulito(x, tutto, avvisi)[:300]
+            if y.split() != x.split():                        # con un indirizzo tolto resta mezza frase: si scarta
+                continue
+            z = liscio(y)
+            if z and not ORDINE_REPORT.search(y) and not CONTI.search(y) and not any(m[0].lower() not in tutto.lower() for m in FORSE.finditer(y)) and not any(v == z or len(v) > 12 and v in z for v in visti):
+                r.append(y); visti.append(z)
+        if not r:
+            return {}, ["argomenti: nessuno nuovo e buono"], avvisi
+        return {"argomenti": r[:3]}, [] if len(r) >= 3 else [Manca("argomenti: ne servono 3 nuovi", "Ne è uscito meno di tre.")], avvisi
+    return sistema, tutto, _ogg(argomenti=_arr(T1, 1)), 700, fatto
+
+
+COMPITI = {"proponi": _proponi, "copione": _copione, "titolo_descrizione_tag": _titolo, "traduzione": _traduzione, "cerca": _cerca, "consigli": _consigli, "rapporto": _rapporto}
 
 
 def scrivi(i, modello, compito, dati, giri=2):
@@ -1509,7 +1640,7 @@ def _comando(a):
         chiavi.scollega(i)
         return {}
     if c == "modifica":
-        return {"collegamento": chiavi.modifica(i, **_entrata(("nome", "tipo", "tetto_giorno", "tetto_mese", "predefinita", "voce")))}
+        return {"collegamento": chiavi.modifica(i, **_entrata(("nome", "tipo", "tetto_giorno", "tetto_mese", "predefinita", "voce", "scade")))}
     if c == "aggiungi":
         d = _entrata(("servizio", "nome", "tipo", "busta", "tetto_giorno", "tetto_mese", "predefinita", "voce"))
         if not all(isinstance(d.get(k), str) for k in ("servizio", "nome", "tipo", "busta")):

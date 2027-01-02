@@ -106,14 +106,14 @@ Format: Layer, Start, End, Style, Text
 """ + "".join(f"Dialogue: 0,{t(a)},{t(b)},S,{pulito(r)}\n" for a, b, r in srt), "utf-8")
 
 
-def consegna(tmp, out, d, desc, sec, muto, vuote=None):
+def consegna(tmp, out, d, desc, sec, muto, vuote=None, sintetico=False):
     """Uscite tutte nuove o tutte vecchie: scheda.json via per prima e rimessa per ultima (senza, non si carica)."""
     if (out / "caricamento_in_corso").exists():
         raise Errore("caricamento su YouTube in corso o rimasto a meta' (caricamento_in_corso): non si rimonta adesso")
     (out / "scheda.json").unlink(missing_ok=True)
     for n in ("video.mp4", "miniatura.jpg", "sottotitoli.srt"):
         Path(tmp, n).replace(out / n)
-    scheda(out, d, desc, sec, muto, vuote)
+    scheda(out, d, desc, sec, muto, vuote, sintetico)
     if (out / "caricato.json").exists():
         print("ATTENZIONE: su YouTube c'e' ancora la versione di prima")
 
@@ -299,12 +299,28 @@ def col_logo(n, sotto, W, H):
             f"{sotto}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[f];[f][l]overlay=x={round(x * W / 1080)}:y={round(y * H / 1920)},format=yuv420p[v]")
 
 
-def scheda(out, d, desc, sec, muto, vuote=None):
+def scheda(out, d, desc, sec, muto, vuote=None, sintetico=False):
     """vuote: le scene senza immagine cosi' come sono nel video; None = questo video non ha foto dietro le scene."""
     (out / "scheda.json").write_text(json.dumps({
         "titolo": d["titolo"], "descrizione": desc, "tag": d.get("tag", []), "categoria": str(d.get("categoria", "28")),
         "lingua": d.get("lingua", "it"), "per_bambini": bool(d.get("per_bambini", False)),
-        "secondi": sec, "muto": muto} | ({} if vuote is None else {"vuote": vuote}), ensure_ascii=False, indent=1), "utf-8")
+        "secondi": sec, "muto": muto} | ({} if vuote is None else {"vuote": vuote}) | ({"sintetico": True} if sintetico else {}), ensure_ascii=False, indent=1), "utf-8")
+
+
+def ripete(musica, totale, tmp):
+    """Gli ingressi di ffmpeg per la musica. Piu' corta del video: le ripetizioni si fondono una nell'altra (4 secondi), senza lo stacco secco alla ripartenza."""
+    lunga = durata(musica)
+    sfuma = min(4.0, lunga / 4)
+    volte = math.ceil((totale - sfuma) / (lunga - sfuma)) if lunga >= 8 else 1
+    if totale <= lunga or not 1 < volte <= 40:      # ci sta tutta, o e' un pezzetto di pochi secondi: si ripete com'e'
+        return ["-stream_loop", "-1", "-i", musica]
+    catena, prima = [], "[0:a]"
+    for i in range(1, volte):
+        catena.append(f"{prima}[{i}:a]acrossfade=d={sfuma:.2f}:c1=qsin:c2=qsin[g{i}]")
+        prima = f"[g{i}]"
+    unita = f"{tmp}/musica.flac"
+    ff(*[x for _ in range(volte) for x in ("-i", musica)], "-filter_complex", ";".join(catena), "-map", prima, "-t", totale + 1, unita)
+    return ["-i", unita]
 
 
 def monta(nome, muto=False):
@@ -435,7 +451,7 @@ def monta(nome, muto=False):
         suono = any(pcm)
         norm = "loudnorm=I=-14:TP=-1.5:LRA=11," if suono or d.get("musica") else ""
         if d.get("musica"):
-            ent += ["-stream_loop", "-1", "-i", musica]
+            ent += ripete(musica, tot / FPS, tmp)
             g = float(d.get("volume_musica", 0.12 if suono else 0.6))
             au = f"[2:a]aresample={HZ},volume={g}[m];[1:a][m]amix=inputs=2:duration=first:normalize=0,{norm}aresample={HZ}[a]"
             if LIBRERIA.fullmatch(d["musica"]):      # quella della libreria entra e esce piano, e si abbassa mentre la voce parla
@@ -453,7 +469,7 @@ def monta(nome, muto=False):
         ff(*ent, "-filter_complex", au, "-map", "[v]" if brucia or marchio else "0:v", "-map", "[a]",
            *(["-c:v", "libx264", "-preset", "medium", "-crf", "19", *COLORE] if brucia or marchio else ["-c:v", "copy"]),
            "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-t", tot / FPS, "-movflags", "+faststart", f"{tmp}/video.mp4")
-        consegna(tmp, out, d, desc, tot / FPS, muto, vivo.vuote() if vivo else None)
+        consegna(tmp, out, d, desc, tot / FPS, muto, vivo.vuote() if vivo else None, bool(vivo) and any(v.get("fonte") == "cloudflare" for v in vivo.usate.values()))
     for a in avvisi:
         print("ATTENZIONE:", a)
     print(f"fatto: uscite/{nome}/video.mp4  {W}x{H}  {tot/FPS:.1f}s")

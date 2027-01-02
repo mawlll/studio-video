@@ -49,7 +49,7 @@ TIPI = {"titolo", "elenco", "codice", "clip", "immagine", "battuta"}
 COMUNI = {"tipo", "voce", "audio", "secondi", "capitolo"}
 CHIAVI = {"titolo": {"titolo", "sotto", "figura", "cerca", "cerca_it"}, "elenco": {"titolo", "punti", "figura", "quando", "cerca", "cerca_it"}, "codice": {"titolo", "codice", "figura"},
           "clip": {"file", "scritta", "da", "a", "velocita", "copri"}, "immagine": {"file", "scritta", "copri"}, "battuta": {"da"}}
-TESTATA = {"formato", "lingua", "titolo", "descrizione", "tag", "categoria", "colore", "voce", "musica", "volume_musica", "miniatura",
+TESTATA = {"tema", "formato", "lingua", "titolo", "descrizione", "tag", "categoria", "colore", "voce", "musica", "volume_musica", "miniatura",
            "sottotitoli_video", "per_bambini", "scene", "sopra", "volume_originale", "fermo", "stile", "movimento", "logo", "immagini", "titolo_video", "invito"}
 
 
@@ -156,6 +156,8 @@ def leggi(nome):
     except ValueError as e:
         raise Errore(f"video.json non valido: {e}")
     _chiavi(d, TESTATA, "video.json")
+    if d.get("tema") is not None and not (isinstance(d["tema"], str) and re.fullmatch(r"[a-z][a-z0-9_]{1,24}", d["tema"])):      # come pannello/temi.py
+        raise Errore("tema: non valido")
     if d.get("formato") not in FORMATI:
         raise Errore("formato: short oppure lungo")
     for k in ("titolo", "descrizione", "lingua", "colore", "voce", "musica", "sopra", "stile"):

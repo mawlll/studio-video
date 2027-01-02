@@ -1,6 +1,7 @@
 """Pagina «Aiuto»: come si toglie un video e si cambiano i testi, poi quello che si fa solo sul PC, detto per intero. Ogni «si cambia sul PC» delle altre pagine porta qui. Testo fisso: niente dai file."""
 from types import SimpleNamespace
 from starlette.routing import Route
+import segnala
 
 C = SimpleNamespace()
 RILANCIA = """rilancia avvia. Apri il terminale in quella cartella e scrivi, su Windows: <code>powershell -ExecutionPolicy Bypass -File .\\avvia.ps1</code>, su Linux e Mac: <code>bash avvia.sh</code>"""
@@ -16,7 +17,7 @@ TESTO = f"""<h1>Aiuto</h1>
 <section id="musica"><h2>Mettere una musica</h2><p>La strada corta: in «Scrivi», subito sopra «Salva e fai tutto», c'è «Musica». Carichi il file lì, è scelto da solo, e parti. Oppure:</p><ol class="istruzioni"><li>In <a href="/musica">Musica</a> carica il file. In poco tempo compare fra i tuoi brani, e lo puoi ascoltare.</li>
 <li>In <a href="/scrivi">Scrivi</a>, nel foglio del video, scegli «Musica sotto» e sposta il cursore del volume. «Ascolta voce e musica» ti fa sentire l'effetto. Poi «Salva e fai tutto».</li></ol>
 <p class="nota">La musica entra e esce piano, ricomincia se è corta e si abbassa quando la voce parla. Vuoi sempre la stessa? In Musica, «Per tutti i prossimi video»: ogni video nuovo parte con quel brano e quel volume, e in «Scrivi» lo cambi o lo togli. Un brano usato da un video non ancora su YouTube non si elimina.</p></section>
-<section id="idee"><h2>Avere idee per i prossimi video</h2><p>In <a href="/numeri#consigli">Numeri</a>, «Consigli» mostra come vanno gli ultimi video, cosa esce su YouTube sugli stessi argomenti e qualche idea scritta dall'AI, se c'è una chiave che non costa. Si rifanno da soli una volta alla settimana. «Scrivi il copione» porta l'idea nel modulo: rileggila prima di usarla.</p></section>
+<section id="idee"><h2>Avere idee per i prossimi video</h2><p>In <a href="/consigli">Consigli</a>, si tengono i temi (le tue serie) e il piano della settimana, e «Genera consigli» fa scrivere all'AI un report da tutti i dati del programma: come sta andando, cosa funziona, cosa fare. Più sotto, la stessa pagina mostra come vanno gli ultimi video, cosa esce su YouTube sugli stessi argomenti e qualche idea scritta dall'AI, se c'è una chiave che non costa. Si rifanno da soli una volta alla settimana. «Scrivi il copione» porta l'idea nel modulo: rileggila prima di usarla.</p></section>
 <section id="togliere"><h2>Togliere un video, subito</h2><ol class="istruzioni">
 <li>Apri il video in <a href="/progetti">Progetti sul PC</a>, poi «Togliere il video».</li>
 <li>Scegli: privato su YouTube, via da Telegram, o tutte e due. C'è una conferma sola.</li>
@@ -28,6 +29,11 @@ TESTO = f"""<h1>Aiuto</h1>
 <p class="nota">Se era già su YouTube, lì resta, privato: si cancella da YouTube Studio. Rimesso, non si carica una seconda volta.</p></section>
 <section id="testi"><h2>Cambiare titolo, descrizione e tag</h2><p>In <a href="/">Canale</a> apri il video e scrivi. Vedi prima e dopo, e su YouTube cambia solo dopo il tuo sì. I testi di prima restano salvati: «Rimetti com'era», in fondo alla pagina del video, li riporta.</p>
 <p class="nota">Costa circa 52 punti dei 10.000 al giorno. Se è in corso un montaggio o un caricamento, aspetta che finisca; dopo mezz'ora in fila non parte, e il testo resta salvato.</p></section>
+<section id="descrizioni"><h2>Link di affiliazione e sponsor</h2><p>In <a href="/descrizioni">Descrizioni</a> scrivi i testi che vanno in tutti i video: per ognuno scegli prima o dopo la descrizione, e se va su YouTube o Telegram. Dal video puoi toglierne qualcuno solo lì.</p>
+<p>I video nuovi li hanno al caricamento. Quelli già su YouTube cambiano solo da «Aggiorna i video già caricati»: prima vedi l'elenco e il costo, circa 51 punti a video. Spegnendo un blocco e aggiornando di nuovo si toglie, senza toccare il resto.</p>
+<p class="nota">Le descrizioni tradotte in altre lingue non cambiano.</p></section>
+<section id="collegati"><h2>Collegare uno Short al video lungo</h2><p>Nella pagina di uno Short premi «Collega il video lungo»; in quella di un video lungo, «Collega gli Short». Il link va in tutte e due le descrizioni: prima lo salvi, poi guardi cosa cambia e confermi la scrittura su YouTube. Scollegando si toglie.</p>
+<p>Nella descrizione di uno Short i link non si cliccano. Il «Video correlato», che invece si clicca, si sceglie solo a mano in YouTube Studio: la pagina ti porta lì.</p></section>
 <section id="pc"><h2>Cose da fare sul PC</h2><p>Le chiavi del canale YouTube e la spesa massima non si toccano da questa pagina: così, se qualcuno ci entra, lì non arriva.</p></section>
 <section id="env"><h2>Cambiare un'impostazione</h2><ol class="istruzioni">
 <li>Sul PC apri la cartella del programma: è quella che contiene il file <code>compose.pannello.yml</code>.</li>
@@ -42,6 +48,7 @@ TESTO = f"""<h1>Aiuto</h1>
 <tr><th scope="row"><code>TETTO_<wbr>MASSIMO_<wbr>MESE</code></th><td>Lo stesso, al mese. Senza, 20</td></tr>
 <tr><th scope="row"><code>GEMINI_<wbr>TETTO_<wbr>GIORNO</code></th><td>Dollari al giorno per la chiave Gemini a pagamento scritta in .env</td></tr>
 <tr><th scope="row"><code>OLLAMA_<wbr>URL</code>, <code>LOCALI</code></th><td>Modelli su questo PC</td></tr>
+<tr><th scope="row"><code>SEGNALAZIONI_<wbr>URL</code></th><td>Facoltativo. L'indirizzo https a cui mandare le segnalazioni dei problemi: senza, la voce «Segnala un problema» non c'è</td></tr>
 <tr><th scope="row"><code>WIKIMEDIA_<wbr>CONTATTO</code></th><td>Facoltativo. Una tua pagina web o un indirizzo da dare a Wikimedia, che lo chiede ai programmi: senza, può rispondere più lentamente. Va solo a loro</td></tr></table></div></section>
 <section id="immagini"><h2>Cercare le immagini di un video</h2><p>Lo fa «Fai tutto», dopo la voce e prima del montaggio. Nella pagina del video, sezione Immagini, «Cambia» ne cerca un'altra per quella scena: poi il video va rimontato, e finché non lo è non si carica.</p>
 <p>Se vicino a «Pubblica» leggi «Guarda le immagini: marchi e volti», l'AI non le ha controllate: aprile una per una prima di pubblicare.</p>
@@ -68,6 +75,21 @@ TESTO = f"""<h1>Aiuto</h1>
 <p class="nota">Se il permesso è solo scaduto bastano il quarto e il quinto passo. I nomi sul sito di Google possono cambiare.</p></section>"""
 
 
+# solo con TikTok collegato: se no l'aiuto resta quello di sempre
+SOLO = "Il post su Telegram non parte da solo: si manda dopo, a video uscito."
+CON_TIKTOK = "Il post su Telegram, se lasci la spunta, parte da qui quando il video è uscito: a quell'ora serve il PC acceso."
+TIKTOK = """<section id="tiktok"><h2>Mandare gli Short anche su TikTok</h2><p>«Pubblica» e «Programma» chiedono dove va il video: YouTube, Telegram, TikTok. Togli la spunta a quello che non vuoi. Vale per gli Short fino a 3 minuti; uno già pubblico si manda dalla sua pagina, alla voce «TikTok». In «Descrizioni» puoi mettere un blocco di testo anche qui (di serie no: i link non si aprono).</p>
+<p><b>Instagram:</b> se in Buffer c'è anche un canale Instagram professionale, c'è pure la sua spunta: lo Short esce come Reel, con lo stesso file e le stesse regole. Nella didascalia i link non si aprono.</p>
+<p>In coda si può annullare. Uscito, si toglie solo dal sito di TikTok, dal tuo profilo. Se non si sa se è uscito non lo rimando da solo: guarda sul profilo e dimmi se c'è o no.</p>
+<p class="nota">Se cambi la data a mano in YouTube Studio, TikTok esce lo stesso all'ora di prima: cambiala da qui. La chiave di Buffer dura al massimo un anno: quando scade, rifalla e incollala in <a href="/collegamenti">Collegamenti</a>.</p></section>"""
+INSIEME = TESTO.replace(SOLO, CON_TIKTOK).replace('<section id="eliminare">', TIKTOK + '\n<section id="eliminare">')
+
+
+# solo con SEGNALAZIONI_URL
+SEGNALA = """
+<section id="segnala"><h2>Segnalare un problema</h2><p><a href="/segnala?da=/aiuto">Segnala un problema</a>: scrivi che cosa è successo, guardi l'anteprima di quello che parte, poi lo mandi a chi mantiene il programma. Parte solo quando tocchi «Invia».</p></section>"""
+
+
 def rotte(**k):
     C.__dict__.update(k)
-    return [Route("/aiuto", lambda req: C.mostra(req, TESTO))]
+    return [Route("/aiuto", lambda req: C.mostra(req, (INSIEME if C.tiktok() else TESTO) + (SEGNALA if segnala.indirizzo() else "")))]

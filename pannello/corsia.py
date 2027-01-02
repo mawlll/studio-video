@@ -5,14 +5,16 @@ La pagina legge esiti/collegamenti.json (elenco e conti, mai una chiave), esiti/
 import json, os, re, threading, time
 from pathlib import Path
 import canale_comune as cc
+import segnala
+import temi
 from avvisi import log
 from comando import domanda
-from comune import AZIONI_AI, ESITI, ESITI_AI, IDCHIAVE, PESO_AI, RICHIESTA, RICHIESTE_AI, SCADE, USCITE, Rotto, leggi_json, pulisci, scrivi_json
+from comune import AZIONI_AI, ESITI, ESITI_AI, IDCHIAVE, NOME, PESO_AI, RAPPORTI, RAPPORTI_TENUTI, RAPPORTO_DURA, RICHIESTA, RICHIESTE_AI, SCADE, USCITE, Rotto, accenti, chiave_buffer, leggi_json, pulisci, scrivi_json
 
 AMBIENTE = ("SEGRETI", "COLLEGAMENTI", "TG_FILE", "OLLAMA_URL", "OLLAMA_MODELLO", "LOCALI", "FUSO", "TG_CANALE", "TETTO_MASSIMO_GIORNO", "TETTO_MASSIMO_MESE",
             "GEMINI_API_KEY", "GEMINI_API_KEY_PAGAMENTO", "GEMINI_TETTO_GIORNO", "CLAUDE_CODA", "GEMINI_CODA", "CODEX_CODA")
-CAMPI = {"aggiungi": {"servizio", "nome", "tipo", "busta", "tetto_giorno", "tetto_mese", "predefinita", "voce"}, "modifica": {"nome", "tipo", "tetto_giorno", "tetto_mese", "predefinita", "voce"},
-         "scollega": set(), "prova": set(), "modelli": set(), "scrivi": {"id", "modello", "compito", "dati"}, "salva": {"nome", "video", "base", "sopra", "invito", "parti"}, "fonte": {"fonte", "accesa"}}
+CAMPI = {"aggiungi": {"servizio", "nome", "tipo", "busta", "tetto_giorno", "tetto_mese", "predefinita", "voce"}, "modifica": {"nome", "tipo", "tetto_giorno", "tetto_mese", "predefinita", "voce", "scade"},
+         "scollega": set(), "prova": set(), "modelli": set(), "scrivi": {"id", "modello", "compito", "dati"}, "salva": {"nome", "video", "base", "sopra", "invito", "parti", "da", "impronta"}, "fonte": {"fonte", "accesa"}, "canale_tiktok": {"canale"}, "canale_instagram": {"canale"}, "butta": {"report"}, "temi": {"op", "id", "nome", "come", "formato", "acceso", "giorni", "voci"}, "segnala": {"testo"}}
 TEMPO, TEMPO_TESTI = 120, 3000                           # testi: due richieste lente, fino a 15 minuti l'una
 TIENI, TIENI_TESTI, OGNI = 300, 40, 300
 QUADRO = ESITI / "collegamenti.json"
@@ -39,6 +41,17 @@ def comando(argomenti, dati=None, tempo=TEMPO):
             "errore": "Ci ha messo troppo ed è stato fermato. Se era già partita, la richiesta resta contata." if codice is None else "Il programma si è fermato senza rispondere. Riprova."}
 
 
+def tiktok(argomenti, rete="tiktok"):
+    """(riuscito, uscita o motivo) di app/tiktok.py (o instagram.py): il motivo e' gia' scritto per chi legge, mancano gli accenti."""
+    righe = []
+    codice, fuori = domanda([f"{rete}.py", *argomenti], b"", TEMPO, righe.append, AMBIENTE)
+    if codice == 0:
+        return True, pulisci(fuori.decode("utf-8", "replace"), 1 << 16).strip()
+    u = next((r[8:].removeprefix("esito ignoto: ") for r in reversed(righe) if r.startswith("ERRORE: ")), "")
+    u = accenti(pulisci(u, 300)).rstrip(".")
+    return False, u[:1].upper() + u[1:] + "." if " " in u else "Buffer non risponde: riprova fra poco."
+
+
 def piano(quale):
     """A che punto e' un abbonamento, solo per accorgersi che e' cambiato: a leggerlo davvero e' app/piano.py."""
     if not os.environ.get(quale):
@@ -50,6 +63,19 @@ def piano(quale):
         return None
 
 
+def pota_rapporti():
+    """Via i report scaduti o oltre il numero tenuto. Il nome comincia con l'ora in nanosecondi: l'ordine e' quello del tempo."""
+    try:
+        RAPPORTI.mkdir(exist_ok=True)
+        nomi = sorted(x.name for x in os.scandir(RAPPORTI) if x.name.endswith(".json") and RICHIESTA.fullmatch(x.name[:-5]))
+        vecchio = time.time() - RAPPORTO_DURA
+        for k, n in enumerate(reversed(nomi)):
+            if k >= RAPPORTI_TENUTI or int(n[:19]) / 1e9 < vecchio:
+                (RAPPORTI / n).unlink(missing_ok=True)
+    except OSError:
+        log.warning("report dei consigli non riordinati", exc_info=True)
+
+
 class Corsia:
     def __init__(self, fine, occupato, tutto=lambda nome: False, scrive=None):
         """`occupato(nome)` dice se l'altra corsia sta lavorando su quel progetto; `tutto(nome)` le chiede «Fai tutto», dopo un salvataggio che lo vuole (`parti`);
@@ -58,11 +84,13 @@ class Corsia:
         self.fine, self.occupato, self.uno, self.voci = fine, occupato, threading.RLock(), []
         self.quadro, self.letto, self.segni, self.indietro = {"ora": 0, "pubblica": None, "collegamenti": [], "conti": None, "modelli": {}, "guasto": None}, -9e9, None, True
         self.muta = 0
-        self.rimetti(); ESITI_AI.mkdir(exist_ok=True)
+        self.rimetti(); ESITI_AI.mkdir(exist_ok=True); pota_rapporti()
         try:
             self.voci = (leggi_json(ESITI / "ai.json", 4 << 20) or {"voci": []})["voci"]
             m = (leggi_json(QUADRO, 4 << 20) or {}).get("modelli")
             self.quadro["modelli"] = m if isinstance(m, dict) else {}
+            vecchio = leggi_json(QUADRO, 4 << 20) or {}
+            self.quadro |= {k: vecchio[k] for k in ("tiktok", "instagram") if isinstance(vecchio.get(k), dict)}
         except (Rotto, KeyError):                        # solo storia: si riparte da vuoto, niente puo' ripartire due volte (vedi `prendi`)
             log.warning("esiti/ai.json non si legge: storia dei testi ricominciata")
         for v in self.voci:
@@ -178,26 +206,65 @@ class Corsia:
         if a in ("scrivi", "salva"):                     # mai per «aggiungi»: li' dentro c'e' la busta
             try:
                 scrivi_json(ESITI_AI / f"{i}.json", {"dati": dati, "foglio": d.get("foglio"), "risposta": r}, 5)
+                if a == "scrivi" and dati.get("compito") == "rapporto" and r["ok"]:      # il report resta, anche quando la richiesta e' dimenticata
+                    pota_rapporti()
+                    scrivi_json(RAPPORTI / f"{i}.json", {"ora": time.time(), "nome": r.get("nome"), "modello": r.get("modello"), "report": r["risultato"], "avvisi": r.get("avvisi") or [],
+                                                         "guardato": (d.get("foglio") or {}).get("guardato") or []}, 5)
             except OSError:
                 r, testo = {"ok": False}, "Il risultato non si è potuto scrivere sul disco."
         with self.uno:
             v |= {"stato": "fatto" if r["ok"] else "errore", "testo": pulisci(testo if r["ok"] else r.get("errore") or testo, 500), "fine": time.time(),
                   "tipo": pulisci(r.get("tipo") or "", 20), "nuovo": (r.get("collegamento") or {}).get("id") if a == "aggiungi" and r["ok"] else None}
         # prima i conti, poi «fatto»: chi guarda l'esito trova gia' l'elenco aggiornato
-        if a != "salva":
-            self.rileggi(chi=d.get("chi") if a in ("prova", "modelli") and r["ok"] else None, modelli=r.get("modelli"))
+        if a not in ("salva", "butta", "temi", "segnala"):
+            self.rileggi(chi=d.get("chi") if a in ("prova", "modelli") and r["ok"] else None, modelli=r.get("modelli"), tiktok=a in ("aggiungi", "prova", "scollega", "canale_tiktok", "canale_instagram"))
         self.salva()
 
     def lavora(self, a, chi, dati, v):
+        if a == "segnala":                               # il testo non finisce ne' negli esiti ne' nei registri
+            return segnala.dal_modulo(dati.get("testo"))
         if a == "salva":
             with self.scrive:
                 if isinstance(dati.get("nome"), str) and self.occupato(dati["nome"]):
                     return {"ok": False, "tipo": "occupato", "errore": "Su questo progetto sto già lavorando: aspetta che finisca, o fermalo dalla sua pagina."}
                 r = comando(["bozza.py"], {k: x for k, x in dati.items() if k != "parti"})
+            if r["ok"] and isinstance(dati.get("video"), dict) and "tema" in dati["video"]:      # il tema scelto nel foglio vale piu' di uno dato a mano prima
+                try:
+                    d = temi.leggi(severo=True)
+                    if d["assegnati"].pop(r["nome"], None) is not None:
+                        scrivi_json(temi.FILE, d, 5)
+                except (temi.No, OSError):
+                    log.warning("temi non aggiornati dopo un salvataggio")
             return r | {"partito": self.tutto(r["nome"])} if r["ok"] and dati.get("parti") is True else r
+        if a == "temi":
+            try:
+                scrivi_json(temi.FILE, temi.cambia(temi.leggi(severo=True), dati), 5)
+            except temi.No as e:
+                return {"ok": False, "tipo": "richiesta", "errore": str(e)}
+            except OSError:
+                return {"ok": False, "tipo": "disco", "errore": "I temi non si sono potuti scrivere sul disco."}
+            return {"ok": True, "testo": "Salvato."}
+        if a == "butta":
+            x = dati.get("report")
+            if not isinstance(x, str) or not RICHIESTA.fullmatch(x):
+                return {"ok": False, "tipo": "richiesta", "errore": "Report non valido."}
+            try:
+                (RAPPORTI / f"{x}.json").unlink(missing_ok=True)
+            except OSError:
+                return {"ok": False, "tipo": "disco", "errore": "Il report non si è potuto cancellare."}
+            return {"ok": True, "testo": "Report eliminato."}
         if a == "scrivi":
             return comando(["ai.py", "scrivi"], dati, TEMPO_TESTI)
-        return comando(["ai.py", a, *([chi] if chi else [])], dati if a in ("aggiungi", "modifica", "fonte") else None)
+        if a in ("canale_tiktok", "canale_instagram"):
+            c = dati.get("canale")
+            if not isinstance(c, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,79}", c):
+                return {"ok": False, "tipo": "richiesta", "errore": "Canale non valido."}
+            bene, x = tiktok(["scegli", c], a.removeprefix("canale_"))
+            return {"ok": True, "testo": accenti(x)} if bene else {"ok": False, "tipo": "servizio", "errore": x}
+        r = comando(["ai.py", a, *([chi] if chi else [])], dati if a in ("aggiungi", "modifica", "fonte") else None)
+        if a == "prova" and not r["ok"] and any(x["id"] == chi and x["servizio"] == "buffer" for x in self.quadro["collegamenti"]):
+            r["errore"] = accenti(r.get("errore") or "")      # le parole di app/tiktok.py, scritte per il terminale
+        return r
 
     # ---- quello che la pagina mostra ----
     def guarda(self):
@@ -210,11 +277,29 @@ class Corsia:
                 s.append(0)
         s += [piano("CLAUDE_CODA"), piano("GEMINI_CODA"), piano("CODEX_CODA")]
         passati = time.monotonic() - self.letto
+        if passati > OGNI:
+            pota_rapporti()
         if passati > OGNI or s != self.segni and passati > 15:
             self.segni = s
             self.rileggi(chi="ollama" if not self.quadro["ora"] else None)
 
-    def rileggi(self, chi=None, modelli=None):
+    def canali_tiktok(self, voci, adesso, rete="tiktok"):
+        """I canali TikTok visti da Buffer, per farli vedere e scegliere. Due richieste sulle 1000 al mese del piano gratuito: si rileggono quando cambia qualcosa, se no una volta al giorno."""
+        k, x = chiave_buffer(voci.values()), self.quadro.get(rete) or {}
+        if not k:
+            return None
+        if x.get("chiave") == k and not adesso and time.time() - x["ora"] < (6 * 3600 if x.get("guasto") else 86400):
+            return x
+        bene, r = tiktok(["canali"], rete)
+        try:
+            c = [{"id": y["id"], "nome": pulisci(y["nome"], 60), "scelto": y["scelto"] is True, "intoppo": accenti(pulisci(y["intoppo"], 300)) if y["intoppo"] else None} for y in json.loads(r)] if bene else None
+        except (ValueError, KeyError, TypeError):
+            bene, r = False, "Buffer ha risposto in modo strano: riprova fra poco."
+        if not bene:                                     # resta l'elenco di prima, se e' della stessa chiave: un guasto passeggero non cambia canale
+            return {"chiave": k, "ora": time.time(), "canali": x["canali"] if x.get("chiave") == k else [], "guasto": r}
+        return {"chiave": k, "ora": time.time(), "canali": c, "guasto": None}
+
+    def rileggi(self, chi=None, modelli=None, tiktok=False):
         """Elenco, conti e, se chiesto, i modelli di un collegamento."""
         self.letto = time.monotonic()
         q = {"ora": time.time(), "guasto": None, "pubblica": self.quadro["pubblica"], "canale": canale()}
@@ -226,11 +311,14 @@ class Corsia:
         q["guasto"] = q["guasto"] or (None if e["ok"] and c["ok"] else pulisci((c if e["ok"] else e)["errore"], 300))
         q["collegamenti"], q["piano"], q["piani"] = (e["collegamenti"], e.get("piano"), e.get("piani")) if e["ok"] else ([], None, None)
         q["fonti"] = e.get("fonti") or self.quadro.get("fonti")
-        q["conti"] = {k: x for k, x in c.items() if k != "ok"} if c["ok"] else None
         voci = {x["id"]: x for x in q["collegamenti"]}
+        for rete in ("tiktok", "instagram"):
+            if x := self.canali_tiktok(voci, tiktok, rete) if e["ok"] else self.quadro.get(rete):
+                q[rete] = x
+        q["conti"] = {k: x for k, x in c.items() if k != "ok"} if c["ok"] else None
         presi = {chi: modelli}
         for x in {chi, "gemini-piano", "codex-piano"} & set(voci):      # quelli dei piani Gemini e ChatGPT li dice il loro servente: si rileggono sempre, non partono richieste
-            if voci[x]["servizio"] not in ("telegram", "pixabay", "coverr", "pexels") and presi.get(x) is None:
+            if voci[x]["servizio"] not in ("telegram", "buffer", "pixabay", "coverr", "pexels", "cloudflare") and presi.get(x) is None:
                 r = comando(["ai.py", "modelli", x])
                 presi[x] = r["modelli"] if r["ok"] else None
         with self.uno:

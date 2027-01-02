@@ -9,7 +9,7 @@
 # Prima volta: avvia.ps1 o avvia.sh (crea le cartelle, chiede la password); il codice a 6 cifre e' facoltativo (avvia codice, o pagina Account)
 # Facoltativi in .env, spiegati uno per uno in .env.example: ORIGINE (indirizzo della pagina se passa da un tunnel, es. https://studio.example.com), TITOLO (il nome scritto in alto nella pagina), OLLAMA_URL, OLLAMA_MODELLO, LOCALI (altri programmi sul PC),
 # TG_CANALE (@canale o numero: senza, i post non partono e non si tolgono), FUSO,
-# TETTO_MASSIMO_GIORNO e TETTO_MASSIMO_MESE (dollari, per tutte le chiavi messe dalla pagina insieme: 5 e 20), AVVISI_CASA (questa cartella, percorso intero: senza, gli avvisi restano muti)
+# SEGNALAZIONI_URL (https, per «Segnala un problema»; vuoto = la voce non c'e'), TETTO_MASSIMO_GIORNO e TETTO_MASSIMO_MESE (dollari, per tutte le chiavi messe dalla pagina insieme: 5 e 20), AVVISI_CASA (questa cartella, percorso intero: senza, gli avvisi restano muti)
 name: youtube_pannello
 x-base: &base
   user: "${STUDIO_UID:-1000}:${STUDIO_GID:-1000}"
@@ -46,6 +46,7 @@ services:
     cpus: 1
     environment:
       HOME: /tmp
+      SEGNALAZIONI_URL: "${SEGNALAZIONI_URL:-}"      # facoltativo: senza, la voce «Segnala un problema» non c'e'
       ORIGINE: "http://127.0.0.1:${STUDIO_PORTA:-8790},http://[::1]:${STUDIO_PORTA:-8790},${ORIGINE:-}"      # in piu': ORIGINE in .env, se la pagina ha un indirizzo suo
       ASCOLTA: "::"
       TITOLO: "${TITOLO:-}"              # il nome scritto in alto
@@ -92,6 +93,7 @@ services:
       AVVISI: /coda/avvisi
       AVVISI_ERRORI: "${AVVISI_ERRORI:-}"
       COLLEGAMENTI: /segreti_collegamenti
+      SEGNALAZIONI_URL: "${SEGNALAZIONI_URL:-}"      # la pagina non esce in rete: la segnalazione la manda lui
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       GEMINI_API_KEY_PAGAMENTO: "${GEMINI_API_KEY_PAGAMENTO:-}"
       GEMINI_TETTO_GIORNO: "${GEMINI_TETTO_GIORNO:-0.50}"

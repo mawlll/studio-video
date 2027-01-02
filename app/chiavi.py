@@ -3,6 +3,7 @@ bisogno della libreria cryptography e di nient'altro del progetto; tutto il rest
 Su disco (segreti_collegamenti/collegamenti.json) ogni chiave sta in una busta chiusa per l'operaio: chi legge solo quel file non la vede.
 Le chiavi di .env e segreti/telegram.env si vedono come «da file»: qui non si copiano e non si cambiano."""
 import base64, json, os, time
+from datetime import date
 
 
 # --- web: inizio (copiabile da solo) ---
@@ -37,10 +38,10 @@ import piano
 SEGRETI = Path(os.environ.get("COLLEGAMENTI") or os.environ.get("SEGRETI", "/segreti"))
 # servizio: nome, ha un livello gratuito
 SERVIZI = {"gemini": ("Google Gemini", True), "openai": ("OpenAI", False), "claude": ("Claude a consumo", False), "grok": ("Grok", False),
-           "deepseek": ("DeepSeek", False), "telegram": ("Telegram", True), "pixabay": ("Pixabay", True), "coverr": ("Coverr", True), "pexels": ("Pexels", True)}
-IMMAGINI = {"pixabay", "coverr", "pexels"}               # foto e clip per i video: app/immagini.py
-MUTI = {"telegram"} | IMMAGINI                           # non scrivono testi: niente conti, niente modelli, mai predefiniti
-FONTI_LIBERE = ("commons", "openverse", "controllo")     # senza chiave, accese di serie: qui si ricorda solo quali sono spente. «controllo» = le miniature a Gemini, app/occhio.py
+           "deepseek": ("DeepSeek", False), "telegram": ("Telegram", True), "pixabay": ("Pixabay", True), "coverr": ("Coverr", True), "pexels": ("Pexels", True), "buffer": ("Buffer", True), "cloudflare": ("Cloudflare Workers AI", True)}      # buffer: porta gli Short su TikTok, app/tiktok.py
+IMMAGINI = {"pixabay", "coverr", "pexels", "cloudflare"}      # foto e clip per i video (cloudflare le genera): app/immagini.py
+MUTI = {"telegram", "buffer"} | IMMAGINI                           # non scrivono testi: niente conti, niente modelli, mai predefiniti
+FONTI_LIBERE = ("commons", "openverse", "met", "cleveland", "aic", "nasa", "controllo")     # senza chiave, accese di serie: qui si ricorda solo quali sono spente. «controllo» = le miniature a Gemini, app/occhio.py
 GOOGLE = r'^ya29\.|"ya29\.|refresh_token|^"?1//0|^4/0[\w-]'      # gettoni e codici di accesso di Google, non chiavi. Come pannello/collegamenti.py
 OPENAI = r'^eyJ[\w-]+\.[\w-]+\.|"auth_mode"|"id_token"|"account_id"|^rt_[\w-]{20}'      # accesso di un conto ChatGPT (gettoni o auth.json), non una chiave. Come pannello/collegamenti.py
 TETTO_GIORNO, TETTO_MESE = 0.50, 5.0      # dollari, di serie per ogni chiave a pagamento
@@ -61,6 +62,7 @@ def massimi():
 BUSTA_SCADE = 30 * 60
 STRANI = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u00ad\ud800-\udfff\U000e0000-\U000e007f]")      # anche mezzi caratteri e segni invisibili
 CAMPI = {"id", "servizio", "nome", "tipo", "creata", "ultime4", "tetto_giorno", "tetto_mese", "busta"}      # su disco si chiama ancora «ultime4», ma ne tiene 3
+SCADONO = {"buffer"}                                     # chiavi con una data di scadenza che il servizio non dice: la si puo' correggere (campo «scade»)
 
 
 class Errore(Exception):
@@ -148,7 +150,7 @@ def avviso(servizio, chiave):
     r = riconosci(chiave)
     if r and servizio not in r:
         return f"Questa sembra una chiave di {' o '.join(SERVIZI[x][0] for x in r)}, non di {SERVIZI[servizio][0]}: controllare."
-    if not r and servizio not in ("deepseek", "gemini", "coverr", "pexels"):
+    if not r and servizio not in ("deepseek", "gemini", "coverr", "pexels", "buffer", "cloudflare"):
         return f"Non ha la forma solita di una chiave di {SERVIZI[servizio][0]}: controllare di averla copiata tutta."
     return ""
 
@@ -180,9 +182,19 @@ def _tetto(x, mese=False):
     return round(float(x), 4)
 
 
+def _data(x):
+    """Una data AAAA-MM-GG vera, o niente."""
+    try:
+        return x if isinstance(x, str) and re.fullmatch(r"20\d\d-\d\d-\d\d", x) and date.fromisoformat(x) else None
+    except ValueError:
+        return None
+
+
 def _pagante(c):
     """Quello che vale per una chiave della pagina. Un archivio vecchio senza tetti prende quelli di serie."""
     v = {k: c[k] for k in CAMPI - {"busta", "ultime4"}} | {"ultime3": c["ultime4"], "origine": "pagina", "pagata": c["tipo"] == "pagamento" or c.get("pagata") is True, "voce": c.get("voce") is True}
+    if c["servizio"] in SCADONO and _data(c.get("scade")):
+        v["scade"] = c["scade"]
     if c["tipo"] == "pagamento":
         for k, serie, massimo in zip(("tetto_giorno", "tetto_mese"), (TETTO_GIORNO, TETTO_MESE), massimi()):
             v[k] = min(serie if c[k] is None else c[k], massimo)
@@ -338,6 +350,8 @@ def aggiungi(servizio, nome, tipo, busta, tetto_giorno=None, tetto_mese=None, pr
             raise Errore("Questo è l'accesso di un conto Google, non una chiave: qui non si incolla mai. L'abbonamento si collega dal PC.")
         if re.match(r"sk-admin-|sk-ant-admin", chiave):
             raise Errore("Questa è una chiave di amministrazione: può troppo. Crearne una normale.")
+        if servizio == "cloudflare" and not re.fullmatch(r"[0-9a-f]{32}:[\w-]{20,200}", chiave, re.A):
+            raise Errore("Servono l'Account ID (32 fra lettere a-f e numeri) e il token di Workers AI.")
         if servizio == "telegram" and not re.fullmatch(r"\d{6,20}:[\w-]{20,100}", chiave, re.A):
             raise Errore("Token Telegram non valido: è fatto di numeri, due punti e una fila di lettere.")
         i = sigla(chiave)
@@ -359,7 +373,7 @@ def aggiungi(servizio, nome, tipo, busta, tetto_giorno=None, tetto_mese=None, pr
 def modifica(i, **k):
     """nome, tipo, tetto_giorno, tetto_mese, voce (solo quelle messe dalla pagina), predefinita (tutte, tranne Telegram).
     Una chiave stata a pagamento resta segnata «pagata»: anche se poi la si dice gratuita, la sua spesa si continua a stimare."""
-    if not k or set(k) - {"nome", "tipo", "tetto_giorno", "tetto_mese", "predefinita", "voce"}:
+    if not k or set(k) - {"nome", "tipo", "tetto_giorno", "tetto_mese", "predefinita", "voce", "scade"}:
         raise Errore("Modifica non valida.")
     with _blocco():
         d = _leggi()
@@ -390,6 +404,12 @@ def modifica(i, **k):
                     c[t] = _tetto(k[t], t == "tetto_mese")
             if "voce" in k:
                 c["voce"] = k["voce"] is True and c["servizio"] == "gemini"
+            if "scade" in k and c["servizio"] in SCADONO:
+                if k["scade"] and not _data(k["scade"]):
+                    raise Errore("Scadenza: una data, per esempio 2028-01-01. Vuoto: un anno da quando l'hai incollata.")
+                c.pop("scade", None)
+                if k["scade"]:
+                    c["scade"] = k["scade"]
         _salva(d)
     return next(x for x in elenco() if x["id"] == i)
 
